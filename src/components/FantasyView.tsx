@@ -54,7 +54,7 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
             </span>
             {player.activePotionAttackBonus > 0 && (
               <span className="text-xs text-[#8b5cf6]">
-                (+{player.activePotionAttackBonus} Eliksir)
+                (+{Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100)}% Peluang Ramuan)
               </span>
             )}
           </div>
@@ -256,7 +256,8 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
             const isBoss = quest.difficulty === 'BOSS';
             const bossUnlocked = !isBoss || bossTier > 0;
             const targetDiff = getQuestTargetDifficulty(quest, player);
-            const winChance = Math.round(calculateWinChance(heroPower, targetDiff) * 100);
+            const hasPotionBonus = player.activePotionAttackBonus > 0;
+            const winChance = Math.round(calculateWinChance(heroPower, targetDiff, hasPotionBonus) * 100);
             const hasEnergy = player.energy >= quest.energyCost;
             const canLaunch = bossUnlocked && hasEnergy && !isInjured;
 

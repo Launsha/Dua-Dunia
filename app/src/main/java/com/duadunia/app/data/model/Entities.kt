@@ -57,7 +57,7 @@ object SeedItems {
         ItemEntity("arm_knight_plate", "Zirah Ksatria", "armor", 170_000, 26, 85_000),
         ItemEntity("arm_aether_cloak", "Jubah Penjaga Aether", "armor", 340_000, 45, 170_000),
         ItemEntity("pot_healing", "Ramuan Penyembuh", "potion", 20_000, 45, 10_000),
-        ItemEntity("pot_fury", "Eliksir Kekuatan", "potion", 35_000, 18, 17_500),
+        ItemEntity("pot_fury", "Eliksir Kekuatan", "potion", 35_000, 10, 17_500),
         ItemEntity("loot_goblin_fang", "Taring Goblin", "loot", 0, 0, 22_000),
         ItemEntity("loot_glowing_shroom", "Jamur Bercahaya", "loot", 0, 0, 28_000),
         ItemEntity("loot_mana_shard", "Kristal Mana Retak", "loot", 0, 0, 50_000),

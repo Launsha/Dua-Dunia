@@ -12,6 +12,7 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 data class BattleReport(
@@ -45,6 +46,19 @@ class GameEngine(private val random: Random = Random.Default) {
         return "Rp ${nf.format(max(0, amount))}"
     }
 
+    fun formatCompactRupiah(amount: Int): String {
+        val safe = max(0, amount)
+        return when {
+            safe >= 1_000_000 -> {
+                val whole = safe / 1_000_000
+                val tenth = (safe % 1_000_000) / 100_000
+                if (tenth == 0) "Rp ${whole}jt" else "Rp ${whole},${tenth}jt"
+            }
+            safe >= 1_000 -> "Rp ${safe / 1_000}rb"
+            else -> "Rp $safe"
+        }
+    }
+
     fun getMaxHp(heroLevel: Int): Int {
         return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL
     }
@@ -56,7 +70,7 @@ class GameEngine(private val random: Random = Random.Default) {
     fun getHeroPower(player: PlayerEntity, itemsById: Map<String, ItemEntity>): Int {
         val weaponPower = player.weaponId?.let { itemsById[it]?.power } ?: 0
         val armorPower = player.armorId?.let { itemsById[it]?.power } ?: 0
-        return player.attack + player.defense + weaponPower + armorPower + player.activePotionAttackBonus
+        return player.attack + player.defense + weaponPower + armorPower
     }
 
     fun getAvailableBossTier(player: PlayerEntity): Int {
@@ -67,11 +81,16 @@ class GameEngine(private val random: Random = Random.Default) {
     fun getQuestTargetDifficulty(quest: QuestDefinition, player: PlayerEntity): Int {
         if (quest.difficulty != QuestDifficulty.BOSS) return quest.baseDifficulty
         val tier = max(1, max(getAvailableBossTier(player), player.heroLevel / 5))
-        return quest.baseDifficulty + tier * 35
+        return quest.baseDifficulty + tier * GameConfig.BOSS_DIFFICULTY_PER_TIER
     }
 
-    fun calculateWinChance(heroPower: Int, questDifficulty: Int): Double {
-        val raw = GameConfig.BASE_WIN_CHANCE + (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT
+    fun calculateWinChance(
+        heroPower: Int,
+        questDifficulty: Int,
+        hasPotionBonus: Boolean = false
+    ): Double {
+        val potionBonus = if (hasPotionBonus) GameConfig.POTION_WIN_CHANCE_BONUS else 0.0
+        val raw = GameConfig.BASE_WIN_CHANCE + (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT + potionBonus
         return raw.coerceIn(GameConfig.MIN_WIN_CHANCE, GameConfig.MAX_WIN_CHANCE)
     }
 
@@ -284,10 +303,11 @@ class GameEngine(private val random: Random = Random.Default) {
             )
             msg = "Meminum ${item.name}: memulihkan +$healed HP (HP $nextHp/$maxHp)."
         } else {
+            val bonusPct = (GameConfig.POTION_WIN_CHANCE_BONUS * 100).roundToInt()
             nextPlayer = player.copy(
-                activePotionAttackBonus = player.activePotionAttackBonus + item.power
+                activePotionAttackBonus = bonusPct
             )
-            msg = "Meminum ${item.name}: +${item.power} Kekuatan untuk misi berikutnya!"
+            msg = "Meminum ${item.name}: +$bonusPct% Peluang menang untuk 1 misi berikutnya!"
         }
         return EngineMutation(true, msg, nextPlayer, nextInv, listOf("FANTASY" to msg))
     }
@@ -363,7 +383,8 @@ class GameEngine(private val random: Random = Random.Default) {
 
         val heroPower = getHeroPower(player, itemsById)
         val questTarget = getQuestTargetDifficulty(quest, player)
-        val winChance = calculateWinChance(heroPower, questTarget)
+        val hasPotionBonus = player.activePotionAttackBonus > 0
+        val winChance = calculateWinChance(heroPower, questTarget, hasPotionBonus)
         val won = random.nextDouble() <= winChance
 
         val nextInv = inventory.toMutableMap()
@@ -459,7 +480,7 @@ class GameEngine(private val random: Random = Random.Default) {
             won = won,
             heroPower = heroPower,
             questTarget = questTarget,
-            winChancePercent = (winChance * 100).toInt(),
+            winChancePercent = (winChance * 100).roundToInt(),
             damageTaken = damageTaken,
             xpGained = xpGained,
             leveledUp = leveledUp,

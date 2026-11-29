@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                             day = uiState.player.day,
                             energy = uiState.player.energy,
                             moneyFormatted = viewModel.engine.formatRupiah(uiState.player.money),
+                            moneyCompactFormatted = viewModel.engine.formatCompactRupiah(uiState.player.money),
                             accentColor = activeAccent,
                             onNewGameClick = { viewModel.openNewGameDialog() }
                         )

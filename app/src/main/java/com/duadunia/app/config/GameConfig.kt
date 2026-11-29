@@ -24,10 +24,13 @@ object GameConfig {
     const val MIN_HP_TO_QUEST = 15
 
     // Battle formula bounds
-    const val MIN_WIN_CHANCE = 0.12
+    const val MIN_WIN_CHANCE = 0.05
     const val MAX_WIN_CHANCE = 0.95
-    const val BASE_WIN_CHANCE = 0.52
-    const val POWER_DIFF_WEIGHT = 0.012
+    const val BASE_WIN_CHANCE = 0.75
+    const val POWER_DIFF_WEIGHT = 0.025
+    const val POTION_WIN_CHANCE_BONUS = 0.10
+    const val BOSS_BASE_DIFFICULTY = 37
+    const val BOSS_DIFFICULTY_PER_TIER = 25
 
     // History log cap
     const val MAX_LOG_ENTRIES = 120
@@ -88,7 +91,7 @@ object GameCatalog {
             name = "Patroli Hutan Kabut",
             subtitle = "Mudah • Hadapi gerombolan goblin kecil",
             energyCost = 15,
-            baseDifficulty = 22,
+            baseDifficulty = 20,
             xpReward = 25,
             minWinDamage = 5,
             maxWinDamage = 12,
@@ -102,7 +105,7 @@ object GameCatalog {
             name = "Reruntuhan Menara Tua",
             subtitle = "Normal • Penjaga golem & roh penunggu",
             energyCost = 25,
-            baseDifficulty = 48,
+            baseDifficulty = 32,
             xpReward = 55,
             minWinDamage = 10,
             maxWinDamage = 20,
@@ -116,7 +119,7 @@ object GameCatalog {
             name = "Ngarai Naga Bayangan",
             subtitle = "Sulit • Wyvern buas penjaga jurang",
             energyCost = 35,
-            baseDifficulty = 85,
+            baseDifficulty = 40,
             xpReward = 110,
             minWinDamage = 16,
             maxWinDamage = 28,
@@ -130,7 +133,7 @@ object GameCatalog {
             name = "Takhta Raja Bayangan",
             subtitle = "Bos • Terbuka tiap 5 level pahlawan",
             energyCost = 40,
-            baseDifficulty = 65,
+            baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
             xpReward = 200,
             minWinDamage = 22,
             maxWinDamage = 36,

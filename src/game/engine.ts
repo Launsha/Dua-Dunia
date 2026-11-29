@@ -17,6 +17,19 @@ export function formatRupiah(amount: number): string {
   return `Rp ${Math.max(0, Math.round(amount)).toLocaleString('id-ID')}`;
 }
 
+export function formatCompactRupiah(amount: number): string {
+  const safe = Math.max(0, Math.round(amount));
+  if (safe >= 1_000_000) {
+    const whole = Math.floor(safe / 1_000_000);
+    const tenth = Math.floor((safe % 1_000_000) / 100_000);
+    return tenth === 0 ? `Rp ${whole}jt` : `Rp ${whole},${tenth}jt`;
+  }
+  if (safe >= 1_000) {
+    return `Rp ${Math.floor(safe / 1_000)}rb`;
+  }
+  return `Rp ${safe}`;
+}
+
 export function getMaxHp(heroLevel: number): number {
   return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL;
 }
@@ -36,7 +49,7 @@ export function getEquippedArmor(player: PlayerState): Item | null {
 export function getHeroPower(player: PlayerState): number {
   const weaponPower = getEquippedWeapon(player)?.power ?? 0;
   const armorPower = getEquippedArmor(player)?.power ?? 0;
-  return player.attack + player.defense + weaponPower + armorPower + player.activePotionAttackBonus;
+  return player.attack + player.defense + weaponPower + armorPower;
 }
 
 export function getAvailableBossTier(player: PlayerState): number {
@@ -49,11 +62,16 @@ export function getQuestTargetDifficulty(quest: QuestDefinition, player: PlayerS
     return quest.baseDifficulty;
   }
   const tier = Math.max(1, getAvailableBossTier(player) || Math.floor(player.heroLevel / 5) || 1);
-  return quest.baseDifficulty + tier * 35;
+  return quest.baseDifficulty + tier * GameConfig.BOSS_DIFFICULTY_PER_TIER;
 }
 
-export function calculateWinChance(heroPower: number, questDifficulty: number): number {
-  const raw = GameConfig.BASE_WIN_CHANCE + (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT;
+export function calculateWinChance(
+  heroPower: number,
+  questDifficulty: number,
+  hasPotionBonus: boolean = false
+): number {
+  const potionBonus = hasPotionBonus ? GameConfig.POTION_WIN_CHANCE_BONUS : 0;
+  const raw = GameConfig.BASE_WIN_CHANCE + (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT + potionBonus;
   return Math.max(GameConfig.MIN_WIN_CHANCE, Math.min(GameConfig.MAX_WIN_CHANCE, raw));
 }
 
@@ -359,11 +377,12 @@ export const GameEngine = {
       };
       msg = `Meminum ${item.name}: memulihkan +${healed} HP (HP ${nextHp}/${maxHp}).`;
     } else {
+      const bonusPct = Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100);
       nextPlayer = {
         ...nextPlayer,
-        activePotionAttackBonus: nextPlayer.activePotionAttackBonus + item.power,
+        activePotionAttackBonus: bonusPct,
       };
-      msg = `Meminum ${item.name}: +${item.power} Kekuatan untuk misi berikutnya!`;
+      msg = `Meminum ${item.name}: +${bonusPct}% Peluang menang untuk 1 misi berikutnya!`;
     }
 
     return {
@@ -442,7 +461,8 @@ export const GameEngine = {
 
     const heroPower = getHeroPower(state.player);
     const questTarget = getQuestTargetDifficulty(quest, state.player);
-    const winChance = calculateWinChance(heroPower, questTarget);
+    const hasPotionBonus = state.player.activePotionAttackBonus > 0;
+    const winChance = calculateWinChance(heroPower, questTarget, hasPotionBonus);
     const won = rng() <= winChance;
 
     let nextInventory = [...state.inventory.map((e) => ({ ...e }))];

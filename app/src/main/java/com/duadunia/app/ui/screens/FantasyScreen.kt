@@ -38,6 +38,7 @@ import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.viewmodel.GameUiState
+import kotlin.math.roundToInt
 
 @Composable
 fun FantasyScreen(
@@ -84,11 +85,20 @@ fun FantasyScreen(
                             )
                             Text(text = "Ekspedisi Pahlawan", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(
-                            text = "Kekuatan $heroPower",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DuaDuniaColors.FantasyAccent
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Kekuatan $heroPower",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            if (player.activePotionAttackBonus > 0) {
+                                Text(
+                                    text = "(+${(GameConfig.POTION_WIN_CHANCE_BONUS * 100).roundToInt()}% Peluang Ramuan)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.FantasyAccent
+                                )
+                            }
+                        }
                     }
 
                     // HP bar
@@ -233,7 +243,8 @@ fun FantasyScreen(
             val isBoss = quest.difficulty == QuestDifficulty.BOSS
             val bossUnlocked = !isBoss || bossTier > 0
             val targetDiff = engine.getQuestTargetDifficulty(quest, player)
-            val winChance = (engine.calculateWinChance(heroPower, targetDiff) * 100).toInt()
+            val hasPotionBonus = player.activePotionAttackBonus > 0
+            val winChance = (engine.calculateWinChance(heroPower, targetDiff, hasPotionBonus) * 100).roundToInt()
             val hasEnergy = player.energy >= quest.energyCost
             val enabled = bossUnlocked && hasEnergy && !isInjured
 
