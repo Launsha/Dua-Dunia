@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
                             moneyFormatted = viewModel.engine.formatRupiah(uiState.player.money),
                             moneyCompactFormatted = viewModel.engine.formatCompactRupiah(uiState.player.money),
                             accentColor = activeAccent,
+                            player = uiState.player,
                             onNewGameClick = { viewModel.openNewGameDialog() }
                         )
                     },
@@ -160,14 +161,25 @@ class MainActivity : ComponentActivity() {
                                     onRecovery = viewModel::performRecovery,
                                     onAdvanceDay = viewModel::advanceDay,
                                     onBuyItem = viewModel::buyItem,
-                                    onSellItem = viewModel::sellItem
+                                    onSellItem = viewModel::sellItem,
+                                    onPerformActivity = viewModel::performRealActivity,
+                                    onCraftRecipe = viewModel::craftRecipe,
+                                    onUpgradeGear = viewModel::upgradeGear,
+                                    onBuyMarketDeal = viewModel::buyMarketDeal,
+                                    onSellLootOnline = viewModel::sellLootOnline
                                 )
                                 MainTab.FANTASY -> FantasyScreen(
                                     uiState = uiState,
                                     engine = viewModel.engine,
                                     onRunQuest = viewModel::runQuest,
                                     onGoToRest = { viewModel.selectTab(MainTab.REAL) },
-                                    onQuickHeal = { viewModel.usePotion("pot_healing") }
+                                    onQuickHeal = { viewModel.usePotion("pot_healing") },
+                                    onExploreRegion = viewModel::exploreRegion,
+                                    onChallengeRegionalBoss = viewModel::challengeRegionalBoss,
+                                    onClaimBounty = viewModel::claimBounty,
+                                    onStartDungeon = viewModel::startDungeon,
+                                    onContinueDungeon = viewModel::continueDungeon,
+                                    onRetreatDungeon = viewModel::retreatDungeon
                                 )
                                 MainTab.INVENTORY -> InventoryScreen(
                                     uiState = uiState,

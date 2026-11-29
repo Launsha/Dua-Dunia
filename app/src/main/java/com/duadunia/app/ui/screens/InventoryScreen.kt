@@ -41,6 +41,7 @@ private enum class InventoryTab(val label: String) {
     ALL("Semua"),
     EQUIPMENT("Perlengkapan"),
     USABLE("Habis Pakai"),
+    MATERIAL("Bahan"),
     LOOT("Jarahan")
 }
 
@@ -67,6 +68,7 @@ fun InventoryScreen(
                 InventoryTab.ALL -> true
                 InventoryTab.EQUIPMENT -> engine.getItemEquipSlot(item) != null
                 InventoryTab.USABLE -> engine.isUsableItem(item)
+                InventoryTab.MATERIAL -> item.type == "material"
                 InventoryTab.LOOT -> item.type == "loot"
             }
         }
@@ -94,6 +96,7 @@ fun InventoryScreen(
                             InventoryTab.ALL -> allEntries.size
                             InventoryTab.EQUIPMENT -> allEntries.count { (item, _) -> engine.getItemEquipSlot(item) != null }
                             InventoryTab.USABLE -> allEntries.count { (item, _) -> engine.isUsableItem(item) }
+                            InventoryTab.MATERIAL -> allEntries.count { (item, _) -> item.type == "material" }
                             InventoryTab.LOOT -> allEntries.count { (item, _) -> item.type == "loot" }
                         }
                         val active = activeTab == tab
@@ -156,9 +159,16 @@ private fun InventoryItemCard(
     val isEquipped = uiState.player.weaponId == item.id ||
         uiState.player.armorId == item.id ||
         uiState.player.accessoryId == item.id
+    val upgradeTier = when {
+        uiState.player.weaponId == item.id -> uiState.player.weaponUpgrade
+        uiState.player.armorId == item.id -> uiState.player.armorUpgrade
+        else -> 0
+    }
+    val upgradeSuffix = if (upgradeTier > 0) " +$upgradeTier" else ""
     val meetsLevel = uiState.player.heroLevel >= item.requiredLevel
     val effectText = engine.getItemEffectPreview(item)
     val usable = engine.isUsableItem(item)
+    val effectiveSellValue = engine.getEffectiveLootSellValue(item, uiState.player)
 
     Surface(
         color = DuaDuniaColors.Surface,
@@ -180,7 +190,7 @@ private fun InventoryItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "${item.name} x$qty", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "${item.name}$upgradeSuffix x$qty", style = MaterialTheme.typography.titleMedium)
                     if (item.type == "loot" && equipSlot != null) {
                         Text(
                             text = "Langka",
@@ -215,7 +225,7 @@ private fun InventoryItemCard(
             }
 
             Text(
-                text = "Nilai jual: ${engine.formatRupiah(item.sellValue)}",
+                text = "Nilai jual: ${engine.formatRupiah(effectiveSellValue)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = DuaDuniaColors.RealWorldAccent
             )

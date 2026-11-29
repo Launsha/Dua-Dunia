@@ -18,10 +18,15 @@ data class PlayerEntity(
     val weaponId: String? = null,
     val armorId: String? = null,
     val accessoryId: String? = null,
+    val weaponUpgrade: Int = 0,
+    val armorUpgrade: Int = 0,
     val mustRest: Boolean = false,
     val activePotionAttackBonus: Int = 0,
     val shieldScrollActive: Boolean = false,
     val treasureScrollActive: Boolean = false,
+    val mealWinBonusPct: Int = 0,
+    val mealHpBuff: Int = 0,
+    val libraryXpBonusPct: Int = 0,
     val lastBossClearedTier: Int = 0,
     val lastCompletedQuestId: String? = null,
     val dailyStreak: Int = 0,
@@ -33,14 +38,29 @@ data class PlayerEntity(
     val lastRealEventId: String? = null,
     val lastFantasyEventId: String? = null,
     val pendingEventId: String? = null,
-    val endingShown: Boolean = false
+    val endingShown: Boolean = false,
+    val fitnessLevel: Int = 1,
+    val fitnessXp: Int = 0,
+    val cookingLevel: Int = 1,
+    val cookingXp: Int = 0,
+    val craftingLevel: Int = 1,
+    val craftingXp: Int = 0,
+    val negotiationLevel: Int = 1,
+    val negotiationXp: Int = 0,
+    val regionProgressJson: String = "{}",
+    val regionBossClearedJson: String = "{}",
+    val bestiaryJson: String = "{}",
+    val bestiaryMilestonesJson: String = "{}",
+    val bountyDay: Int = 0,
+    val bountiesJson: String = "[]",
+    val dungeonJson: String = "{}"
 )
 
 @Entity(tableName = "items")
 data class ItemEntity(
     @PrimaryKey val id: String,
     val name: String,
-    val type: String, // "weapon", "armor", "accessory", "potion", "scroll", "food", "loot"
+    val type: String, // "weapon", "armor", "accessory", "potion", "scroll", "food", "material", "loot"
     val price: Int,
     val power: Int,
     val sellValue: Int,
@@ -115,6 +135,15 @@ object SeedItems {
         ItemEntity("food_onigiri", "Roti Panggang Hangat", "food", 8_000, 15, 4_000, 1, "FOOD_ENERGY", 15, null, "Bekal murah pengisi +15 Energi kapan saja"),
         ItemEntity("food_herbal_tea", "Teh Herbal Segar", "food", 10_000, 20, 5_000, 1, "FOOD_ENERGY", 20, null, "Minuman hangat pemulih +20 Energi secara praktis"),
         ItemEntity("food_bento", "Nasi Rames Komplit", "food", 14_000, 28, 7_000, 1, "FOOD_ENERGY", 28, null, "Makanan hemat +28 Energi dan +10 HP dari inventori"),
+
+        // Gathering Materials (Found by exploring regions -> used in Workshop)
+        ItemEntity("mat_forest_herb", "Herba Hutan Kabut", "material", 0, 0, 9_000, 1, "NONE", 0, null, "Daun penyembuh liar dari Hutan Kabut untuk racikan ramuan"),
+        ItemEntity("mat_beast_hide", "Kulit Binatang Liar", "material", 0, 0, 11_000, 1, "NONE", 0, null, "Kulit tebal serigala & beruang hutan untuk penguat zirah"),
+        ItemEntity("mat_ancient_ore", "Bijih Besi Kuno", "material", 0, 0, 16_000, 1, "NONE", 0, null, "Logam murni dari reruntuhan & pegunungan untuk menempa gear"),
+        ItemEntity("mat_rune_shard", "Serpihan Rune Sihir", "material", 0, 0, 18_000, 1, "NONE", 0, null, "Batu ukir bermuatan mana untuk ramuan fokus dan tempa lanjutan"),
+        ItemEntity("mat_swamp_resin", "Getah Rawa Bercahaya", "material", 0, 0, 20_000, 1, "NONE", 0, null, "Resin berenergi tinggi dari rawa berkabut"),
+        ItemEntity("mat_frost_crystal", "Kristal Embun Beku", "material", 0, 0, 26_000, 1, "NONE", 0, null, "Kristal dingin pemurni energi dari Pegunungan Beku"),
+        ItemEntity("mat_shadow_dust", "Debu Kristal Bayangan", "material", 0, 0, 32_000, 1, "NONE", 0, null, "Partikel sihir pekat dari Kastil Bayangan"),
 
         // Common Loots
         ItemEntity("loot_goblin_fang", "Taring Goblin", "loot", 0, 0, 22_000, 1, "NONE", 0, null, "Jarahan gua, dicari kolektor barang antik"),

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Backpack, Coffee, FlaskConical, Gem, ScrollText, Shield, Sword, Tag } from 'lucide-react';
+import { Backpack, Coffee, FlaskConical, Gem, Hammer, ScrollText, Shield, Sword, Tag } from 'lucide-react';
 import { ITEM_MAP } from '../game/config';
-import { formatRupiah, getItemEquipSlot, isUsableItem } from '../game/engine';
+import { formatRupiah, getEffectiveLootSellValue, getItemEquipSlot, isUsableItem } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
 interface InventoryViewProps {
@@ -11,7 +11,7 @@ interface InventoryViewProps {
   onSellItem: (itemId: string, sellAll: boolean) => void;
 }
 
-type InventoryTab = 'ALL' | 'EQUIPMENT' | 'USABLE' | 'LOOT';
+type InventoryTab = 'ALL' | 'EQUIPMENT' | 'USABLE' | 'MATERIAL' | 'LOOT';
 
 export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: InventoryViewProps) {
   const [tab, setTab] = useState<InventoryTab>('ALL');
@@ -23,11 +23,13 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
 
   const equipmentCount = allEntries.filter(({ item }) => Boolean(getItemEquipSlot(item))).length;
   const usableCount = allEntries.filter(({ item }) => isUsableItem(item)).length;
+  const materialCount = allEntries.filter(({ item }) => item.type === 'material').length;
   const lootCount = allEntries.filter(({ item }) => item.type === 'loot').length;
 
   const entries = allEntries.filter(({ item }) => {
     if (tab === 'EQUIPMENT') return Boolean(getItemEquipSlot(item));
     if (tab === 'USABLE') return isUsableItem(item);
+    if (tab === 'MATERIAL') return item.type === 'material';
     if (tab === 'LOOT') return item.type === 'loot';
     return true;
   });
@@ -43,7 +45,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
             Inventori
           </h1>
           <p className="text-sm text-[#a8a49c]">
-            Pasang perlengkapan, gunakan ramuan, gulungan, atau makanan, dan jual jarahan bernilai tinggi.
+            Pasang perlengkapan, gunakan ramuan atau makanan, kelola bahan bengkel, dan jual jarahan.
           </p>
         </div>
 
@@ -53,6 +55,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
               { id: 'ALL', label: `Semua (${allEntries.length})` },
               { id: 'EQUIPMENT', label: `Perlengkapan (${equipmentCount})` },
               { id: 'USABLE', label: `Habis Pakai (${usableCount})` },
+              { id: 'MATERIAL', label: `Bahan (${materialCount})` },
               { id: 'LOOT', label: `Jarahan (${lootCount})` },
             ] as Array<{ id: InventoryTab; label: string }>
           ).map((itemTab) => (
@@ -77,7 +80,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
           <Backpack className="w-8 h-8 text-[#8e8a82] mx-auto" aria-hidden="true" />
           <h2 className="text-base font-semibold text-[#f3f1ec]">Tas Masih Kosong</h2>
           <p className="text-sm text-[#a8a49c] max-w-sm mx-auto">
-            Belum ada barang pada kategori ini. Kunjungi toko di Dunia Nyata atau bawa pulang jarahan dari misi Fantasi.
+            Belum ada barang pada kategori ini. Kunjungi toko di Dunia Nyata atau jelajahi wilayah di tab Fantasi.
           </p>
         </div>
       ) : (
@@ -89,8 +92,15 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
               player.weaponId === item.id ||
               player.armorId === item.id ||
               player.accessoryId === item.id;
+            const upgradeTier =
+              player.weaponId === item.id
+                ? player.weaponUpgrade ?? 0
+                : player.armorId === item.id
+                  ? player.armorUpgrade ?? 0
+                  : 0;
             const reqLv = item.requiredLevel ?? 1;
             const meetsLevel = player.heroLevel >= reqLv;
+            const effectiveSell = getEffectiveLootSellValue(item, player);
 
             const Icon =
               item.type === 'weapon' || equipSlot === 'weapon'
@@ -105,7 +115,9 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
                         ? ScrollText
                         : item.type === 'food'
                           ? Coffee
-                          : Tag;
+                          : item.type === 'material'
+                            ? Hammer
+                            : Tag;
 
             return (
               <div
@@ -119,7 +131,10 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
 
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-2">
-                      <h3 className="text-base font-semibold text-[#f3f1ec]">{item.name}</h3>
+                      <h3 className="text-base font-semibold text-[#f3f1ec]">
+                        {item.name}
+                        {isEquipped && upgradeTier > 0 ? ` +${upgradeTier}` : ''}
+                      </h3>
                       <span className="text-xs font-mono tabular-nums text-[#cbc6bc]">
                         ×{entry.quantity}
                       </span>
@@ -137,7 +152,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
                     <p className="text-sm text-[#a8a49c]">{item.description}</p>
                     <p className="text-xs text-[#9e9a91] font-mono tabular-nums">
                       {item.effectPreview ? `${item.effectPreview} · ` : ''}
-                      Nilai jual: {formatRupiah(item.sellValue)}
+                      Nilai jual: {formatRupiah(effectiveSell)}
                     </p>
                   </div>
                 </div>

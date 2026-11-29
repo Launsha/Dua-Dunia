@@ -1,14 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GameConfig, GOALS, ITEM_MAP, ITEMS, JOBS, QUESTS, RANDOM_EVENTS } from './config';
+import {
+  GameConfig,
+  GOALS,
+  ITEM_MAP,
+  ITEMS,
+  JOBS,
+  QUESTS,
+  RANDOM_EVENTS,
+  REGIONS,
+  SKILLS,
+} from './config';
 import {
   calculateWinChance,
   createInitialSaveData,
   formatCompactRupiah,
   GameEngine,
   getAvailableBossTier,
+  getDailyMarketDeals,
   getGoalProgress,
   getHeroPower,
+  getOnlinePriceInfo,
   getPlayerMaxHp,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
@@ -328,4 +340,174 @@ test('expanded quests cover 12+ quests across 5 tiers, 3 bosses, enemy flavor te
   assert.ok(questRes.battleReport?.flavorText && questRes.battleReport.flavorText.length > 10);
   assert.equal(questRes.battleReport?.rareLootDropped?.id, 'loot_rare_goblin_charm');
   assert.equal(questRes.state.player.lastCompletedQuestId, 'quest_easy');
+});
+
+test('Real World skills 1-10, Gym/Cooking/Library buffs, and Workshop crafting + gear upgrades work and buffs expire after 1 quest', () => {
+  assert.equal(SKILLS.length, 4);
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: { ...state.player, money: 200_000, energy: 100 },
+    inventory: [
+      ...state.inventory,
+      { itemId: 'mat_forest_herb', quantity: 4 },
+      { itemId: 'mat_ancient_ore', quantity: 3 },
+    ],
+  };
+
+  // Fitness increases max HP once leveled up (need 20 XP -> 1x gym +22 XP)
+  const baseMaxHp = getPlayerMaxHp(state.player);
+  const gymRes = GameEngine.performRealActivity(state, 'act_gym', 2000);
+  assert.equal(gymRes.ok, true);
+  assert.equal(gymRes.state.player.skills.fitness.level, 2);
+  assert.equal(getPlayerMaxHp(gymRes.state.player), baseMaxHp + GameConfig.FITNESS_HP_PER_LEVEL);
+
+  // Cooking sets 1-quest mealWinBonusPct, Library sets 1-quest libraryXpBonusPct
+  const cookRes = GameEngine.performRealActivity(gymRes.state, 'act_cook_focus', 3000);
+  assert.equal(cookRes.ok, true);
+  assert.ok(cookRes.state.player.mealWinBonusPct >= 5);
+
+  const libRes = GameEngine.performRealActivity(cookRes.state, 'act_study_library', 4000);
+  assert.equal(libRes.ok, true);
+  assert.equal(libRes.state.player.libraryXpBonusPct, 35);
+
+  // Workshop crafting potion & gear upgrade +1
+  const craftRes = GameEngine.craftRecipe(libRes.state, 'craft_pot_healing', 5000);
+  assert.equal(craftRes.ok, true);
+  const healPotQty = craftRes.state.inventory.find((e) => e.itemId === 'pot_healing')?.quantity ?? 0;
+  assert.equal(healPotQty, 2);
+
+  const boughtWpn = GameEngine.buyItem(craftRes.state, 'wpn_wooden_dagger', 6000).state;
+  const powerBeforeUpgrade = getHeroPower(boughtWpn.player);
+  const upgraded = GameEngine.upgradeGear(boughtWpn, 'weapon', 7000);
+  assert.equal(upgraded.ok, true);
+  assert.equal(upgraded.state.player.weaponUpgrade, 1);
+  assert.ok(getHeroPower(upgraded.state.player) > powerBeforeUpgrade);
+
+  // Buffs apply and reset after 1 quest
+  const questRes = GameEngine.runQuest(upgraded.state, 'quest_easy', () => 0.01, 8000);
+  assert.equal(questRes.ok, true);
+  assert.equal(questRes.state.player.mealWinBonusPct, 0);
+  assert.equal(questRes.state.player.libraryXpBonusPct, 0);
+  assert.ok((questRes.battleReport?.xpGained ?? 0) > 25);
+});
+
+test('Market daily discounts and Online Selling fluctuation + Negotiation bonus work', () => {
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: { ...state.player, money: 500_000, heroLevel: 10 },
+    inventory: [...state.inventory, { itemId: 'loot_wolf_pelt', quantity: 2 }],
+  };
+
+  const deals = getDailyMarketDeals(state.player.day);
+  assert.equal(deals.length, 3);
+  assert.ok(deals[0]!.discountedPrice < deals[0]!.item.price);
+
+  const dealBuy = GameEngine.buyMarketDeal(state, deals[0]!.item.id, 2000);
+  assert.equal(dealBuy.ok, true);
+  assert.equal(dealBuy.state.player.money, 500_000 - deals[0]!.discountedPrice);
+
+  const lv1Price = getOnlinePriceInfo(ITEM_MAP['loot_wolf_pelt']!, dealBuy.state.player).unitPrice;
+  const lv5NegState = {
+    ...dealBuy.state,
+    player: {
+      ...dealBuy.state.player,
+      skills: { ...dealBuy.state.player.skills, negotiation: { level: 5, xp: 0 } },
+    },
+  };
+  const lv5Price = getOnlinePriceInfo(ITEM_MAP['loot_wolf_pelt']!, lv5NegState.player).unitPrice;
+  assert.ok(lv5Price > lv1Price, `Expected Negotiation Lv5 price (${lv5Price}) > Lv1 (${lv1Price})`);
+
+  const sold = GameEngine.sellLootOnline(lv5NegState, 'loot_wolf_pelt', false, 3000);
+  assert.equal(sold.ok, true);
+  assert.equal(sold.state.player.money, lv5NegState.player.money + lv5Price);
+});
+
+test('5 Fantasy Regions explore progress 0-100%, material gathering, and regional boss unlock', () => {
+  assert.equal(REGIONS.length, 5);
+  let state = createInitialSaveData(1000);
+  state = { ...state, player: { ...state.player, energy: 100, heroLevel: 3, attack: 20, defense: 14 } };
+
+  // Locked region blocked
+  const lockedRes = GameEngine.exploreRegion(state, 'reg_misty_swamp', () => 0.1, 2000);
+  assert.equal(lockedRes.ok, false);
+
+  // Material roll (<0.35)
+  const matExplore = GameEngine.exploreRegion(state, 'reg_foggy_forest', () => 0.1, 3000);
+  assert.equal(matExplore.ok, true);
+  assert.equal(matExplore.exploreOutcome?.type, 'MATERIAL');
+  assert.equal(matExplore.state.player.regionProgress.reg_foggy_forest, 20);
+
+  // Reach 100% progress and challenge regional boss
+  const nearDone = {
+    ...matExplore.state,
+    player: {
+      ...matExplore.state.player,
+      energy: 100,
+      regionProgress: { ...matExplore.state.player.regionProgress, reg_foggy_forest: 85 },
+    },
+  };
+  const completeExplore = GameEngine.exploreRegion(nearDone, 'reg_foggy_forest', () => 0.85, 4000);
+  assert.equal(completeExplore.state.player.regionProgress.reg_foggy_forest, 100);
+  assert.equal(completeExplore.exploreOutcome?.regionCompletedNow, true);
+
+  const regBoss = GameEngine.challengeRegionalBoss(completeExplore.state, 'reg_foggy_forest', () => 0.05, 5000);
+  assert.equal(regBoss.ok, true);
+  assert.equal(regBoss.battleReport?.won, true);
+  assert.equal(regBoss.state.player.regionBossCleared.reg_foggy_forest, true);
+});
+
+test('Guild 3 daily bounties, Bestiary milestones, and 3-floor Dungeon Continue vs Retreat work', () => {
+  let state = createInitialSaveData(1000);
+  assert.equal(state.player.bounties.length, 3);
+
+  state = {
+    ...state,
+    player: {
+      ...state.player,
+      heroLevel: 4,
+      attack: 25,
+      defense: 20,
+      energy: 100,
+      bestiary: { ...state.player.bestiary, GOBLIN: 4 },
+    },
+  };
+
+  // Defeating 5th goblin triggers Bestiary milestone (+2 ATK)
+  const goblinWin = GameEngine.runQuest(state, 'quest_easy', () => 0.05, 2000);
+  assert.equal(goblinWin.ok, true);
+  assert.equal(goblinWin.state.player.bestiary.GOBLIN, 5);
+  assert.equal(goblinWin.state.player.bestiaryMilestones.best_goblin_5, true);
+
+  // Explore twice to complete explore bounty and claim it
+  let s2 = GameEngine.exploreRegion(goblinWin.state, 'reg_foggy_forest', () => 0.1, 3000).state;
+  s2 = GameEngine.exploreRegion(s2, 'reg_foggy_forest', () => 0.1, 4000).state;
+  const exploreBounty = s2.player.bounties.find((b) => b.targetType === 'EXPLORE_REGION')!;
+  assert.equal(exploreBounty.currentCount, 2);
+
+  const moneyBeforeClaim = s2.player.money;
+  const claimed = GameEngine.claimBounty(s2, exploreBounty.id, 5000);
+  assert.equal(claimed.ok, true);
+  assert.equal(claimed.state.player.money, moneyBeforeClaim + exploreBounty.rewardMoney);
+
+  // Dungeon Run: Floor 1 -> Continue Floor 2 -> Retreat keeps accumulated loot & money
+  const d1 = GameEngine.startDungeon(claimed.state, () => 0.05, 6000);
+  assert.equal(d1.ok, true);
+  assert.equal(d1.state.player.dungeon.active, true);
+  assert.equal(d1.state.player.dungeon.floor, 1);
+  assert.equal(d1.state.player.dungeon.awaitingChoice, true);
+
+  const d2 = GameEngine.continueDungeon(d1.state, () => 0.05, 7000);
+  assert.equal(d2.ok, true);
+  assert.equal(d2.state.player.dungeon.floor, 2);
+  const stashedMoney = d2.state.player.dungeon.accumulatedMoney;
+  const stashedLootLen = d2.state.player.dungeon.accumulatedLootIds.length;
+  assert.ok(stashedMoney > 0 && stashedLootLen === 2);
+
+  const moneyPreRetreat = d2.state.player.money;
+  const retreat = GameEngine.retreatDungeon(d2.state, 8000);
+  assert.equal(retreat.ok, true);
+  assert.equal(retreat.state.player.dungeon.active, false);
+  assert.equal(retreat.state.player.money, moneyPreRetreat + stashedMoney);
 });

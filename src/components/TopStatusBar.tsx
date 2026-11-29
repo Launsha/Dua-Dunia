@@ -1,12 +1,10 @@
-import { Calendar, Coins, RotateCcw, Volume2, VolumeX, Zap } from 'lucide-react';
+import { BookOpen, Calendar, Coins, Flame, RotateCcw, Shield, Sparkles, Utensils, Volume2, VolumeX, Zap } from 'lucide-react';
 import { GameConfig } from '../game/config';
 import { formatCompactRupiah, formatRupiah } from '../game/engine';
-import type { GameTab } from '../game/types';
+import type { GameTab, PlayerState } from '../game/types';
 
 interface TopStatusBarProps {
-  day: number;
-  energy: number;
-  money: number;
+  player: PlayerState;
   activeTab: GameTab;
   muted: boolean;
   onToggleMute: () => void;
@@ -14,18 +12,67 @@ interface TopStatusBarProps {
 }
 
 export function TopStatusBar({
-  day,
-  energy,
-  money,
+  player,
   activeTab,
   muted,
   onToggleMute,
   onRequestNewGame,
 }: TopStatusBarProps) {
+  const { day, energy, money } = player;
   const isFantasy = activeTab === 'FANTASY';
   const accentHex = isFantasy ? '#8b5cf6' : '#f59e0b';
   const energyPct = Math.max(0, Math.min(100, Math.round((energy / GameConfig.MAX_ENERGY) * 100)));
   const isLowEnergy = energy <= 20;
+
+  const activeBuffs: Array<{ id: string; label: string; color: string; Icon: typeof Flame }> = [];
+  if (player.activePotionAttackBonus > 0) {
+    activeBuffs.push({
+      id: 'focus',
+      label: `+${player.activePotionAttackBonus}% Fokus`,
+      color: '#a78bfa',
+      Icon: Flame,
+    });
+  }
+  if ((player.mealWinBonusPct ?? 0) > 0) {
+    activeBuffs.push({
+      id: 'meal_win',
+      label: `+${player.mealWinBonusPct}% Masakan`,
+      color: '#f59e0b',
+      Icon: Utensils,
+    });
+  }
+  if ((player.mealHpBuff ?? 0) > 0) {
+    activeBuffs.push({
+      id: 'meal_hp',
+      label: `Serap ${player.mealHpBuff} HP`,
+      color: '#f59e0b',
+      Icon: Utensils,
+    });
+  }
+  if ((player.libraryXpBonusPct ?? 0) > 0) {
+    activeBuffs.push({
+      id: 'library_xp',
+      label: `+${player.libraryXpBonusPct}% XP`,
+      color: '#38bdf8',
+      Icon: BookOpen,
+    });
+  }
+  if (player.shieldScrollActive) {
+    activeBuffs.push({
+      id: 'shield',
+      label: 'Perisai Misi',
+      color: '#a78bfa',
+      Icon: Shield,
+    });
+  }
+  if (player.treasureScrollActive) {
+    activeBuffs.push({
+      id: 'treasure',
+      label: '+50% Jarahan',
+      color: '#f59e0b',
+      Icon: Sparkles,
+    });
+  }
 
   return (
     <header className="sticky top-0 z-30 bg-[#0f0f14] border-b border-white/[0.07]">
@@ -70,6 +117,22 @@ export function TopStatusBar({
               </div>
             </div>
           </div>
+
+          {/* Desktop inline active quest buff icons */}
+          {activeBuffs.length > 0 && (
+            <div className="hidden md:flex items-center gap-1.5" aria-label="Buff Misi Aktif">
+              {activeBuffs.map(({ id, label, color, Icon }) => (
+                <span
+                  key={id}
+                  title={`Buff 1 misi: ${label}`}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1a1a24] border border-white/[0.08] text-[11px] font-medium text-[#e6e2d8] whitespace-nowrap"
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" style={{ color }} aria-hidden="true" />
+                  <span>{label}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Right: Money + Utility Actions */}
@@ -109,6 +172,25 @@ export function TopStatusBar({
           </button>
         </div>
       </div>
+
+      {/* Mobile compact buff bar (only shown when buffs are active so phone header never overflows) */}
+      {activeBuffs.length > 0 && (
+        <div
+          className="md:hidden border-t border-white/[0.05] px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto"
+          aria-label="Buff Misi Aktif"
+        >
+          <span className="text-[10px] font-medium text-[#9e9a91] shrink-0">Buff:</span>
+          {activeBuffs.map(({ id, label, color, Icon }) => (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1a1a24] border border-white/[0.08] text-[10px] font-medium text-[#e6e2d8] shrink-0 whitespace-nowrap"
+            >
+              <Icon className="w-3 h-3 shrink-0" style={{ color }} aria-hidden="true" />
+              <span>{label}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </header>
   );
 }

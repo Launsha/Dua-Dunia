@@ -20,7 +20,7 @@ import com.duadunia.app.data.model.PlayerEntity
         GameLogEntity::class,
         BattleHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class DuaDuniaDatabase : RoomDatabase() {
@@ -76,6 +76,31 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player ADD COLUMN weaponUpgrade INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN armorUpgrade INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN mealWinBonusPct INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN mealHpBuff INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN libraryXpBonusPct INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN fitnessLevel INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player ADD COLUMN fitnessXp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN cookingLevel INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player ADD COLUMN cookingXp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN craftingLevel INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player ADD COLUMN craftingXp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN negotiationLevel INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player ADD COLUMN negotiationXp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN regionProgressJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN regionBossClearedJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN bestiaryJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN bestiaryMilestonesJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN bountyDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN bountiesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN dungeonJson TEXT NOT NULL DEFAULT '{}'")
+            }
+        }
+
         fun getInstance(context: Context): DuaDuniaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -83,7 +108,7 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
                     DuaDuniaDatabase::class.java,
                     "dua_dunia.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

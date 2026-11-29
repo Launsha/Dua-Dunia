@@ -1,7 +1,47 @@
 import { useState } from 'react';
-import { Award, Briefcase, Coffee, Flame, Lock, Moon, ShoppingBag, Sparkles, Sun, Tag } from 'lucide-react';
-import { GameConfig, ITEMS, ITEM_MAP, JOBS, RECOVERY_ACTIONS } from '../game/config';
-import { formatRupiah } from '../game/engine';
+import {
+  Anvil,
+  Award,
+  BookOpen,
+  Briefcase,
+  ChefHat,
+  Coffee,
+  Dumbbell,
+  Flame,
+  Hammer,
+  Lock,
+  Moon,
+  ShoppingBag,
+  Sparkles,
+  Store,
+  Sun,
+  Tag,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  GameConfig,
+  ITEMS,
+  ITEM_MAP,
+  JOBS,
+  REAL_ACTIVITIES,
+  RECOVERY_ACTIONS,
+  SKILLS,
+  WORKSHOP_RECIPES,
+} from '../game/config';
+import {
+  formatRupiah,
+  getDailyMarketDeals,
+  getEffectiveLootSellValue,
+  getEquippedArmor,
+  getEquippedWeapon,
+  getGearUpgradeSpec,
+  getMealFocusWinBonusPct,
+  getMealVitalityHpBuff,
+  getNegotiationBonusPct,
+  getOnlinePriceInfo,
+  getSkillXpToNextLevel,
+} from '../game/engine';
 import type { GameSaveData, Item } from '../game/types';
 
 interface RealWorldViewProps {
@@ -11,8 +51,14 @@ interface RealWorldViewProps {
   onAdvanceDay: () => void;
   onBuyItem: (itemId: string) => void;
   onSellItem: (itemId: string, sellAll: boolean) => void;
+  onPerformActivity: (activityId: string) => void;
+  onCraftRecipe: (recipeId: string) => void;
+  onUpgradeGear: (slot: 'weapon' | 'armor') => void;
+  onBuyMarketDeal: (itemId: string) => void;
+  onSellOnline: (itemId: string, sellAll: boolean) => void;
 }
 
+type RealSubTab = 'DAILY' | 'SKILLS' | 'MARKET';
 type ShopCategory = 'weapon' | 'armor' | 'accessory' | 'consumable' | 'food';
 
 export function RealWorldView({
@@ -22,7 +68,13 @@ export function RealWorldView({
   onAdvanceDay,
   onBuyItem,
   onSellItem,
+  onPerformActivity,
+  onCraftRecipe,
+  onUpgradeGear,
+  onBuyMarketDeal,
+  onSellOnline,
 }: RealWorldViewProps) {
+  const [subTab, setSubTab] = useState<RealSubTab>('DAILY');
   const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
   const { player, inventory } = save;
 
@@ -38,14 +90,24 @@ export function RealWorldView({
     .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
     .filter((pair) => pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0);
 
+  const onlineEntries = inventory
+    .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
+    .filter((pair) => pair.item && (pair.item.type === 'loot' || pair.item.type === 'material') && pair.entry.quantity > 0);
+
   const ownedCount = (id: string) => inventory.find((e) => e.itemId === id)?.quantity ?? 0;
 
   const streakPct = Math.min(100, Math.round((player.dailyStreak / GameConfig.STREAK_THRESHOLD_DAYS) * 100));
   const actedToday = player.lastActionDay === player.day;
+  const dailyDeals = getDailyMarketDeals(player.day);
+  const negotiationPct = getNegotiationBonusPct(player);
+  const equippedWeapon = getEquippedWeapon(player);
+  const equippedArmor = getEquippedArmor(player);
+  const weaponUpgradeSpec = getGearUpgradeSpec(player, 'weapon');
+  const armorUpgradeSpec = getGearUpgradeSpec(player, 'armor');
 
   return (
-    <div className="space-y-6">
-      {/* Section Header + Next Day Primary CTA */}
+    <div className="space-y-5">
+      {/* Section Header + Next Day Primary CTA + Sub-tabs */}
       <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -56,7 +118,7 @@ export function RealWorldView({
               Kehidupan Sehari-hari
             </h1>
             <p className="text-sm text-[#a8a49c]">
-              Cari penghasilan, jaga energi, dan beli perlengkapan untuk pahlawanmu.
+              Cari penghasilan, latih keahlian nyata, dan tempa bekal untuk pahlawanmu.
             </p>
           </div>
 
@@ -106,243 +168,638 @@ export function RealWorldView({
             />
           </div>
         </div>
-      </section>
 
-      {/* Jobs */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-            <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-            <span>Pekerjaan Harian</span>
-          </h2>
-          <span className="text-xs text-[#9e9a91] tabular-nums">Energi tersisa: {player.energy}</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {JOBS.map((job) => {
-            const isUnlocked = player.day >= job.unlockDay;
-            const canAffordEnergy = player.energy >= job.energyCost;
-            const enabled = isUnlocked && canAffordEnergy;
-            return (
-              <div
-                key={job.id}
-                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-[#f3f1ec]">{job.name}</h3>
-                    {!isUnlocked && <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />}
-                  </div>
-                  <p className="text-sm text-[#a8a49c]">{job.subtitle}</p>
-                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-                    +{formatRupiah(job.pay)} · -{job.energyCost} Energi
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={!enabled}
-                  onClick={() => onJob(job.id)}
-                  className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
-                >
-                  {!isUnlocked
-                    ? `Buka Hari ke-${job.unlockDay}`
-                    : canAffordEnergy
-                      ? 'Kerjakan'
-                      : 'Energi Kurang'}
-                </button>
-              </div>
-            );
-          })}
+        {/* Real World Sub-tabs */}
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0f0f14] border border-white/[0.06] w-fit">
+          {(
+            [
+              { id: 'DAILY', label: 'Harian & Toko' },
+              { id: 'SKILLS', label: 'Keahlian & Bengkel' },
+              { id: 'MARKET', label: 'Pasar & Jual Online' },
+            ] as Array<{ id: RealSubTab; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`press-scale min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                subTab === t.id
+                  ? 'bg-[#f59e0b] text-[#0f0f14]'
+                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* Recovery Actions */}
-      <section className="space-y-3">
-        <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-          <Coffee className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-          <span>Pemulihan Tenaga &amp; Luka</span>
-        </h2>
+      {subTab === 'DAILY' && (
+        <>
+          {/* Jobs */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                <span>Pekerjaan Harian</span>
+              </h2>
+              <span className="text-xs text-[#9e9a91] tabular-nums">Energi tersisa: {player.energy}</span>
+            </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {RECOVERY_ACTIONS.map((action) => {
-            const canAfford = player.money >= action.moneyCost;
-            const Icon = action.id === 'EAT' ? Coffee : Moon;
-            return (
-              <div
-                key={action.id}
-                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/12 text-[#f59e0b] flex items-center justify-center shrink-0 mt-0.5">
-                    <Icon className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <h3 className="text-base font-semibold text-[#f3f1ec]">{action.name}</h3>
-                    <p className="text-sm text-[#a8a49c]">{action.subtitle}</p>
-                    <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
-                      +{action.energyRestore} Energi · +{action.hpRestore} HP ·{' '}
-                      <span className="whitespace-nowrap">
-                        {action.moneyCost > 0 ? formatRupiah(action.moneyCost) : 'Gratis'}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={!canAfford}
-                  onClick={() => onRecovery(action.id)}
-                  className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 text-sm font-semibold text-[#f3f1ec] shrink-0 whitespace-nowrap"
-                >
-                  {action.id === 'EAT' ? 'Makan' : 'Istirahat'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Sell Loot Bridge (Fantasy -> Real World Money) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-            <Tag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-            <span>Jual Jarahan Fantasi</span>
-          </h2>
-          <span className="text-xs text-[#9e9a91]">Tukar hasil misi menjadi uang</span>
-        </div>
-
-        {lootEntries.length === 0 ? (
-          <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-6 text-center space-y-2">
-            <Sparkles className="w-6 h-6 text-[#8e8a82] mx-auto" aria-hidden="true" />
-            <p className="text-sm text-[#a8a49c]">
-              Belum ada jarahan untuk dijual. Selesaikan misi di tab Fantasi untuk mendapat barang berharga.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {lootEntries.map(({ entry, item }) => (
-              <div
-                key={item.id}
-                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <h3 className="text-base font-semibold text-[#f3f1ec]">
-                    {item.name}{' '}
-                    <span className="text-sm font-mono text-[#f59e0b] tabular-nums">×{entry.quantity}</span>
-                  </h3>
-                  <p className="text-sm text-[#a8a49c]">{item.description}</p>
-                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
-                    Nilai jual: {formatRupiah(item.sellValue)} / buah
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onSellItem(item.id, false)}
-                    className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold text-[#f3f1ec] whitespace-nowrap"
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {JOBS.map((job) => {
+                const isUnlocked = player.day >= job.unlockDay;
+                const canAffordEnergy = player.energy >= job.energyCost;
+                const enabled = isUnlocked && canAffordEnergy;
+                return (
+                  <div
+                    key={job.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-4"
                   >
-                    Jual 1
-                  </button>
-                  {entry.quantity > 1 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">{job.name}</h3>
+                        {!isUnlocked && <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />}
+                      </div>
+                      <p className="text-sm text-[#a8a49c]">{job.subtitle}</p>
+                      <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
+                        +{formatRupiah(job.pay)} · -{job.energyCost} Energi
+                      </p>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => onSellItem(item.id, true)}
-                      className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#f59e0b]/15 hover:bg-[#f59e0b] text-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+                      disabled={!enabled}
+                      onClick={() => onJob(job.id)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
                     >
-                      Jual Semua
+                      {!isUnlocked
+                        ? `Buka Hari ke-${job.unlockDay}`
+                        : canAffordEnergy
+                          ? 'Kerjakan'
+                          : 'Energi Kurang'}
                     </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Shop */}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-2">
-          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-            <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-            <span>Toko Perlengkapan &amp; Bekal</span>
-          </h2>
-
-          {/* Interactive category filter buttons */}
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
-            {(
-              [
-                { id: 'weapon', label: 'Senjata' },
-                { id: 'armor', label: 'Zirah' },
-                { id: 'accessory', label: 'Aksesori' },
-                { id: 'consumable', label: 'Ramuan & Gulungan' },
-                { id: 'food', label: 'Makanan' },
-              ] as Array<{ id: ShopCategory; label: string }>
-            ).map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setShopCategory(cat.id)}
-                className={`press-scale min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  shopCategory === cat.id
-                    ? 'bg-[#f59e0b] text-[#0f0f14]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {shopItems.map((item) => {
-            const reqLv = item.requiredLevel ?? 1;
-            const meetsLevel = player.heroLevel >= reqLv;
-            const canBuy = meetsLevel && player.money >= item.price;
-            const owned = ownedCount(item.id);
-            const statLabel = formatItemEffect(item);
-
-            return (
-              <div
-                key={item.id}
-                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{item.name}</h3>
-                    {reqLv > 1 && (
-                      <span className={`text-[11px] font-mono tabular-nums ${meetsLevel ? 'text-[#a78bfa]' : 'text-[#ef4444]'}`}>
-                        Lv {reqLv}+
-                      </span>
-                    )}
-                    {owned > 0 && (
-                      <span className="text-xs text-[#9e9a91] tabular-nums shrink-0">
-                        Dimiliki: {owned}
-                      </span>
-                    )}
                   </div>
-                  <p className="text-sm text-[#a8a49c]">{item.description}</p>
-                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
-                    {statLabel} · {formatRupiah(item.price)}
-                  </p>
-                </div>
+                );
+              })}
+            </div>
+          </section>
 
-                <button
-                  type="button"
-                  disabled={!canBuy}
-                  onClick={() => onBuyItem(item.id)}
-                  className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold shrink-0 whitespace-nowrap"
-                >
-                  {meetsLevel ? 'Beli' : `Lv ${reqLv}`}
-                </button>
+          {/* Recovery Actions */}
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <Coffee className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>Pemulihan Tenaga &amp; Luka</span>
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {RECOVERY_ACTIONS.map((action) => {
+                const canAfford = player.money >= action.moneyCost;
+                const Icon = action.id === 'EAT' ? Coffee : Moon;
+                return (
+                  <div
+                    key={action.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/12 text-[#f59e0b] flex items-center justify-center shrink-0 mt-0.5">
+                        <Icon className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">{action.name}</h3>
+                        <p className="text-sm text-[#a8a49c]">{action.subtitle}</p>
+                        <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                          +{action.energyRestore} Energi · +{action.hpRestore} HP ·{' '}
+                          <span className="whitespace-nowrap">
+                            {action.moneyCost > 0 ? formatRupiah(action.moneyCost) : 'Gratis'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => onRecovery(action.id)}
+                      className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 text-sm font-semibold text-[#f3f1ec] shrink-0 whitespace-nowrap"
+                    >
+                      {action.id === 'EAT' ? 'Makan' : 'Istirahat'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Quick Sell Loot Bridge */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <Tag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                <span>Jual Cepat Jarahan Fantasi</span>
+              </h2>
+              <span className="text-xs text-[#9e9a91]">
+                {negotiationPct > 0 ? `Bonus Negosiasi +${negotiationPct}%` : 'Cek tab Pasar Online untuk harga harian'}
+              </span>
+            </div>
+
+            {lootEntries.length === 0 ? (
+              <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-6 text-center space-y-2">
+                <Sparkles className="w-6 h-6 text-[#8e8a82] mx-auto" aria-hidden="true" />
+                <p className="text-sm text-[#a8a49c]">
+                  Belum ada jarahan untuk dijual. Selesaikan misi di tab Fantasi untuk mendapat barang berharga.
+                </p>
               </div>
-            );
-          })}
-        </div>
-      </section>
+            ) : (
+              <div className="space-y-2.5">
+                {lootEntries.map(({ entry, item }) => {
+                  const sellPrice = getEffectiveLootSellValue(item, player);
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">
+                          {item.name}{' '}
+                          <span className="text-sm font-mono text-[#f59e0b] tabular-nums">×{entry.quantity}</span>
+                        </h3>
+                        <p className="text-sm text-[#a8a49c]">{item.description}</p>
+                        <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                          Nilai jual: {formatRupiah(sellPrice)} / buah
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onSellItem(item.id, false)}
+                          className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold text-[#f3f1ec] whitespace-nowrap"
+                        >
+                          Jual 1
+                        </button>
+                        {entry.quantity > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onSellItem(item.id, true)}
+                            className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#f59e0b]/15 hover:bg-[#f59e0b] text-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+                          >
+                            Jual Semua
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Shop */}
+          <section className="space-y-3">
+            <div className="flex flex-col gap-2">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                <span>Toko Perlengkapan &amp; Bekal</span>
+              </h2>
+
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
+                {(
+                  [
+                    { id: 'weapon', label: 'Senjata' },
+                    { id: 'armor', label: 'Zirah' },
+                    { id: 'accessory', label: 'Aksesori' },
+                    { id: 'consumable', label: 'Ramuan & Gulungan' },
+                    { id: 'food', label: 'Makanan' },
+                  ] as Array<{ id: ShopCategory; label: string }>
+                ).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setShopCategory(cat.id)}
+                    className={`press-scale min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      shopCategory === cat.id
+                        ? 'bg-[#f59e0b] text-[#0f0f14]'
+                        : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {shopItems.map((item) => {
+                const reqLv = item.requiredLevel ?? 1;
+                const meetsLevel = player.heroLevel >= reqLv;
+                const canBuy = meetsLevel && player.money >= item.price;
+                const owned = ownedCount(item.id);
+                const statLabel = formatItemEffect(item);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{item.name}</h3>
+                        {reqLv > 1 && (
+                          <span className={`text-[11px] font-mono tabular-nums ${meetsLevel ? 'text-[#a78bfa]' : 'text-[#ef4444]'}`}>
+                            Lv {reqLv}+
+                          </span>
+                        )}
+                        {owned > 0 && (
+                          <span className="text-xs text-[#9e9a91] tabular-nums shrink-0">
+                            Dimiliki: {owned}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-[#a8a49c]">{item.description}</p>
+                      <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                        {statLabel} · {formatRupiah(item.price)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canBuy}
+                      onClick={() => onBuyItem(item.id)}
+                      className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold shrink-0 whitespace-nowrap"
+                    >
+                      {meetsLevel ? 'Beli' : `Lv ${reqLv}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {subTab === 'SKILLS' && (
+        <>
+          {/* 4 Real World Skills (1-10) */}
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>Keahlian Dunia Nyata (Lv 1–10)</span>
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {SKILLS.map((skill) => {
+                const progress = player.skills?.[skill.id] ?? { level: 1, xp: 0 };
+                const needed = getSkillXpToNextLevel(progress.level);
+                const pct = progress.level >= skill.maxLevel ? 100 : Math.min(100, Math.round((progress.xp / needed) * 100));
+                const activeBonus =
+                  skill.id === 'fitness'
+                    ? `+${(progress.level - 1) * GameConfig.FITNESS_HP_PER_LEVEL} Max HP`
+                    : skill.id === 'cooking'
+                      ? `+${getMealFocusWinBonusPct(progress.level)}% Menang / ${getMealVitalityHpBuff(progress.level)} HP`
+                      : skill.id === 'crafting'
+                        ? `+${GameConfig.GEAR_UPGRADE_BASE_POWER + Math.floor((progress.level - 1) / 3)}/tingkat tempa`
+                        : `+${negotiationPct}% harga jual`;
+
+                return (
+                  <div
+                    key={skill.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 space-y-2.5"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="text-base font-semibold text-[#f3f1ec]">{skill.name}</h3>
+                      <span className="text-xs font-mono text-[#f59e0b] tabular-nums">
+                        Lv {progress.level}/{skill.maxLevel} · {activeBonus}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#a8a49c]">{skill.subtitle}</p>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] font-mono text-[#9e9a91]">
+                        <span>{skill.benefitLabel}</span>
+                        <span>{progress.level >= skill.maxLevel ? 'MAKS' : `${progress.xp}/${needed} XP`}</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+                        <div className="h-full rounded-full bg-[#f59e0b]" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Gym, Cooking, Library Activities */}
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <Dumbbell className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>Latihan, Memasak &amp; Perpustakaan</span>
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {REAL_ACTIVITIES.map((act) => {
+                const canDo = player.energy >= act.energyCost && player.money >= act.moneyCost;
+                const Icon =
+                  act.category === 'FITNESS'
+                    ? Dumbbell
+                    : act.category === 'COOKING'
+                      ? ChefHat
+                      : BookOpen;
+
+                return (
+                  <div
+                    key={act.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/12 text-[#f59e0b] flex items-center justify-center shrink-0 mt-0.5">
+                        <Icon className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">{act.name}</h3>
+                        <p className="text-xs text-[#a8a49c]">{act.subtitle}</p>
+                        <p className="text-xs font-medium text-[#a78bfa]">{act.supportsText}</p>
+                        <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                          Biaya: -{act.energyCost} Energi
+                          {act.moneyCost > 0 ? ` · ${formatRupiah(act.moneyCost)}` : ' · Gratis'} · {act.benefitPreview}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canDo}
+                      onClick={() => onPerformActivity(act.id)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-sm font-semibold text-[#f3f1ec]"
+                    >
+                      {player.energy < act.energyCost
+                        ? 'Energi Kurang'
+                        : player.money < act.moneyCost
+                          ? 'Uang Kurang'
+                          : 'Lakukan Aktivitas'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Workshop: Gear Upgrade +1..+5 & Craft Potions */}
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <Anvil className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>Bengkel Tempa Gear &amp; Racik Ramuan</span>
+            </h2>
+
+            {/* Upgrade Weapon & Armor */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(['weapon', 'armor'] as const).map((slot) => {
+                const item = slot === 'weapon' ? equippedWeapon : equippedArmor;
+                const spec = slot === 'weapon' ? weaponUpgradeSpec : armorUpgradeSpec;
+                const tier = slot === 'weapon' ? (player.weaponUpgrade ?? 0) : (player.armorUpgrade ?? 0);
+                const hasMaterials = spec
+                  ? spec.ingredients.every((ing) => ownedCount(ing.itemId) >= ing.quantity)
+                  : false;
+                const canUpgrade =
+                  Boolean(item) &&
+                  Boolean(spec) &&
+                  hasMaterials &&
+                  player.energy >= (spec?.energyCost ?? 0) &&
+                  player.money >= (spec?.moneyCost ?? 0);
+
+                return (
+                  <div
+                    key={slot}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">
+                          Tempa {slot === 'weapon' ? 'Senjata' : 'Zirah'}
+                        </h3>
+                        <span className="text-xs font-mono text-[#f59e0b]">
+                          +{tier}/{GameConfig.MAX_GEAR_UPGRADE}
+                        </span>
+                      </div>
+                      <p className="text-sm text-[#a8a49c]">
+                        Terpasang: <strong className="text-[#f3f1ec]">{item ? item.name : 'Belum dipasang'}</strong>
+                      </p>
+                      {spec ? (
+                        <>
+                          <p className="text-xs text-[#a78bfa]">
+                            Manfaat: +{spec.powerGain} {slot === 'weapon' ? 'Serangan' : 'Pertahanan'} (menjadi +{spec.nextTier})
+                          </p>
+                          <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                            Biaya: {formatRupiah(spec.moneyCost)} · -{spec.energyCost} Energi
+                          </p>
+                          <p className="text-xs text-[#9e9a91]">
+                            Bahan:{' '}
+                            {spec.ingredients
+                              .map((ing) => `${ITEM_MAP[ing.itemId]?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
+                              .join(' · ')}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-[#f59e0b]">Sudah mencapai tingkat tempa maksimal (+5)!</p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canUpgrade}
+                      onClick={() => onUpgradeGear(slot)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold"
+                    >
+                      {!item ? 'Pasang Gear Dulu' : !spec ? 'Maksimal (+5)' : `Tempa ke +${spec.nextTier}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Craft Potions from Fantasy Materials */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {WORKSHOP_RECIPES.map((recipe) => {
+                const craftLv = player.skills?.crafting?.level ?? 1;
+                const meetsSkill = craftLv >= recipe.minCraftingLevel;
+                const hasIngredients = recipe.ingredients.every((ing) => ownedCount(ing.itemId) >= ing.quantity);
+                const canCraft =
+                  meetsSkill &&
+                  hasIngredients &&
+                  player.energy >= recipe.energyCost &&
+                  player.money >= recipe.moneyCost;
+
+                return (
+                  <div
+                    key={recipe.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5">
+                          <Hammer className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                          <span>{recipe.name}</span>
+                        </h3>
+                        <span className="text-xs font-mono text-[#9e9a91]">
+                          Kerajinan Lv {recipe.minCraftingLevel}+
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#a8a49c]">{recipe.subtitle}</p>
+                      <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                        Biaya: {formatRupiah(recipe.moneyCost)} · -{recipe.energyCost} Energi · +{recipe.skillXpReward} XP Kerajinan
+                      </p>
+                      <p className="text-xs text-[#9e9a91]">
+                        Bahan:{' '}
+                        {recipe.ingredients
+                          .map((ing) => `${ITEM_MAP[ing.itemId]?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
+                          .join(' · ')}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canCraft}
+                      onClick={() => onCraftRecipe(recipe.id)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-sm font-semibold text-[#f3f1ec]"
+                    >
+                      {!meetsSkill ? `Butuh Kerajinan Lv ${recipe.minCraftingLevel}` : 'Racik Ramuan'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {subTab === 'MARKET' && (
+        <>
+          {/* Daily Rotating Discount Market */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <Store className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                <span>Pasar Promo Harian (Hari ke-{player.day})</span>
+              </h2>
+              <span className="text-xs text-[#9e9a91]">Stok berganti tiap hari (+8 XP Negosiasi)</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {dailyDeals.map(({ item, discountPct, discountedPrice }) => {
+                const reqLv = item.requiredLevel ?? 1;
+                const meetsLv = player.heroLevel >= reqLv;
+                const canBuy = meetsLv && player.money >= discountedPrice;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/35 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-bold text-[#f59e0b]">
+                          DISKON -{discountPct}%
+                        </span>
+                        {reqLv > 1 && <span className="text-[11px] font-mono text-[#a78bfa]">Lv {reqLv}+</span>}
+                      </div>
+                      <h3 className="text-base font-semibold text-[#f3f1ec]">{item.name}</h3>
+                      <p className="text-xs text-[#a8a49c]">{item.description}</p>
+                      <p className="text-xs font-mono tabular-nums pt-1">
+                        <span className="line-through text-[#8e8a82] mr-2">{formatRupiah(item.price)}</span>
+                        <span className="text-[#f59e0b] font-semibold">{formatRupiah(discountedPrice)}</span>
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canBuy}
+                      onClick={() => onBuyMarketDeal(item.id)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold"
+                    >
+                      {!meetsLv ? `Butuh Lv ${reqLv}` : 'Beli Promo'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Online Selling with Daily Price Fluctuation */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <Tag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                <span>Jual Online (Fluktuasi Harga Harian)</span>
+              </h2>
+              <span className="text-xs font-mono text-[#f59e0b]">
+                Bonus Negosiasi: +{negotiationPct}%
+              </span>
+            </div>
+
+            {onlineEntries.length === 0 ? (
+              <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-6 text-center space-y-2">
+                <Sparkles className="w-6 h-6 text-[#8e8a82] mx-auto" aria-hidden="true" />
+                <p className="text-sm text-[#a8a49c]">
+                  Belum ada jarahan atau bahan di tas untuk dijual online.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {onlineEntries.map(({ entry, item }) => {
+                  const info = getOnlinePriceInfo(item, player);
+                  const trendBadge =
+                    info.trend === 'UP'
+                      ? { label: `Naik (${Math.round(info.multiplier * 100)}%)`, color: '#4ade80', Icon: TrendingUp }
+                      : info.trend === 'DOWN'
+                        ? { label: `Turun (${Math.round(info.multiplier * 100)}%)`, color: '#f87171', Icon: TrendingDown }
+                        : { label: `Stabil (${Math.round(info.multiplier * 100)}%)`, color: '#cbc6bc', Icon: Tag };
+                  const TrendIcon = trendBadge.Icon;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#f3f1ec]">
+                            {item.name} <span className="font-mono text-[#f59e0b]">×{entry.quantity}</span>
+                          </h3>
+                          <span
+                            className="inline-flex items-center gap-1 text-xs font-mono"
+                            style={{ color: trendBadge.color }}
+                          >
+                            <TrendIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{trendBadge.label}</span>
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#a8a49c]">
+                          Harga pasar hari ini: <strong className="text-[#f3f1ec]">{formatRupiah(info.unitPrice)}</strong> / buah (melatih Negosiasi)
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onSellOnline(item.id, false)}
+                          className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold text-[#f3f1ec] whitespace-nowrap"
+                        >
+                          Jual 1
+                        </button>
+                        {entry.quantity > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onSellOnline(item.id, true)}
+                            className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#f59e0b]/15 hover:bg-[#f59e0b] text-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+                          >
+                            Jual Semua
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

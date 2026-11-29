@@ -1,11 +1,14 @@
 import { Award, Heart, Shield, Sword } from 'lucide-react';
-import { GameConfig } from '../game/config';
+import { GameConfig, SKILLS } from '../game/config';
 import {
+  getBestiaryBonuses,
   getEquippedAccessory,
   getEquippedArmor,
   getEquippedWeapon,
+  getGearUpgradePowerPerTier,
   getHeroPower,
   getPlayerMaxHp,
+  getSkillLevel,
 } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
@@ -20,6 +23,18 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
   const weapon = getEquippedWeapon(player);
   const armor = getEquippedArmor(player);
   const accessory = getEquippedAccessory(player);
+  const bestiaryBonus = getBestiaryBonuses(player);
+  const tierPower = getGearUpgradePowerPerTier(getSkillLevel(player, 'crafting'));
+  const totalAttack =
+    player.attack +
+    (weapon?.power ?? 0) +
+    (player.weaponId ? (player.weaponUpgrade ?? 0) * tierPower : 0) +
+    bestiaryBonus.attackBonus;
+  const totalDefense =
+    player.defense +
+    (armor?.power ?? 0) +
+    (player.armorId ? (player.armorUpgrade ?? 0) * tierPower : 0) +
+    bestiaryBonus.defenseBonus;
   const recentLogs = logs.slice(0, 5);
 
   return (
@@ -78,7 +93,7 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 <span>ATK</span>
               </div>
               <div className="text-sm font-semibold text-[#f3f1ec]">
-                {player.attack + (weapon?.power ?? 0)}
+                {totalAttack}
               </div>
             </div>
             <div className="rounded-xl bg-[#0f0f14] p-2">
@@ -87,7 +102,7 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 <span>DEF</span>
               </div>
               <div className="text-sm font-semibold text-[#f3f1ec]">
-                {player.defense + (armor?.power ?? 0)}
+                {totalDefense}
               </div>
             </div>
           </div>
@@ -96,13 +111,13 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
             <div className="flex justify-between gap-2">
               <span>Senjata</span>
               <span className="text-[#f3f1ec] font-medium truncate">
-                {weapon ? weapon.name : 'Kosong'}
+                {weapon ? `${weapon.name}${player.weaponUpgrade ? ` +${player.weaponUpgrade}` : ''}` : 'Kosong'}
               </span>
             </div>
             <div className="flex justify-between gap-2">
               <span>Zirah</span>
               <span className="text-[#f3f1ec] font-medium truncate">
-                {armor ? armor.name : 'Kosong'}
+                {armor ? `${armor.name}${player.armorUpgrade ? ` +${player.armorUpgrade}` : ''}` : 'Kosong'}
               </span>
             </div>
             <div className="flex justify-between gap-2">
@@ -111,6 +126,15 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 {accessory ? accessory.name : 'Kosong'}
               </span>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/[0.06] text-[11px]">
+            {SKILLS.map((s) => (
+              <div key={s.id} className="flex justify-between bg-[#0f0f14] rounded-lg px-2 py-1">
+                <span className="text-[#9e9a91]">{s.name}</span>
+                <span className="font-mono text-[#f59e0b]">Lv {getSkillLevel(player, s.id)}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

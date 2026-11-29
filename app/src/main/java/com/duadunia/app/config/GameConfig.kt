@@ -40,10 +40,130 @@ object GameConfig {
     const val BOSS_DIFFICULTY_PER_TIER = 25
     const val SUGGESTED_MIN_POWER_OFFSET = 10
 
+    // Real World skills & upgrades
+    const val MAX_SKILL_LEVEL = 10
+    const val SKILL_BASE_XP = 20
+    const val SKILL_XP_STEP = 15
+    const val FITNESS_HP_PER_LEVEL = 8
+    const val NEGOTIATION_BONUS_PER_LEVEL = 0.04
+    const val MAX_GEAR_UPGRADE = 5
+    const val GEAR_UPGRADE_BASE_POWER = 3
+    const val DUNGEON_START_ENERGY = 20
+    const val DUNGEON_STEP_ENERGY = 10
+
     // History caps
     const val MAX_LOG_ENTRIES = 120
     const val MAX_BATTLE_HISTORY = 10
 }
+
+enum class SkillId(val key: String) {
+    FITNESS("fitness"),
+    COOKING("cooking"),
+    CRAFTING("crafting"),
+    NEGOTIATION("negotiation")
+}
+
+data class SkillDefinition(
+    val id: SkillId,
+    val name: String,
+    val subtitle: String,
+    val benefitLabel: String,
+    val maxLevel: Int = GameConfig.MAX_SKILL_LEVEL
+)
+
+enum class RealActivityCategory {
+    FITNESS, COOKING, LIBRARY
+}
+
+data class RealActivityDefinition(
+    val id: String,
+    val category: RealActivityCategory,
+    val skillId: SkillId,
+    val name: String,
+    val subtitle: String,
+    val supportsText: String,
+    val benefitPreview: String,
+    val energyCost: Int,
+    val moneyCost: Int,
+    val skillXpReward: Int
+)
+
+data class RecipeIngredient(
+    val itemId: String,
+    val quantity: Int
+)
+
+data class WorkshopRecipeDefinition(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val resultItemId: String,
+    val resultQty: Int,
+    val energyCost: Int,
+    val moneyCost: Int,
+    val ingredients: List<RecipeIngredient>,
+    val minCraftingLevel: Int,
+    val skillXpReward: Int
+)
+
+data class RegionDefinition(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val unlockLevel: Int,
+    val exploreEnergyCost: Int,
+    val enemyTypes: List<EnemyType>,
+    val materialIds: List<String>,
+    val questIds: List<String>,
+    val bossName: String,
+    val bossEnemyType: EnemyType,
+    val bossDifficulty: Int,
+    val bossXpReward: Int,
+    val bossLootId: String,
+    val exploreBonusMoney: Int,
+    val exploreBonusItemId: String
+)
+
+enum class BountyTargetType {
+    WIN_QUEST, EXPLORE_REGION, DEFEAT_ENEMY
+}
+
+data class DailyBountyState(
+    val id: String,
+    val title: String,
+    val description: String,
+    val targetType: BountyTargetType,
+    val enemyType: EnemyType? = null,
+    val targetCount: Int,
+    val currentCount: Int,
+    val rewardMoney: Int,
+    val rewardXp: Int,
+    val rewardItemId: String? = null,
+    val claimed: Boolean = false
+)
+
+data class DungeonRunState(
+    val active: Boolean = false,
+    val floor: Int = 0,
+    val maxFloors: Int = 3,
+    val awaitingChoice: Boolean = false,
+    val accumulatedMoney: Int = 0,
+    val accumulatedXp: Int = 0,
+    val accumulatedLootIds: List<String> = emptyList(),
+    val lastFloorText: String = ""
+)
+
+data class BestiaryMilestone(
+    val id: String,
+    val enemyType: EnemyType,
+    val label: String,
+    val targetKills: Int,
+    val bonusText: String,
+    val attackBonus: Int = 0,
+    val defenseBonus: Int = 0,
+    val maxHpBonus: Int = 0,
+    val winPctBonus: Int = 0
+)
 
 data class JobDefinition(
     val id: String,
@@ -78,6 +198,7 @@ data class EnemyFlavor(
 
 data class QuestDefinition(
     val id: String,
+    val regionId: String,
     val difficulty: QuestDifficulty,
     val enemyType: EnemyType,
     val name: String,
@@ -162,6 +283,233 @@ object GameCatalog {
         RecoveryActionDefinition("REST", "Istirahat", "Rebahan pulihkan tenaga & luka", 0, 25, 45)
     )
 
+    val skills = listOf(
+        SkillDefinition(SkillId.FITNESS, "Kebugaran", "Olahraga rutin memperkuat fisik pahlawan", "+8 Max HP per level di atas Lv 1"),
+        SkillDefinition(SkillId.COOKING, "Memasak", "Bekal masakan memberi buff tempur lebih kuat", "Buff misi +5% s/d +15% menang atau +HP serap luka"),
+        SkillDefinition(SkillId.CRAFTING, "Kerajinan", "Meracik ramuan & menempa gear +1 s/d +5", "Bonus tempa lebih tinggi & bonus racikan di Lv 5+"),
+        SkillDefinition(SkillId.NEGOTIATION, "Negosiasi", "Tawar-menawar cerdas di jual beli online", "+4% harga jual jarahan per level di atas Lv 1")
+    )
+
+    val realActivities = listOf(
+        RealActivityDefinition(
+            id = "act_jogging",
+            category = RealActivityCategory.FITNESS,
+            skillId = SkillId.FITNESS,
+            name = "Jogging Taman Kota",
+            subtitle = "Lari pagi ringan untuk kebugaran jangka panjang",
+            supportsText = "Mendukung Fantasi: +Max HP Pahlawan & +Kebugaran",
+            benefitPreview = "+12 XP Kebugaran • Gratis",
+            energyCost = 15,
+            moneyCost = 0,
+            skillXpReward = 12
+        ),
+        RealActivityDefinition(
+            id = "act_gym",
+            category = RealActivityCategory.FITNESS,
+            skillId = SkillId.FITNESS,
+            name = "Latihan Beban di Gym",
+            subtitle = "Sesi angkat beban intensif bersama pelatih",
+            supportsText = "Mendukung Fantasi: +Max HP Pahlawan & +6 HP pulih",
+            benefitPreview = "+22 XP Kebugaran • +6 HP",
+            energyCost = 22,
+            moneyCost = 12_000,
+            skillXpReward = 22
+        ),
+        RealActivityDefinition(
+            id = "act_cook_focus",
+            category = RealActivityCategory.COOKING,
+            skillId = SkillId.COOKING,
+            name = "Masak Bekal Fokus",
+            subtitle = "Hidangan berenergi untuk mempertajam insting tempur",
+            supportsText = "Mendukung Fantasi: +5%–15% Peluang Menang (1 misi)",
+            benefitPreview = "Buff Menang 1 Misi • +16 XP Memasak",
+            energyCost = 12,
+            moneyCost = 12_000,
+            skillXpReward = 16
+        ),
+        RealActivityDefinition(
+            id = "act_cook_hearty",
+            category = RealActivityCategory.COOKING,
+            skillId = SkillId.COOKING,
+            name = "Masak Sup Vitalitas",
+            subtitle = "Kaldu bergizi tinggi peredam luka pertarungan",
+            supportsText = "Mendukung Fantasi: Serap 15–42 luka di misi berikutnya",
+            benefitPreview = "Buff Perisai HP 1 Misi • +16 XP Memasak",
+            energyCost = 12,
+            moneyCost = 15_000,
+            skillXpReward = 16
+        ),
+        RealActivityDefinition(
+            id = "act_study_library",
+            category = RealActivityCategory.LIBRARY,
+            skillId = SkillId.NEGOTIATION,
+            name = "Belajar di Perpustakaan",
+            subtitle = "Pelajari taktik monster & catatan perdagangan kuno",
+            supportsText = "Mendukung Fantasi: +35% Bonus XP (1 misi) & +Negosiasi",
+            benefitPreview = "+35% XP Misi Berikutnya • +14 XP Negosiasi",
+            energyCost = 15,
+            moneyCost = 5_000,
+            skillXpReward = 14
+        )
+    )
+
+    val workshopRecipes = listOf(
+        WorkshopRecipeDefinition(
+            id = "craft_pot_healing",
+            name = "Racik Ramuan Penyembuh",
+            subtitle = "Olah Herba Hutan Kabut menjadi ramuan pemulih +45 HP",
+            resultItemId = "pot_healing",
+            resultQty = 1,
+            energyCost = 10,
+            moneyCost = 6_000,
+            ingredients = listOf(RecipeIngredient("mat_forest_herb", 2)),
+            minCraftingLevel = 1,
+            skillXpReward = 15
+        ),
+        WorkshopRecipeDefinition(
+            id = "craft_pot_stamina",
+            name = "Racik Ramuan Stamina",
+            subtitle = "Suling herba & getah rawa menjadi pengisi +35 Energi",
+            resultItemId = "pot_stamina",
+            resultQty = 1,
+            energyCost = 12,
+            moneyCost = 8_000,
+            ingredients = listOf(RecipeIngredient("mat_forest_herb", 1), RecipeIngredient("mat_swamp_resin", 1)),
+            minCraftingLevel = 2,
+            skillXpReward = 18
+        ),
+        WorkshopRecipeDefinition(
+            id = "craft_pot_fury",
+            name = "Racik Eliksir Fokus",
+            subtitle = "Ekstrak Serpihan Rune untuk +10% peluang menang misi",
+            resultItemId = "pot_fury",
+            resultQty = 1,
+            energyCost = 14,
+            moneyCost = 12_000,
+            ingredients = listOf(RecipeIngredient("mat_rune_shard", 1), RecipeIngredient("mat_forest_herb", 1)),
+            minCraftingLevel = 2,
+            skillXpReward = 20
+        ),
+        WorkshopRecipeDefinition(
+            id = "craft_pot_greater_healing",
+            name = "Racik Pemulih Agung",
+            subtitle = "Ramuan tingkat lanjut pemulih +90 HP dari kristal beku",
+            resultItemId = "pot_greater_healing",
+            resultQty = 1,
+            energyCost = 15,
+            moneyCost = 14_000,
+            ingredients = listOf(RecipeIngredient("mat_frost_crystal", 1), RecipeIngredient("mat_swamp_resin", 1)),
+            minCraftingLevel = 3,
+            skillXpReward = 25
+        )
+    )
+
+    val regions = listOf(
+        RegionDefinition(
+            id = "reg_foggy_forest",
+            name = "Hutan Kabut",
+            subtitle = "Hutan rimbun gerbang awal tempat goblin & serigala berkeliaran",
+            unlockLevel = 1,
+            exploreEnergyCost = 10,
+            enemyTypes = listOf(EnemyType.GOBLIN, EnemyType.BEAST),
+            materialIds = listOf("mat_forest_herb", "mat_beast_hide"),
+            questIds = listOf("quest_easy", "quest_beast_meadow", "quest_goblin_camp"),
+            bossName = "Raja Goblin Kabut",
+            bossEnemyType = EnemyType.GOBLIN,
+            bossDifficulty = 30,
+            bossXpReward = 120,
+            bossLootId = "loot_goblin_horn",
+            exploreBonusMoney = 40_000,
+            exploreBonusItemId = "pot_healing"
+        ),
+        RegionDefinition(
+            id = "reg_old_ruins",
+            name = "Reruntuhan Tua",
+            subtitle = "Menara & katakomba kuno yang dijaga golem serta ksatria mayat hidup",
+            unlockLevel = 3,
+            exploreEnergyCost = 14,
+            enemyTypes = listOf(EnemyType.GOLEM, EnemyType.UNDEAD),
+            materialIds = listOf("mat_ancient_ore", "mat_rune_shard"),
+            questIds = listOf("quest_normal", "quest_crypt"),
+            bossName = "Penjaga Kuil Runtuh",
+            bossEnemyType = EnemyType.UNDEAD,
+            bossDifficulty = 42,
+            bossXpReward = 185,
+            bossLootId = "loot_ancient_tome",
+            exploreBonusMoney = 65_000,
+            exploreBonusItemId = "pot_fury"
+        ),
+        RegionDefinition(
+            id = "reg_misty_swamp",
+            name = "Rawa Berkabut",
+            subtitle = "Lembah beracun penghasil getah energi dan sarang monster buas",
+            unlockLevel = 5,
+            exploreEnergyCost = 16,
+            enemyTypes = listOf(EnemyType.BEAST, EnemyType.UNDEAD),
+            materialIds = listOf("mat_swamp_resin", "mat_forest_herb"),
+            questIds = listOf("quest_swamp_beasts", "quest_hard", "quest_undead_fort", "quest_boss"),
+            bossName = "Hydra Rawa Beracun",
+            bossEnemyType = EnemyType.BEAST,
+            bossDifficulty = 54,
+            bossXpReward = 260,
+            bossLootId = "loot_venom_gland",
+            exploreBonusMoney = 95_000,
+            exploreBonusItemId = "scr_treasure"
+        ),
+        RegionDefinition(
+            id = "reg_frost_mountain",
+            name = "Pegunungan Beku",
+            subtitle = "Puncak salju tempat bijih kuno & kristal dingin terbentuk",
+            unlockLevel = 8,
+            exploreEnergyCost = 20,
+            enemyTypes = listOf(EnemyType.GOLEM, EnemyType.DRAGON),
+            materialIds = listOf("mat_frost_crystal", "mat_ancient_ore"),
+            questIds = listOf("quest_citadel", "quest_obsidian_golems", "quest_boss_colossus"),
+            bossName = "Titan Es Purba",
+            bossEnemyType = EnemyType.GOLEM,
+            bossDifficulty = 68,
+            bossXpReward = 360,
+            bossLootId = "loot_obsidian_plate",
+            exploreBonusMoney = 140_000,
+            exploreBonusItemId = "scr_shield"
+        ),
+        RegionDefinition(
+            id = "reg_shadow_castle",
+            name = "Kastil Bayangan",
+            subtitle = "Benteng akhir tempat naga bayangan & debu sihir gelap berkumpul",
+            unlockLevel = 11,
+            exploreEnergyCost = 24,
+            enemyTypes = listOf(EnemyType.DRAGON, EnemyType.UNDEAD),
+            materialIds = listOf("mat_shadow_dust", "mat_rune_shard"),
+            questIds = listOf("quest_abyssal_wyrm", "quest_boss_emperor"),
+            bossName = "Adipati Naga Bayangan",
+            bossEnemyType = EnemyType.DRAGON,
+            bossDifficulty = 84,
+            bossXpReward = 500,
+            bossLootId = "loot_dragon_heart",
+            exploreBonusMoney = 220_000,
+            exploreBonusItemId = "pot_greater_healing"
+        )
+    )
+
+    val regionsById = regions.associateBy { it.id }
+
+    val bestiaryMilestones = listOf(
+        BestiaryMilestone("best_goblin_5", EnemyType.GOBLIN, "Pemburu Goblin", 5, "+2 Serangan permanen", attackBonus = 2),
+        BestiaryMilestone("best_beast_5", EnemyType.BEAST, "Penjinak Rimba", 5, "+10 Max HP permanen", maxHpBonus = 10),
+        BestiaryMilestone("best_undead_5", EnemyType.UNDEAD, "Penjaga Makam Suci", 5, "+2% Peluang Menang permanen", winPctBonus = 2),
+        BestiaryMilestone("best_golem_5", EnemyType.GOLEM, "Penghancur Batu", 5, "+3 Pertahanan permanen", defenseBonus = 3),
+        BestiaryMilestone("best_dragon_5", EnemyType.DRAGON, "Pembasmi Naga", 5, "+4 Serangan & +3% Menang permanen", attackBonus = 4, winPctBonus = 3)
+    )
+
+    val enemyLabels: Map<EnemyType, String> = mapOf(
+        EnemyType.GOBLIN to "Goblin",
+        EnemyType.BEAST to "Binatang Buas",
+        EnemyType.UNDEAD to "Mayat Hidup",
+        EnemyType.GOLEM to "Golem",
+        EnemyType.DRAGON to "Naga"
+    )
+
     val enemyFlavorText: Map<EnemyType, EnemyFlavor> = mapOf(
         EnemyType.GOBLIN to EnemyFlavor(
             win = "Gerombolan goblin kocar-kacir meninggalkan belati karatan mereka di balik semak!",
@@ -189,6 +537,7 @@ object GameCatalog {
         // Tier 1: EASY (3 quests)
         QuestDefinition(
             id = "quest_easy",
+            regionId = "reg_foggy_forest",
             difficulty = QuestDifficulty.EASY,
             enemyType = EnemyType.GOBLIN,
             name = "Patroli Hutan Kabut",
@@ -209,6 +558,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_beast_meadow",
+            regionId = "reg_foggy_forest",
             difficulty = QuestDifficulty.EASY,
             enemyType = EnemyType.BEAST,
             name = "Perburuan Serigala Lembah",
@@ -229,6 +579,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_goblin_camp",
+            regionId = "reg_foggy_forest",
             difficulty = QuestDifficulty.EASY,
             enemyType = EnemyType.GOBLIN,
             name = "Perkemahan Perampok Goblin",
@@ -251,6 +602,7 @@ object GameCatalog {
         // Tier 2: NORMAL (3 quests)
         QuestDefinition(
             id = "quest_normal",
+            regionId = "reg_old_ruins",
             difficulty = QuestDifficulty.NORMAL,
             enemyType = EnemyType.GOLEM,
             name = "Reruntuhan Menara Tua",
@@ -271,6 +623,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_crypt",
+            regionId = "reg_old_ruins",
             difficulty = QuestDifficulty.NORMAL,
             enemyType = EnemyType.UNDEAD,
             name = "Katakomba Abadi",
@@ -291,6 +644,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_swamp_beasts",
+            regionId = "reg_misty_swamp",
             difficulty = QuestDifficulty.NORMAL,
             enemyType = EnemyType.BEAST,
             name = "Rawa Miasma & Ular Raksasa",
@@ -313,6 +667,7 @@ object GameCatalog {
         // Tier 3: HARD (3 quests)
         QuestDefinition(
             id = "quest_hard",
+            regionId = "reg_misty_swamp",
             difficulty = QuestDifficulty.HARD,
             enemyType = EnemyType.DRAGON,
             name = "Ngarai Naga Bayangan",
@@ -333,6 +688,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_undead_fort",
+            regionId = "reg_misty_swamp",
             difficulty = QuestDifficulty.HARD,
             enemyType = EnemyType.UNDEAD,
             name = "Benteng Ksatria Mati",
@@ -353,6 +709,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_citadel",
+            regionId = "reg_frost_mountain",
             difficulty = QuestDifficulty.HARD,
             enemyType = EnemyType.DRAGON,
             name = "Benteng Naga Kuno",
@@ -375,6 +732,7 @@ object GameCatalog {
         // Tier 4: ELITE (2 quests)
         QuestDefinition(
             id = "quest_obsidian_golems",
+            regionId = "reg_frost_mountain",
             difficulty = QuestDifficulty.ELITE,
             enemyType = EnemyType.GOLEM,
             name = "Kawah Golem Obsidian",
@@ -395,6 +753,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_abyssal_wyrm",
+            regionId = "reg_shadow_castle",
             difficulty = QuestDifficulty.ELITE,
             enemyType = EnemyType.DRAGON,
             name = "Sarang Wyrm Purba",
@@ -417,6 +776,7 @@ object GameCatalog {
         // Tier 5: BOSS (3 different bosses, unlocking every 5 hero levels: 5, 10, 15)
         QuestDefinition(
             id = "quest_boss",
+            regionId = "reg_misty_swamp",
             difficulty = QuestDifficulty.BOSS,
             enemyType = EnemyType.UNDEAD,
             name = "Takhta Raja Bayangan",
@@ -438,6 +798,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_boss_colossus",
+            regionId = "reg_frost_mountain",
             difficulty = QuestDifficulty.BOSS,
             enemyType = EnemyType.GOLEM,
             name = "Kubah Titan Golem",
@@ -459,6 +820,7 @@ object GameCatalog {
         ),
         QuestDefinition(
             id = "quest_boss_emperor",
+            regionId = "reg_shadow_castle",
             difficulty = QuestDifficulty.BOSS,
             enemyType = EnemyType.DRAGON,
             name = "Puncak Kaisar Naga",

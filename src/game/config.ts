@@ -6,7 +6,12 @@ import type {
   PlayerState,
   QuestDefinition,
   RandomEventDefinition,
+  RealActivityDefinition,
   RecoveryActionDefinition,
+  RegionDefinition,
+  SkillDefinition,
+  SkillId,
+  WorkshopRecipeDefinition,
 } from './types';
 
 export const GameConfig = {
@@ -49,10 +54,52 @@ export const GameConfig = {
   BOSS_DIFFICULTY_PER_TIER: 25,
   SUGGESTED_MIN_POWER_OFFSET: 10,
 
+  // Real World skills & upgrades
+  MAX_SKILL_LEVEL: 10,
+  SKILL_BASE_XP: 20,
+  SKILL_XP_STEP: 15,
+  FITNESS_HP_PER_LEVEL: 8,
+  NEGOTIATION_BONUS_PER_LEVEL: 0.04,
+  MAX_GEAR_UPGRADE: 5,
+  GEAR_UPGRADE_BASE_POWER: 3,
+  DUNGEON_START_ENERGY: 20,
+  DUNGEON_STEP_ENERGY: 10,
+
   // History caps
   MAX_LOG_ENTRIES: 120,
   MAX_BATTLE_HISTORY: 10,
 } as const;
+
+export const INITIAL_SKILLS: Record<SkillId, { level: number; xp: number }> = {
+  fitness: { level: 1, xp: 0 },
+  cooking: { level: 1, xp: 0 },
+  crafting: { level: 1, xp: 0 },
+  negotiation: { level: 1, xp: 0 },
+};
+
+export const INITIAL_BESTIARY: Record<EnemyType, number> = {
+  GOBLIN: 0,
+  BEAST: 0,
+  UNDEAD: 0,
+  GOLEM: 0,
+  DRAGON: 0,
+};
+
+export const INITIAL_REGION_PROGRESS: Record<string, number> = {
+  reg_foggy_forest: 0,
+  reg_old_ruins: 0,
+  reg_misty_swamp: 0,
+  reg_frost_mountain: 0,
+  reg_shadow_castle: 0,
+};
+
+export const INITIAL_REGION_BOSS_CLEARED: Record<string, boolean> = {
+  reg_foggy_forest: false,
+  reg_old_ruins: false,
+  reg_misty_swamp: false,
+  reg_frost_mountain: false,
+  reg_shadow_castle: false,
+};
 
 export const INITIAL_PLAYER: PlayerState = {
   day: GameConfig.INITIAL_DAY,
@@ -66,10 +113,15 @@ export const INITIAL_PLAYER: PlayerState = {
   weaponId: null,
   armorId: null,
   accessoryId: null,
+  weaponUpgrade: 0,
+  armorUpgrade: 0,
   mustRest: false,
   activePotionAttackBonus: 0,
   shieldScrollActive: false,
   treasureScrollActive: false,
+  mealWinBonusPct: 0,
+  mealHpBuff: 0,
+  libraryXpBonusPct: 0,
   lastBossClearedTier: 0,
   lastCompletedQuestId: null,
   dailyStreak: 0,
@@ -82,6 +134,28 @@ export const INITIAL_PLAYER: PlayerState = {
   lastFantasyEventId: null,
   pendingEventId: null,
   endingShown: false,
+  skills: {
+    fitness: { ...INITIAL_SKILLS.fitness },
+    cooking: { ...INITIAL_SKILLS.cooking },
+    crafting: { ...INITIAL_SKILLS.crafting },
+    negotiation: { ...INITIAL_SKILLS.negotiation },
+  },
+  regionProgress: { ...INITIAL_REGION_PROGRESS },
+  regionBossCleared: { ...INITIAL_REGION_BOSS_CLEARED },
+  bestiary: { ...INITIAL_BESTIARY },
+  bestiaryMilestones: {},
+  bountyDay: 0,
+  bounties: [],
+  dungeon: {
+    active: false,
+    floor: 0,
+    maxFloors: 3,
+    awaitingChoice: false,
+    accumulatedMoney: 0,
+    accumulatedXp: 0,
+    accumulatedLootIds: [],
+    lastFloorText: '',
+  },
 };
 
 export const ITEMS: Item[] = [
@@ -433,6 +507,78 @@ export const ITEMS: Item[] = [
     description: 'Makanan hemat +28 Energi dan +10 HP dari inventori',
   },
 
+  // Gathering Materials (Found by exploring regions -> used in Workshop)
+  {
+    id: 'mat_forest_herb',
+    name: 'Herba Hutan Kabut',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 9_000,
+    effectPreview: 'Bahan Bengkel (Ramuan Penyembuh & Stamina)',
+    description: 'Daun penyembuh liar dari Hutan Kabut untuk racikan ramuan',
+  },
+  {
+    id: 'mat_beast_hide',
+    name: 'Kulit Binatang Liar',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 11_000,
+    effectPreview: 'Bahan Bengkel (Upgrade Zirah)',
+    description: 'Kulit tebal serigala & beruang hutan untuk penguat zirah',
+  },
+  {
+    id: 'mat_ancient_ore',
+    name: 'Bijih Besi Kuno',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 16_000,
+    effectPreview: 'Bahan Bengkel (Upgrade Senjata & Zirah)',
+    description: 'Logam murni dari reruntuhan & pegunungan untuk menempa gear',
+  },
+  {
+    id: 'mat_rune_shard',
+    name: 'Serpihan Rune Sihir',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 18_000,
+    effectPreview: 'Bahan Bengkel (Eliksir Fokus & Upgrade Gear)',
+    description: 'Batu ukir bermuatan mana untuk ramuan fokus dan tempa lanjutan',
+  },
+  {
+    id: 'mat_swamp_resin',
+    name: 'Getah Rawa Bercahaya',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 20_000,
+    effectPreview: 'Bahan Bengkel (Ramuan Stamina & Pemulih Agung)',
+    description: 'Resin berenergi tinggi dari rawa berkabut',
+  },
+  {
+    id: 'mat_frost_crystal',
+    name: 'Kristal Embun Beku',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 26_000,
+    effectPreview: 'Bahan Bengkel (Ramuan Pemulih Agung)',
+    description: 'Kristal dingin pemurni energi dari Pegunungan Beku',
+  },
+  {
+    id: 'mat_shadow_dust',
+    name: 'Debu Kristal Bayangan',
+    type: 'material',
+    price: 0,
+    power: 0,
+    sellValue: 32_000,
+    effectPreview: 'Bahan Bengkel (Tempa Gear +4/+5)',
+    description: 'Partikel sihir pekat dari Kastil Bayangan',
+  },
+
   // Common Loot (Fantasy drops -> sold in Real World)
   {
     id: 'loot_goblin_fang',
@@ -693,6 +839,328 @@ export const RECOVERY_ACTIONS: RecoveryActionDefinition[] = [
   },
 ];
 
+export const SKILLS: SkillDefinition[] = [
+  {
+    id: 'fitness',
+    name: 'Kebugaran',
+    subtitle: 'Olahraga rutin memperkuat fisik pahlawan',
+    benefitLabel: '+8 Max HP per level di atas Lv 1',
+    maxLevel: GameConfig.MAX_SKILL_LEVEL,
+  },
+  {
+    id: 'cooking',
+    name: 'Memasak',
+    subtitle: 'Bekal masakan memberi buff tempur lebih kuat',
+    benefitLabel: 'Buff misi +5% s/d +15% menang atau +HP serap luka',
+    maxLevel: GameConfig.MAX_SKILL_LEVEL,
+  },
+  {
+    id: 'crafting',
+    name: 'Kerajinan',
+    subtitle: 'Meracik ramuan & menempa gear +1 s/d +5',
+    benefitLabel: 'Bonus tempa lebih tinggi & bonus hasil racikan di Lv 5+',
+    maxLevel: GameConfig.MAX_SKILL_LEVEL,
+  },
+  {
+    id: 'negotiation',
+    name: 'Negosiasi',
+    subtitle: 'Tawar-menawar cerdas di jual beli online',
+    benefitLabel: '+4% harga jual jarahan per level di atas Lv 1',
+    maxLevel: GameConfig.MAX_SKILL_LEVEL,
+  },
+];
+
+export const REAL_ACTIVITIES: RealActivityDefinition[] = [
+  {
+    id: 'act_jogging',
+    category: 'FITNESS',
+    skillId: 'fitness',
+    name: 'Jogging Taman Kota',
+    subtitle: 'Lari pagi ringan untuk kebugaran jangka panjang',
+    supportsText: 'Mendukung Fantasi: +Max HP Pahlawan & +Kebugaran',
+    benefitPreview: '+12 XP Kebugaran · Gratis',
+    energyCost: 15,
+    moneyCost: 0,
+    skillXpReward: 12,
+  },
+  {
+    id: 'act_gym',
+    category: 'FITNESS',
+    skillId: 'fitness',
+    name: 'Latihan Beban di Gym',
+    subtitle: 'Sesi angkat beban intensif bersama pelatih',
+    supportsText: 'Mendukung Fantasi: +Max HP Pahlawan & +6 HP pulih',
+    benefitPreview: '+22 XP Kebugaran · +6 HP',
+    energyCost: 22,
+    moneyCost: 12_000,
+    skillXpReward: 22,
+  },
+  {
+    id: 'act_cook_focus',
+    category: 'COOKING',
+    skillId: 'cooking',
+    name: 'Masak Bekal Fokus',
+    subtitle: 'Hidangan berenergi untuk mempertajam insting tempur',
+    supportsText: 'Mendukung Fantasi: +5%–15% Peluang Menang (1 misi)',
+    benefitPreview: 'Buff Menang 1 Misi · +16 XP Memasak',
+    energyCost: 12,
+    moneyCost: 12_000,
+    skillXpReward: 16,
+  },
+  {
+    id: 'act_cook_hearty',
+    category: 'COOKING',
+    skillId: 'cooking',
+    name: 'Masak Sup Vitalitas',
+    subtitle: 'Kaldu bergizi tinggi peredam luka pertarungan',
+    supportsText: 'Mendukung Fantasi: Serap 15–42 luka di misi berikutnya',
+    benefitPreview: 'Buff Perisai HP 1 Misi · +16 XP Memasak',
+    energyCost: 12,
+    moneyCost: 15_000,
+    skillXpReward: 16,
+  },
+  {
+    id: 'act_study_library',
+    category: 'LIBRARY',
+    skillId: 'negotiation',
+    name: 'Belajar di Perpustakaan',
+    subtitle: 'Pelajari taktik monster & catatan perdagangan kuno',
+    supportsText: 'Mendukung Fantasi: +35% Bonus XP (1 misi) & +Negosiasi',
+    benefitPreview: '+35% XP Misi Berikutnya · +14 XP Negosiasi',
+    energyCost: 15,
+    moneyCost: 5_000,
+    skillXpReward: 14,
+  },
+];
+
+export const WORKSHOP_RECIPES: WorkshopRecipeDefinition[] = [
+  {
+    id: 'craft_pot_healing',
+    name: 'Racik Ramuan Penyembuh',
+    subtitle: 'Olah Herba Hutan Kabut menjadi ramuan pemulih +45 HP',
+    resultItemId: 'pot_healing',
+    resultQty: 1,
+    energyCost: 10,
+    moneyCost: 6_000,
+    ingredients: [{ itemId: 'mat_forest_herb', quantity: 2 }],
+    minCraftingLevel: 1,
+    skillXpReward: 15,
+  },
+  {
+    id: 'craft_pot_stamina',
+    name: 'Racik Ramuan Stamina',
+    subtitle: 'Suling herba & getah rawa menjadi pengisi +35 Energi',
+    resultItemId: 'pot_stamina',
+    resultQty: 1,
+    energyCost: 12,
+    moneyCost: 8_000,
+    ingredients: [
+      { itemId: 'mat_forest_herb', quantity: 1 },
+      { itemId: 'mat_swamp_resin', quantity: 1 },
+    ],
+    minCraftingLevel: 2,
+    skillXpReward: 18,
+  },
+  {
+    id: 'craft_pot_fury',
+    name: 'Racik Eliksir Fokus',
+    subtitle: 'Ekstrak Serpihan Rune untuk +10% peluang menang misi',
+    resultItemId: 'pot_fury',
+    resultQty: 1,
+    energyCost: 14,
+    moneyCost: 12_000,
+    ingredients: [
+      { itemId: 'mat_rune_shard', quantity: 1 },
+      { itemId: 'mat_forest_herb', quantity: 1 },
+    ],
+    minCraftingLevel: 2,
+    skillXpReward: 20,
+  },
+  {
+    id: 'craft_pot_greater_healing',
+    name: 'Racik Pemulih Agung',
+    subtitle: 'Ramuan tingkat lanjut pemulih +90 HP dari kristal beku',
+    resultItemId: 'pot_greater_healing',
+    resultQty: 1,
+    energyCost: 15,
+    moneyCost: 14_000,
+    ingredients: [
+      { itemId: 'mat_frost_crystal', quantity: 1 },
+      { itemId: 'mat_swamp_resin', quantity: 1 },
+    ],
+    minCraftingLevel: 3,
+    skillXpReward: 25,
+  },
+];
+
+export const REGIONS: RegionDefinition[] = [
+  {
+    id: 'reg_foggy_forest',
+    name: 'Hutan Kabut',
+    subtitle: 'Hutan rimbun gerbang awal tempat goblin & serigala berkeliaran',
+    unlockLevel: 1,
+    exploreEnergyCost: 10,
+    enemyTypes: ['GOBLIN', 'BEAST'],
+    materialIds: ['mat_forest_herb', 'mat_beast_hide'],
+    questIds: ['quest_easy', 'quest_beast_meadow', 'quest_goblin_camp'],
+    bossName: 'Raja Goblin Kabut',
+    bossEnemyType: 'GOBLIN',
+    bossDifficulty: 30,
+    bossXpReward: 120,
+    bossLootId: 'loot_goblin_horn',
+    exploreBonusMoney: 40_000,
+    exploreBonusItemId: 'pot_healing',
+  },
+  {
+    id: 'reg_old_ruins',
+    name: 'Reruntuhan Tua',
+    subtitle: 'Menara & katakomba kuno yang dijaga golem serta ksatria mayat hidup',
+    unlockLevel: 3,
+    exploreEnergyCost: 14,
+    enemyTypes: ['GOLEM', 'UNDEAD'],
+    materialIds: ['mat_ancient_ore', 'mat_rune_shard'],
+    questIds: ['quest_normal', 'quest_crypt'],
+    bossName: 'Penjaga Kuil Runtuh',
+    bossEnemyType: 'UNDEAD',
+    bossDifficulty: 42,
+    bossXpReward: 185,
+    bossLootId: 'loot_ancient_tome',
+    exploreBonusMoney: 65_000,
+    exploreBonusItemId: 'pot_fury',
+  },
+  {
+    id: 'reg_misty_swamp',
+    name: 'Rawa Berkabut',
+    subtitle: 'Lembah beracun penghasil getah energi dan sarang monster buas',
+    unlockLevel: 5,
+    exploreEnergyCost: 16,
+    enemyTypes: ['BEAST', 'UNDEAD'],
+    materialIds: ['mat_swamp_resin', 'mat_forest_herb'],
+    questIds: ['quest_swamp_beasts', 'quest_hard', 'quest_undead_fort', 'quest_boss'],
+    bossName: 'Hydra Rawa Beracun',
+    bossEnemyType: 'BEAST',
+    bossDifficulty: 54,
+    bossXpReward: 260,
+    bossLootId: 'loot_venom_gland',
+    exploreBonusMoney: 95_000,
+    exploreBonusItemId: 'scr_treasure',
+  },
+  {
+    id: 'reg_frost_mountain',
+    name: 'Pegunungan Beku',
+    subtitle: 'Puncak salju tempat bijih kuno & kristal dingin terbentuk',
+    unlockLevel: 8,
+    exploreEnergyCost: 20,
+    enemyTypes: ['GOLEM', 'DRAGON'],
+    materialIds: ['mat_frost_crystal', 'mat_ancient_ore'],
+    questIds: ['quest_citadel', 'quest_obsidian_golems', 'quest_boss_colossus'],
+    bossName: 'Titan Es Purba',
+    bossEnemyType: 'GOLEM',
+    bossDifficulty: 68,
+    bossXpReward: 360,
+    bossLootId: 'loot_obsidian_plate',
+    exploreBonusMoney: 140_000,
+    exploreBonusItemId: 'scr_shield',
+  },
+  {
+    id: 'reg_shadow_castle',
+    name: 'Kastil Bayangan',
+    subtitle: 'Benteng akhir tempat naga bayangan & debu sihir gelap berkumpul',
+    unlockLevel: 11,
+    exploreEnergyCost: 24,
+    enemyTypes: ['DRAGON', 'UNDEAD'],
+    materialIds: ['mat_shadow_dust', 'mat_rune_shard'],
+    questIds: ['quest_abyssal_wyrm', 'quest_boss_emperor'],
+    bossName: 'Adipati Naga Bayangan',
+    bossEnemyType: 'DRAGON',
+    bossDifficulty: 84,
+    bossXpReward: 500,
+    bossLootId: 'loot_dragon_heart',
+    exploreBonusMoney: 220_000,
+    exploreBonusItemId: 'pot_greater_healing',
+  },
+];
+
+export const REGION_MAP: Record<string, RegionDefinition> = Object.fromEntries(
+  REGIONS.map((region) => [region.id, region])
+);
+
+export const BESTIARY_MILESTONES: Array<{
+  id: string;
+  enemyType: EnemyType;
+  label: string;
+  targetKills: number;
+  bonusText: string;
+  attackBonus: number;
+  defenseBonus: number;
+  maxHpBonus: number;
+  winPctBonus: number;
+}> = [
+  {
+    id: 'best_goblin_5',
+    enemyType: 'GOBLIN',
+    label: 'Pemburu Goblin',
+    targetKills: 5,
+    bonusText: '+2 Serangan permanen',
+    attackBonus: 2,
+    defenseBonus: 0,
+    maxHpBonus: 0,
+    winPctBonus: 0,
+  },
+  {
+    id: 'best_beast_5',
+    enemyType: 'BEAST',
+    label: 'Penjinak Rimba',
+    targetKills: 5,
+    bonusText: '+10 Max HP permanen',
+    attackBonus: 0,
+    defenseBonus: 0,
+    maxHpBonus: 10,
+    winPctBonus: 0,
+  },
+  {
+    id: 'best_undead_5',
+    enemyType: 'UNDEAD',
+    label: 'Penjaga Makam Suci',
+    targetKills: 5,
+    bonusText: '+2% Peluang Menang permanen',
+    attackBonus: 0,
+    defenseBonus: 0,
+    maxHpBonus: 0,
+    winPctBonus: 2,
+  },
+  {
+    id: 'best_golem_5',
+    enemyType: 'GOLEM',
+    label: 'Penghancur Batu',
+    targetKills: 5,
+    bonusText: '+3 Pertahanan permanen',
+    attackBonus: 0,
+    defenseBonus: 3,
+    maxHpBonus: 0,
+    winPctBonus: 0,
+  },
+  {
+    id: 'best_dragon_5',
+    enemyType: 'DRAGON',
+    label: 'Pembasmi Naga',
+    targetKills: 5,
+    bonusText: '+4 Serangan & +3% Menang permanen',
+    attackBonus: 4,
+    defenseBonus: 0,
+    maxHpBonus: 0,
+    winPctBonus: 3,
+  },
+];
+
+export const ENEMY_LABELS: Record<EnemyType, string> = {
+  GOBLIN: 'Goblin',
+  BEAST: 'Binatang Buas',
+  UNDEAD: 'Mayat Hidup',
+  GOLEM: 'Golem',
+  DRAGON: 'Naga',
+};
+
 export const ENEMY_FLAVOR_TEXT: Record<EnemyType, { win: string; lose: string }> = {
   GOBLIN: {
     win: 'Gerombolan goblin kocar-kacir meninggalkan belati karatan mereka di balik semak!',
@@ -720,6 +1188,7 @@ export const QUESTS: QuestDefinition[] = [
   // Tier 1: EASY (3 quests)
   {
     id: 'quest_easy',
+    regionId: 'reg_foggy_forest',
     difficulty: 'EASY',
     enemyType: 'GOBLIN',
     name: 'Patroli Hutan Kabut',
@@ -740,6 +1209,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_beast_meadow',
+    regionId: 'reg_foggy_forest',
     difficulty: 'EASY',
     enemyType: 'BEAST',
     name: 'Perburuan Serigala Lembah',
@@ -760,6 +1230,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_goblin_camp',
+    regionId: 'reg_foggy_forest',
     difficulty: 'EASY',
     enemyType: 'GOBLIN',
     name: 'Perkemahan Perampok Goblin',
@@ -782,6 +1253,7 @@ export const QUESTS: QuestDefinition[] = [
   // Tier 2: NORMAL (3 quests)
   {
     id: 'quest_normal',
+    regionId: 'reg_old_ruins',
     difficulty: 'NORMAL',
     enemyType: 'GOLEM',
     name: 'Reruntuhan Menara Tua',
@@ -802,6 +1274,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_crypt',
+    regionId: 'reg_old_ruins',
     difficulty: 'NORMAL',
     enemyType: 'UNDEAD',
     name: 'Katakomba Abadi',
@@ -822,6 +1295,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_swamp_beasts',
+    regionId: 'reg_misty_swamp',
     difficulty: 'NORMAL',
     enemyType: 'BEAST',
     name: 'Rawa Miasma & Ular Raksasa',
@@ -844,6 +1318,7 @@ export const QUESTS: QuestDefinition[] = [
   // Tier 3: HARD (3 quests)
   {
     id: 'quest_hard',
+    regionId: 'reg_misty_swamp',
     difficulty: 'HARD',
     enemyType: 'DRAGON',
     name: 'Ngarai Naga Bayangan',
@@ -864,6 +1339,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_undead_fort',
+    regionId: 'reg_misty_swamp',
     difficulty: 'HARD',
     enemyType: 'UNDEAD',
     name: 'Benteng Ksatria Mati',
@@ -884,6 +1360,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_citadel',
+    regionId: 'reg_frost_mountain',
     difficulty: 'HARD',
     enemyType: 'DRAGON',
     name: 'Benteng Naga Kuno',
@@ -906,6 +1383,7 @@ export const QUESTS: QuestDefinition[] = [
   // Tier 4: ELITE (2 quests)
   {
     id: 'quest_obsidian_golems',
+    regionId: 'reg_frost_mountain',
     difficulty: 'ELITE',
     enemyType: 'GOLEM',
     name: 'Kawah Golem Obsidian',
@@ -926,6 +1404,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_abyssal_wyrm',
+    regionId: 'reg_shadow_castle',
     difficulty: 'ELITE',
     enemyType: 'DRAGON',
     name: 'Sarang Wyrm Purba',
@@ -948,6 +1427,7 @@ export const QUESTS: QuestDefinition[] = [
   // Tier 5: BOSS (3 different bosses, unlocking every 5 hero levels: 5, 10, 15)
   {
     id: 'quest_boss',
+    regionId: 'reg_misty_swamp',
     difficulty: 'BOSS',
     enemyType: 'UNDEAD',
     name: 'Takhta Raja Bayangan',
@@ -969,6 +1449,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_boss_colossus',
+    regionId: 'reg_frost_mountain',
     difficulty: 'BOSS',
     enemyType: 'GOLEM',
     name: 'Kubah Titan Golem',
@@ -990,6 +1471,7 @@ export const QUESTS: QuestDefinition[] = [
   },
   {
     id: 'quest_boss_emperor',
+    regionId: 'reg_shadow_castle',
     difficulty: 'BOSS',
     enemyType: 'DRAGON',
     name: 'Puncak Kaisar Naga',

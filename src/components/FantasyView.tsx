@@ -2,39 +2,65 @@ import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Award,
+  BookOpen,
+  Compass,
   Crown,
+  Flame,
   Heart,
   Info,
   Lock,
+  Map as MapIcon,
   RotateCw,
+  ScrollText,
   Shield,
+  Skull,
   Sparkles,
   Sword,
   Swords,
   X,
 } from 'lucide-react';
-import { GameConfig, ITEM_MAP, QUESTS, QUEST_MAP } from '../game/config';
+import {
+  BESTIARY_MILESTONES,
+  ENEMY_LABELS,
+  GameConfig,
+  ITEM_MAP,
+  QUESTS,
+  QUEST_MAP,
+  REGIONS,
+} from '../game/config';
 import {
   calculateWinChance,
+  formatRupiah,
   getAccessoryLuckBonus,
+  getBestiaryBonuses,
   getEquippedAccessory,
   getEquippedArmor,
   getEquippedWeapon,
+  getGearUpgradePowerPerTier,
   getHeroPower,
   getPlayerMaxHp,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
+  getSkillLevel,
   getXpToNextLevel,
 } from '../game/engine';
-import type { GameSaveData, QuestDifficulty } from '../game/types';
+import type { EnemyType, ExploreOutcome, GameSaveData, QuestDifficulty } from '../game/types';
 
 interface FantasyViewProps {
   save: GameSaveData;
+  lastExploreOutcome: ExploreOutcome | null;
   onRunQuest: (questId: string) => void;
+  onExploreRegion: (regionId: string) => void;
+  onChallengeRegionalBoss: (regionId: string) => void;
+  onClaimBounty: (bountyId: string) => void;
+  onStartDungeon: () => void;
+  onContinueDungeon: () => void;
+  onRetreatDungeon: () => void;
   onGoToRest: () => void;
   onQuickHeal: () => void;
 }
 
+type FantasySubTab = 'MAP' | 'GUILD' | 'BESTIARY_DUNGEON';
 type TierFilter = 'ALL' | QuestDifficulty;
 
 const TIER_LABELS: Record<QuestDifficulty, string> = {
@@ -45,7 +71,21 @@ const TIER_LABELS: Record<QuestDifficulty, string> = {
   BOSS: 'Bos',
 };
 
-export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: FantasyViewProps) {
+export function FantasyView({
+  save,
+  lastExploreOutcome,
+  onRunQuest,
+  onExploreRegion,
+  onChallengeRegionalBoss,
+  onClaimBounty,
+  onStartDungeon,
+  onContinueDungeon,
+  onRetreatDungeon,
+  onGoToRest,
+  onQuickHeal,
+}: FantasyViewProps) {
+  const [subTab, setSubTab] = useState<FantasySubTab>('MAP');
+  const [selectedRegionId, setSelectedRegionId] = useState<string>('ALL');
   const [infoQuestId, setInfoQuestId] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
 
@@ -57,6 +97,18 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
   const armor = getEquippedArmor(player);
   const accessory = getEquippedAccessory(player);
   const accLuckPct = getAccessoryLuckBonus(player);
+  const bestiaryBonus = getBestiaryBonuses(player);
+  const craftTierPower = getGearUpgradePowerPerTier(getSkillLevel(player, 'crafting'));
+  const totalAttack =
+    player.attack +
+    (weapon?.power ?? 0) +
+    (player.weaponId ? (player.weaponUpgrade ?? 0) * craftTierPower : 0) +
+    bestiaryBonus.attackBonus;
+  const totalDefense =
+    player.defense +
+    (armor?.power ?? 0) +
+    (player.armorId ? (player.armorUpgrade ?? 0) * craftTierPower : 0) +
+    bestiaryBonus.defenseBonus;
   const healingCount = inventory.find((e) => e.itemId === 'pot_healing')?.quantity ?? 0;
 
   const isInjured = player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST;
@@ -70,7 +122,14 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
     player.energy >= (lastQuest?.energyCost ?? 0) &&
     !isInjured;
 
-  const visibleQuests = QUESTS.filter((q) => tierFilter === 'ALL' || q.difficulty === tierFilter);
+  const visibleQuests = QUESTS.filter(
+    (q) =>
+      (tierFilter === 'ALL' || q.difficulty === tierFilter) &&
+      (selectedRegionId === 'ALL' || q.regionId === selectedRegionId)
+  );
+
+  const bounties = player.bounties ?? [];
+  const dungeon = player.dungeon;
 
   useEffect(() => {
     if (!infoQuestId) return;
@@ -82,7 +141,7 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
   }, [infoQuestId]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Hero Header Card */}
       <section
         className={`rounded-2xl bg-[#1a1a24] border p-4 sm:p-5 space-y-4 ${
@@ -110,17 +169,6 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
               <Sword className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
               <span>Kekuatan {heroPower}</span>
             </span>
-            {player.activePotionAttackBonus > 0 && (
-              <span className="text-xs text-[#a78bfa]">
-                (+{Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100)}% Fokus)
-              </span>
-            )}
-            {player.shieldScrollActive && (
-              <span className="text-xs text-[#f59e0b]">(Perisai Aktif)</span>
-            )}
-            {player.treasureScrollActive && (
-              <span className="text-xs text-[#f59e0b]">(+50% Jarahan)</span>
-            )}
           </div>
         </div>
 
@@ -183,33 +231,54 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
         {/* Equipped summary */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#a8a49c] pt-1 border-t border-white/[0.06] tabular-nums">
           <span>
-            Serangan: <strong className="text-[#f3f1ec]">{player.attack + (weapon?.power ?? 0)}</strong>
+            Serangan: <strong className="text-[#f3f1ec]">{totalAttack}</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Pertahanan: <strong className="text-[#f3f1ec]">{player.defense + (armor?.power ?? 0)}</strong>
+            Pertahanan: <strong className="text-[#f3f1ec]">{totalDefense}</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
             Senjata:{' '}
             <strong className="text-[#f3f1ec]">
-              {weapon ? `${weapon.name} (+${weapon.power})` : 'Belum ada'}
+              {weapon ? `${weapon.name}${player.weaponUpgrade ? ` +${player.weaponUpgrade}` : ''}` : 'Belum ada'}
             </strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
             Zirah:{' '}
             <strong className="text-[#f3f1ec]">
-              {armor ? `${armor.name} (+${armor.power})` : 'Belum ada'}
+              {armor ? `${armor.name}${player.armorUpgrade ? ` +${player.armorUpgrade}` : ''}` : 'Belum ada'}
             </strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Aksesori:{' '}
-            <strong className="text-[#f3f1ec]">
-              {accessory ? accessory.name : 'Belum ada'}
-            </strong>
+            Aksesori: <strong className="text-[#f3f1ec]">{accessory ? accessory.name : 'Belum ada'}</strong>
           </span>
+        </div>
+
+        {/* Fantasy Sub-tabs */}
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0f0f14] border border-white/[0.06] w-fit">
+          {(
+            [
+              { id: 'MAP', label: 'Peta Wilayah & Misi' },
+              { id: 'GUILD', label: `Papan Guild (${bounties.filter((b) => !b.claimed).length})` },
+              { id: 'BESTIARY_DUNGEON', label: 'Bestiary & Dungeon' },
+            ] as Array<{ id: FantasySubTab; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`press-scale min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                subTab === t.id
+                  ? 'bg-[#8b5cf6] text-white'
+                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </section>
 
@@ -252,234 +321,536 @@ export function FantasyView({ save, onRunQuest, onGoToRest, onQuickHeal }: Fanta
         </section>
       )}
 
-      {/* Latest Battle Report */}
-      {lastBattleReport && (
-        <section
-          aria-live="polite"
-          className={`rounded-2xl p-4 sm:p-5 border space-y-2.5 ${
-            lastBattleReport.won
-              ? 'bg-[#1a1a24] border-[#8b5cf6]/35'
-              : 'bg-[#1a1a24] border-[#ef4444]/35'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-[#f3f1ec]">
-              Laporan Pertempuran: {lastBattleReport.questName}
-            </h2>
-            <span
-              className={`text-xs font-semibold ${
-                lastBattleReport.won ? 'text-[#a78bfa]' : 'text-[#ef4444]'
-              }`}
-            >
-              {lastBattleReport.won ? 'MENANG' : lastBattleReport.shieldTriggered ? 'TERLINDUNG PERISAI' : 'KALAH'}
-            </span>
-          </div>
-
-          {lastBattleReport.flavorText && (
-            <p className="text-sm text-[#d8d3c9] italic">
-              {lastBattleReport.flavorText}
-            </p>
-          )}
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-            <div className="rounded-xl bg-[#0f0f14] p-2.5">
-              <div className="text-[#8e8a82]">Kerusakan</div>
-              <div className="text-sm font-semibold text-[#ef4444]">-{lastBattleReport.damageTaken} HP</div>
-            </div>
-            <div className="rounded-xl bg-[#0f0f14] p-2.5">
-              <div className="text-[#8e8a82]">XP Didapat</div>
-              <div className="text-sm font-semibold text-[#a78bfa]">+{lastBattleReport.xpGained} XP</div>
-            </div>
-            <div className="rounded-xl bg-[#0f0f14] p-2.5">
-              <div className="text-[#8e8a82]">Jarahan</div>
-              <div className="text-sm font-semibold text-[#f59e0b] truncate">
-                {lastBattleReport.lootSummary || (lastBattleReport.lootDropped ? lastBattleReport.lootDropped.name : 'Tidak ada')}
+      {subTab === 'MAP' && (
+        <>
+          {/* Latest Explore Outcome */}
+          {lastExploreOutcome && (
+            <section className="rounded-2xl bg-[#1a1a24] border border-[#8b5cf6]/35 p-4 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#a78bfa] flex items-center gap-1.5">
+                  <Compass className="w-4 h-4" aria-hidden="true" />
+                  <span>Hasil Jelajah: {lastExploreOutcome.title}</span>
+                </h2>
+                <span className="text-xs font-mono text-[#f59e0b]">
+                  +{lastExploreOutcome.progressGain}% Peta
+                </span>
               </div>
-            </div>
-            <div className="rounded-xl bg-[#0f0f14] p-2.5">
-              <div className="text-[#8e8a82]">Peluang Menang</div>
-              <div className="text-sm font-semibold text-[#f3f1ec]">{lastBattleReport.winChancePercent}%</div>
-            </div>
-          </div>
-
-          {lastBattleReport.leveledUp && (
-            <p className="text-sm font-semibold text-[#a78bfa]">
-              Naik Level! Pahlawan kini Level {lastBattleReport.newLevel} dan seluruh HP pulih penuh.
-            </p>
+              <p className="text-sm text-[#e6e2d8]">{lastExploreOutcome.description}</p>
+            </section>
           )}
 
-          {lastBattleReport.fantasyEventText && (
-            <p className="text-sm text-[#d8d3c9] pt-1 border-t border-white/[0.06]">
-              {lastBattleReport.fantasyEventText}
-            </p>
-          )}
-        </section>
-      )}
-
-      {/* Quest List */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-            <Swords className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
-            <span>Pilih Misi Otomatis ({QUESTS.length})</span>
-          </h2>
-
-          {lastQuest && (
-            <button
-              type="button"
-              disabled={!canRepeatLast}
-              onClick={() => onRunQuest(lastQuest.id)}
-              className="press-scale min-h-[42px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-[#f3f1ec] hover:text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Ulangi Misi: {lastQuest.name}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Tier filter */}
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] w-fit">
-          {(
-            [
-              { id: 'ALL', label: 'Semua' },
-              { id: 'EASY', label: 'Mudah' },
-              { id: 'NORMAL', label: 'Normal' },
-              { id: 'HARD', label: 'Sulit' },
-              { id: 'ELITE', label: 'Elit' },
-              { id: 'BOSS', label: 'Bos' },
-            ] as Array<{ id: TierFilter; label: string }>
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTierFilter(t.id)}
-              className={`press-scale min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                tierFilter === t.id
-                  ? 'bg-[#8b5cf6] text-white'
-                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+          {/* Latest Battle Report */}
+          {lastBattleReport && (
+            <section
+              aria-live="polite"
+              className={`rounded-2xl p-4 sm:p-5 border space-y-2.5 ${
+                lastBattleReport.won
+                  ? 'bg-[#1a1a24] border-[#8b5cf6]/35'
+                  : 'bg-[#1a1a24] border-[#ef4444]/35'
               }`}
             >
-              {t.label}
-            </button>
-          ))}
-        </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#f3f1ec]">
+                  Laporan Pertempuran: {lastBattleReport.questName}
+                </h2>
+                <span
+                  className={`text-xs font-semibold ${
+                    lastBattleReport.won ? 'text-[#a78bfa]' : 'text-[#ef4444]'
+                  }`}
+                >
+                  {lastBattleReport.won ? 'MENANG' : lastBattleReport.shieldTriggered ? 'TERLINDUNG PERISAI' : 'KALAH'}
+                </span>
+              </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {visibleQuests.map((quest) => {
-            const isBoss = quest.difficulty === 'BOSS';
-            const levelUnlocked = player.heroLevel >= quest.unlockLevel;
-            const targetDiff = getQuestTargetDifficulty(quest, player);
-            const suggestedMinPower = getQuestSuggestedMinPower(quest, player);
-            const hasPotionBonus = player.activePotionAttackBonus > 0;
-            const winChance = Math.round(
-              calculateWinChance(heroPower, targetDiff, hasPotionBonus, accLuckPct) * 100
-            );
-            const hasEnergy = player.energy >= quest.energyCost;
-            const canLaunch = levelUnlocked && hasEnergy && !isInjured;
-            const isInfoOpen = infoQuestId === quest.id;
-            const powerDeficit = Math.max(0, suggestedMinPower - heroPower);
+              {lastBattleReport.flavorText && (
+                <p className="text-sm text-[#d8d3c9] italic">
+                  {lastBattleReport.flavorText}
+                </p>
+              )}
 
-            const commonDropNames = quest.lootPool.map((id) => ITEM_MAP[id]?.name ?? id).join(', ');
-            const rareDropName = quest.rareDropId ? ITEM_MAP[quest.rareDropId]?.name : null;
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Kerusakan</div>
+                  <div className="text-sm font-semibold text-[#ef4444]">-{lastBattleReport.damageTaken} HP</div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">XP Didapat</div>
+                  <div className="text-sm font-semibold text-[#a78bfa]">+{lastBattleReport.xpGained} XP</div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Jarahan</div>
+                  <div className="text-sm font-semibold text-[#f59e0b] truncate">
+                    {lastBattleReport.lootSummary || (lastBattleReport.lootDropped ? lastBattleReport.lootDropped.name : 'Tidak ada')}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Peluang Menang</div>
+                  <div className="text-sm font-semibold text-[#f3f1ec]">{lastBattleReport.winChancePercent}%</div>
+                </div>
+              </div>
 
-            return (
-              <div
-                key={quest.id}
-                className={`relative rounded-2xl bg-[#1a1a24] border p-4 flex flex-col justify-between gap-4 ${
-                  isBoss && levelUnlocked ? 'border-[#8b5cf6]/50' : 'border-white/[0.07]'
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2 min-w-0">
-                      {isBoss ? (
-                        <Crown className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
-                      ) : !levelUnlocked ? (
-                        <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />
-                      ) : null}
-                      <span className="truncate">{quest.name}</span>
-                    </h3>
+              {lastBattleReport.leveledUp && (
+                <p className="text-sm font-semibold text-[#a78bfa]">
+                  Naik Level! Pahlawan kini Level {lastBattleReport.newLevel} dan seluruh HP pulih penuh.
+                </p>
+              )}
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-xs font-mono tabular-nums text-[#a78bfa]">
-                        Peluang {winChance}%
-                      </span>
+              {lastBattleReport.fantasyEventText && (
+                <p className="text-sm text-[#d8d3c9] pt-1 border-t border-white/[0.06]">
+                  {lastBattleReport.fantasyEventText}
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* World Map (5 Regions + Explore + Regional Boss) */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <MapIcon className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+                <span>Peta Dunia (5 Wilayah &amp; Jelajah)</span>
+              </h2>
+              <span className="text-xs text-[#9e9a91]">Capai 100% eksplorasi untuk membuka Bos Wilayah</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {REGIONS.map((region) => {
+                const unlocked = player.heroLevel >= region.unlockLevel;
+                const progress = player.regionProgress?.[region.id] ?? 0;
+                const bossCleared = player.regionBossCleared?.[region.id] ?? false;
+                const bossReady = unlocked && progress >= 100;
+                const canExplore = unlocked && player.energy >= region.exploreEnergyCost;
+                const canChallengeBoss = bossReady && !isInjured && player.energy >= 25;
+                const isFiltered = selectedRegionId === region.id;
+                const matNames = region.materialIds.map((id) => ITEM_MAP[id]?.name ?? id).join(', ');
+
+                return (
+                  <div
+                    key={region.id}
+                    className={`rounded-2xl bg-[#1a1a24] border p-4 flex flex-col justify-between gap-3 ${
+                      isFiltered ? 'border-[#8b5cf6]/60' : 'border-white/[0.07]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5">
+                          {!unlocked && <Lock className="w-4 h-4 text-[#8e8a82]" aria-hidden="true" />}
+                          <span>{region.name}</span>
+                        </h3>
+                        <span className="text-xs font-mono text-[#a78bfa]">
+                          Lv {region.unlockLevel}+
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#a8a49c]">{region.subtitle}</p>
+                      <p className="text-xs text-[#9e9a91]">
+                        Bahan Bengkel: <span className="text-[#f59e0b]">{matNames}</span>
+                      </p>
+
+                      {/* Region Exploration Progress 0-100% */}
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-mono text-[#cbc6bc]">
+                          <span>Eksplorasi Wilayah</span>
+                          <span>{progress}%</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#8b5cf6] transition-[width] duration-200"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setInfoQuestId(isInfoOpen ? null : quest.id)}
-                        aria-label={`Info kekuatan minimum ${quest.name}`}
-                        aria-expanded={isInfoOpen}
-                        title="Info kekuatan minimum"
-                        className="press-scale w-8 h-8 rounded-lg bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.08] flex items-center justify-center text-[#cbc6bc] hover:text-[#a78bfa]"
+                        disabled={!canExplore}
+                        onClick={() => onExploreRegion(region.id)}
+                        className="press-scale min-h-[44px] flex-1 px-3 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-white text-xs font-semibold whitespace-nowrap"
                       >
-                        <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                        {!unlocked ? `Buka Lv ${region.unlockLevel}` : `Jelajahi (-${region.exploreEnergyCost} En)`}
+                      </button>
+
+                      {bossReady && (
+                        <button
+                          type="button"
+                          disabled={!canChallengeBoss}
+                          onClick={() => onChallengeRegionalBoss(region.id)}
+                          className="press-scale min-h-[44px] flex-1 px-3 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
+                        >
+                          {bossCleared ? `Lawan Ulang ${region.bossName}` : `Bos: ${region.bossName}`}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRegionId(isFiltered ? 'ALL' : region.id)}
+                        className={`press-scale min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap ${
+                          isFiltered
+                            ? 'bg-[#8b5cf6]/20 border-[#8b5cf6] text-[#f3f1ec]'
+                            : 'bg-[#0f0f14] border-white/[0.08] text-[#cbc6bc]'
+                        }`}
+                      >
+                        {isFiltered ? 'Semua Misi' : 'Lihat Misi'}
                       </button>
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          </section>
 
-                  {isInfoOpen && (
-                    <div
-                      role="region"
-                      aria-label={`Saran kekuatan ${quest.name}`}
-                      className="rounded-xl bg-[#0f0f14] border border-[#8b5cf6]/45 p-3 space-y-1.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#a78bfa]">
-                          Saran Kekuatan Misi
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setInfoQuestId(null)}
-                          aria-label={`Tutup info ${quest.name}`}
-                          className="w-6 h-6 rounded-md hover:bg-white/10 flex items-center justify-center text-[#9e9a91] hover:text-[#f3f1ec]"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                      <p className="text-[#e6e2d8]">
-                        Kekuatan minimum disarankan: <strong className="font-mono text-[#f59e0b]">{suggestedMinPower}</strong>{' '}
-                        (peluang ≥50%; ideal <strong className="font-mono text-[#a78bfa]">{targetDiff}</strong> untuk 75%).
-                      </p>
-                      <p className="text-[#9e9a91]">
-                        Musuh: {quest.enemies} · Kekuatanmu: <strong className="font-mono text-[#f3f1ec]">{heroPower}</strong>{' '}
-                        {powerDeficit > 0 ? `(butuh +${powerDeficit} lagi)` : '(memenuhi syarat)'}
-                      </p>
-                      <p className="text-[#9e9a91]">
-                        Jarahan: {commonDropNames}
-                        {rareDropName ? ` · Langka (${Math.round((quest.rareDropChance ?? 0.07) * 100)}%): ${rareDropName}` : ''}
-                      </p>
-                    </div>
-                  )}
+          {/* Quest List */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <Swords className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+                <span>
+                  Pilih Misi Otomatis ({visibleQuests.length})
+                  {selectedRegionId !== 'ALL' ? ` · ${REGIONS.find((r) => r.id === selectedRegionId)?.name ?? ''}` : ''}
+                </span>
+              </h2>
 
-                  <p className="text-sm text-[#a8a49c]">{quest.subtitle}</p>
-
-                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-                    {TIER_LABELS[quest.difficulty]} · Rekomendasi Lv {quest.recommendedLevel} · -{quest.energyCost} Energi · +{quest.xpReward} XP
-                  </p>
-                </div>
-
+              {lastQuest && (
                 <button
                   type="button"
-                  disabled={!canLaunch}
-                  onClick={() => onRunQuest(quest.id)}
-                  className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
+                  disabled={!canRepeatLast}
+                  onClick={() => onRunQuest(lastQuest.id)}
+                  className="press-scale min-h-[42px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-[#f3f1ec] hover:text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <Shield className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {!levelUnlocked
-                      ? `Buka di Level ${quest.unlockLevel}`
-                      : isInjured
-                        ? 'Butuh Istirahat'
-                        : !hasEnergy
-                          ? 'Energi Kurang'
-                          : 'Mulai Misi'}
-                  </span>
+                  <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ulangi Misi: {lastQuest.name}</span>
                 </button>
+              )}
+            </div>
+
+            {/* Tier filter */}
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] w-fit">
+              {(
+                [
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'EASY', label: 'Mudah' },
+                  { id: 'NORMAL', label: 'Normal' },
+                  { id: 'HARD', label: 'Sulit' },
+                  { id: 'ELITE', label: 'Elit' },
+                  { id: 'BOSS', label: 'Bos' },
+                ] as Array<{ id: TierFilter; label: string }>
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTierFilter(t.id)}
+                  className={`press-scale min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    tierFilter === t.id
+                      ? 'bg-[#8b5cf6] text-white'
+                      : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {visibleQuests.map((quest) => {
+                const isBoss = quest.difficulty === 'BOSS';
+                const levelUnlocked = player.heroLevel >= quest.unlockLevel;
+                const targetDiff = getQuestTargetDifficulty(quest, player);
+                const suggestedMinPower = getQuestSuggestedMinPower(quest, player);
+                const hasPotionBonus = player.activePotionAttackBonus > 0;
+                const winChance = Math.round(
+                  calculateWinChance(
+                    heroPower,
+                    targetDiff,
+                    hasPotionBonus,
+                    accLuckPct,
+                    (player.mealWinBonusPct ?? 0) + bestiaryBonus.winPctBonus
+                  ) * 100
+                );
+                const hasEnergy = player.energy >= quest.energyCost;
+                const canLaunch = levelUnlocked && hasEnergy && !isInjured;
+                const isInfoOpen = infoQuestId === quest.id;
+                const powerDeficit = Math.max(0, suggestedMinPower - heroPower);
+
+                const commonDropNames = quest.lootPool.map((id) => ITEM_MAP[id]?.name ?? id).join(', ');
+                const rareDropName = quest.rareDropId ? ITEM_MAP[quest.rareDropId]?.name : null;
+
+                return (
+                  <div
+                    key={quest.id}
+                    className={`relative rounded-2xl bg-[#1a1a24] border p-4 flex flex-col justify-between gap-4 ${
+                      isBoss && levelUnlocked ? 'border-[#8b5cf6]/50' : 'border-white/[0.07]'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2 min-w-0">
+                          {isBoss ? (
+                            <Crown className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
+                          ) : !levelUnlocked ? (
+                            <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />
+                          ) : null}
+                          <span className="truncate">{quest.name}</span>
+                        </h3>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs font-mono tabular-nums text-[#a78bfa]">
+                            Peluang {winChance}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setInfoQuestId(isInfoOpen ? null : quest.id)}
+                            aria-label={`Info kekuatan minimum ${quest.name}`}
+                            aria-expanded={isInfoOpen}
+                            title="Info kekuatan minimum"
+                            className="press-scale w-8 h-8 rounded-lg bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.08] flex items-center justify-center text-[#cbc6bc] hover:text-[#a78bfa]"
+                          >
+                            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isInfoOpen && (
+                        <div
+                          role="region"
+                          aria-label={`Saran kekuatan ${quest.name}`}
+                          className="rounded-xl bg-[#0f0f14] border border-[#8b5cf6]/45 p-3 space-y-1.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#a78bfa]">Saran Kekuatan Misi</span>
+                            <button
+                              type="button"
+                              onClick={() => setInfoQuestId(null)}
+                              aria-label={`Tutup info ${quest.name}`}
+                              className="w-6 h-6 rounded-md hover:bg-white/10 flex items-center justify-center text-[#9e9a91] hover:text-[#f3f1ec]"
+                            >
+                              <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <p className="text-[#e6e2d8]">
+                            Kekuatan minimum disarankan: <strong className="font-mono text-[#f59e0b]">{suggestedMinPower}</strong>{' '}
+                            (peluang ≥50%; ideal <strong className="font-mono text-[#a78bfa]">{targetDiff}</strong> untuk 75%).
+                          </p>
+                          <p className="text-[#9e9a91]">
+                            Musuh: {quest.enemies} · Kekuatanmu: <strong className="font-mono text-[#f3f1ec]">{heroPower}</strong>{' '}
+                            {powerDeficit > 0 ? `(butuh +${powerDeficit} lagi)` : '(memenuhi syarat)'}
+                          </p>
+                          <p className="text-[#9e9a91]">
+                            Jarahan: {commonDropNames}
+                            {rareDropName ? ` · Langka (${Math.round((quest.rareDropChance ?? 0.07) * 100)}%): ${rareDropName}` : ''}
+                          </p>
+                        </div>
+                      )}
+
+                      <p className="text-sm text-[#a8a49c]">{quest.subtitle}</p>
+
+                      <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
+                        {TIER_LABELS[quest.difficulty]} · Rekomendasi Lv {quest.recommendedLevel} · -{quest.energyCost} Energi · +{quest.xpReward} XP
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canLaunch}
+                      onClick={() => onRunQuest(quest.id)}
+                      className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
+                    >
+                      <Shield className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {!levelUnlocked
+                          ? `Buka di Level ${quest.unlockLevel}`
+                          : isInjured
+                            ? 'Butuh Istirahat'
+                            : !hasEnergy
+                              ? 'Energi Kurang'
+                              : 'Mulai Misi'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {subTab === 'GUILD' && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <ScrollText className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+              <span>Papan Tugas Guild Harian (Hari ke-{player.day})</span>
+            </h2>
+            <span className="text-xs text-[#9e9a91]">3 buruan baru setiap hari</span>
+          </div>
+
+          <div className="space-y-3">
+            {bounties.map((bounty) => {
+              const pct = Math.min(100, Math.round((bounty.currentCount / bounty.targetCount) * 100));
+              const canClaim = !bounty.claimed && bounty.currentCount >= bounty.targetCount;
+              const rewardItemName = bounty.rewardItemId ? ITEM_MAP[bounty.rewardItemId]?.name : null;
+
+              return (
+                <div
+                  key={bounty.id}
+                  className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-base font-semibold text-[#f3f1ec]">{bounty.title}</h3>
+                      <span className="text-xs font-mono text-[#a78bfa] tabular-nums">
+                        {bounty.currentCount}/{bounty.targetCount}
+                      </span>
+                    </div>
+                    <p className="text-sm text-[#a8a49c]">{bounty.description}</p>
+                    <p className="text-xs font-mono text-[#f59e0b]">
+                      Hadiah: {formatRupiah(bounty.rewardMoney)} · +{bounty.rewardXp} XP
+                      {rewardItemName ? ` · +1 ${rewardItemName}` : ''}
+                    </p>
+                    <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+                      <div className="h-full rounded-full bg-[#8b5cf6]" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!canClaim}
+                    onClick={() => onClaimBounty(bounty.id)}
+                    className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold shrink-0 whitespace-nowrap"
+                  >
+                    {bounty.claimed ? 'Sudah Diklaim' : canClaim ? 'Klaim Hadiah' : 'Belum Selesai'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {subTab === 'BESTIARY_DUNGEON' && (
+        <>
+          {/* 3-Floor Dungeon Run */}
+          <section className="rounded-2xl bg-[#1a1a24] border border-[#8b5cf6]/35 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                  <span>Ekspedisi Dungeon (3 Lantai)</span>
+                </h2>
+                <p className="text-sm text-[#a8a49c]">
+                  Taklukkan hingga 3 lantai beruntun. Setelah menang di tiap lantai, pilih lanjut atau mundur sambil membawa seluruh jarahan!
+                </p>
               </div>
-            );
-          })}
-        </div>
-      </section>
+              {dungeon.active && (
+                <span className="text-xs font-mono font-bold text-[#a78bfa]">
+                  Lantai {dungeon.floor}/{dungeon.maxFloors}
+                </span>
+              )}
+            </div>
+
+            {dungeon.lastFloorText && (
+              <div className="rounded-xl bg-[#0f0f14] border border-white/[0.06] p-3 text-sm text-[#e6e2d8]">
+                {dungeon.lastFloorText}
+              </div>
+            )}
+
+            {!dungeon.active ? (
+              <button
+                type="button"
+                disabled={isInjured || player.energy < GameConfig.DUNGEON_START_ENERGY}
+                onClick={onStartDungeon}
+                className="press-scale min-h-[48px] px-5 py-3 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold"
+              >
+                Masuk Dungeon Lantai 1 (-{GameConfig.DUNGEON_START_ENERGY} Energi)
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                  <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                    <div className="text-[#8e8a82]">Uang Terkumpul</div>
+                    <div className="text-sm font-semibold text-[#f59e0b]">
+                      {formatRupiah(dungeon.accumulatedMoney)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                    <div className="text-[#8e8a82]">XP Terkumpul</div>
+                    <div className="text-sm font-semibold text-[#a78bfa]">+{dungeon.accumulatedXp} XP</div>
+                  </div>
+                  <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                    <div className="text-[#8e8a82]">Jarahan</div>
+                    <div className="text-sm font-semibold text-[#f3f1ec]">
+                      {dungeon.accumulatedLootIds.length} buah
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isInjured || player.energy < GameConfig.DUNGEON_STEP_ENERGY}
+                    onClick={onContinueDungeon}
+                    className="press-scale min-h-[48px] flex-1 px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold whitespace-nowrap"
+                  >
+                    Lanjut Lantai {dungeon.floor + 1} (-{GameConfig.DUNGEON_STEP_ENERGY} Energi)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRetreatDungeon}
+                    className="press-scale min-h-[48px] flex-1 px-4 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+                  >
+                    Mundur &amp; Simpan Jarahan
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Bestiary */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+                <span>Bestiary &amp; Bonus Pencapaian Monster</span>
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {BESTIARY_MILESTONES.map((milestone) => {
+                const kills = player.bestiary?.[milestone.enemyType as EnemyType] ?? 0;
+                const unlocked = Boolean(player.bestiaryMilestones?.[milestone.id]);
+                const pct = Math.min(100, Math.round((kills / milestone.targetKills) * 100));
+
+                return (
+                  <div
+                    key={milestone.id}
+                    className={`rounded-2xl bg-[#1a1a24] border p-4 space-y-2 ${
+                      unlocked ? 'border-[#8b5cf6]/50' : 'border-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5">
+                        <Skull className="w-4 h-4 text-[#a78bfa]" aria-hidden="true" />
+                        <span>{ENEMY_LABELS[milestone.enemyType]}</span>
+                      </h3>
+                      <span className="text-xs font-mono text-[#cbc6bc] tabular-nums">
+                        {kills} dikalahkan
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#a8a49c]">
+                      Target {milestone.label} ({Math.min(kills, milestone.targetKills)}/{milestone.targetKills}):{' '}
+                      <strong className={unlocked ? 'text-[#a78bfa]' : 'text-[#f3f1ec]'}>{milestone.bonusText}</strong>
+                    </p>
+                    <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+                      <div className="h-full rounded-full bg-[#8b5cf6]" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

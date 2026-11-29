@@ -1,6 +1,14 @@
 export type WorldType = 'REAL' | 'FANTASY';
 
-export type ItemType = 'weapon' | 'armor' | 'accessory' | 'potion' | 'scroll' | 'food' | 'loot';
+export type ItemType =
+  | 'weapon'
+  | 'armor'
+  | 'accessory'
+  | 'potion'
+  | 'scroll'
+  | 'food'
+  | 'material'
+  | 'loot';
 
 export type EquipSlot = 'weapon' | 'armor' | 'accessory';
 
@@ -22,7 +30,39 @@ export type QuestDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'ELITE' | 'BOSS';
 
 export type EnemyType = 'GOBLIN' | 'BEAST' | 'UNDEAD' | 'GOLEM' | 'DRAGON';
 
+export type SkillId = 'fitness' | 'cooking' | 'crafting' | 'negotiation';
+
 export type GameTab = 'REAL' | 'FANTASY' | 'INVENTORY' | 'LOG';
+
+export interface SkillProgress {
+  level: number;
+  xp: number;
+}
+
+export interface DailyBountyState {
+  id: string;
+  title: string;
+  description: string;
+  targetType: 'DEFEAT_ENEMY' | 'EXPLORE_REGION' | 'WIN_QUEST';
+  enemyType?: EnemyType;
+  targetCount: number;
+  currentCount: number;
+  rewardMoney: number;
+  rewardXp: number;
+  rewardItemId?: string;
+  claimed: boolean;
+}
+
+export interface DungeonRunState {
+  active: boolean;
+  floor: number;
+  maxFloors: number;
+  awaitingChoice: boolean;
+  accumulatedMoney: number;
+  accumulatedXp: number;
+  accumulatedLootIds: string[];
+  lastFloorText: string;
+}
 
 export interface PlayerState {
   day: number;
@@ -36,10 +76,15 @@ export interface PlayerState {
   weaponId: string | null;
   armorId: string | null;
   accessoryId: string | null;
+  weaponUpgrade: number;
+  armorUpgrade: number;
   mustRest: boolean;
   activePotionAttackBonus: number;
   shieldScrollActive: boolean;
   treasureScrollActive: boolean;
+  mealWinBonusPct: number;
+  mealHpBuff: number;
+  libraryXpBonusPct: number;
   lastBossClearedTier: number;
   lastCompletedQuestId: string | null;
   dailyStreak: number;
@@ -52,6 +97,14 @@ export interface PlayerState {
   lastFantasyEventId: string | null;
   pendingEventId: string | null;
   endingShown: boolean;
+  skills: Record<SkillId, SkillProgress>;
+  regionProgress: Record<string, number>;
+  regionBossCleared: Record<string, boolean>;
+  bestiary: Record<EnemyType, number>;
+  bestiaryMilestones: Record<string, boolean>;
+  bountyDay: number;
+  bounties: DailyBountyState[];
+  dungeon: DungeonRunState;
 }
 
 export interface Item {
@@ -100,8 +153,61 @@ export interface RecoveryActionDefinition {
   hpRestore: number;
 }
 
+export interface SkillDefinition {
+  id: SkillId;
+  name: string;
+  subtitle: string;
+  benefitLabel: string;
+  maxLevel: number;
+}
+
+export interface RealActivityDefinition {
+  id: string;
+  category: 'FITNESS' | 'COOKING' | 'LIBRARY';
+  skillId: SkillId;
+  name: string;
+  subtitle: string;
+  supportsText: string;
+  benefitPreview: string;
+  energyCost: number;
+  moneyCost: number;
+  skillXpReward: number;
+}
+
+export interface WorkshopRecipeDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  resultItemId: string;
+  resultQty: number;
+  energyCost: number;
+  moneyCost: number;
+  ingredients: Array<{ itemId: string; quantity: number }>;
+  minCraftingLevel: number;
+  skillXpReward: number;
+}
+
+export interface RegionDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  unlockLevel: number;
+  exploreEnergyCost: number;
+  enemyTypes: EnemyType[];
+  materialIds: string[];
+  questIds: string[];
+  bossName: string;
+  bossEnemyType: EnemyType;
+  bossDifficulty: number;
+  bossXpReward: number;
+  bossLootId: string;
+  exploreBonusMoney: number;
+  exploreBonusItemId: string;
+}
+
 export interface QuestDefinition {
   id: string;
+  regionId?: string;
   difficulty: QuestDifficulty;
   enemyType: EnemyType;
   name: string;
@@ -202,6 +308,14 @@ export interface BattleReport {
   timestamp: number;
 }
 
+export interface ExploreOutcome {
+  type: 'MATERIAL' | 'ENEMY' | 'EVENT' | 'HIDDEN_PATH' | 'NOTHING';
+  title: string;
+  description: string;
+  progressGain: number;
+  regionCompletedNow: boolean;
+}
+
 export interface GameSaveData {
   player: PlayerState;
   inventory: InventoryEntry[];
@@ -215,6 +329,7 @@ export interface ActionResult {
   message: string;
   ok: boolean;
   battleReport?: BattleReport;
+  exploreOutcome?: ExploreOutcome;
   eventTriggered?: string | null;
   pendingEvent?: RandomEventDefinition | null;
   unlockToasts?: string[];

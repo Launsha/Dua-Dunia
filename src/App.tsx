@@ -14,7 +14,7 @@ import { TopStatusBar } from './components/TopStatusBar';
 import { soundFx } from './game/audio';
 import { RANDOM_EVENT_MAP } from './game/config';
 import { createInitialSaveData, GameEngine, hydrateSaveData } from './game/engine';
-import type { ActionResult, GameSaveData, GameTab } from './game/types';
+import type { ActionResult, ExploreOutcome, GameSaveData, GameTab } from './game/types';
 
 const STORAGE_KEY = 'duadunia_save_v1';
 
@@ -54,6 +54,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
   const [endingOpen, setEndingOpen] = useState(false);
+  const [lastExploreOutcome, setLastExploreOutcome] = useState<ExploreOutcome | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
   const pendingEvent = save.player.pendingEventId
@@ -86,6 +87,9 @@ export default function App() {
   const applyAction = useCallback((result: ActionResult, soundType: 'coin' | 'rest' | 'day' | 'battle' | 'click') => {
     if (result.ok) {
       setSave(result.state);
+      if (result.exploreOutcome) {
+        setLastExploreOutcome(result.exploreOutcome);
+      }
       const extras: string[] = [];
       if (result.unlockToasts && result.unlockToasts.length > 0) {
         extras.push(...result.unlockToasts);
@@ -122,6 +126,7 @@ export default function App() {
     if (reset) {
       const fresh = createInitialSaveData();
       setSave(fresh);
+      setLastExploreOutcome(null);
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
       setHasSavedProgress(true);
     }
@@ -160,6 +165,7 @@ export default function App() {
   const handleConfirmNewGame = () => {
     const fresh = createInitialSaveData();
     setSave(fresh);
+    setLastExploreOutcome(null);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
     setConfirmNewGameOpen(false);
     setEndingOpen(false);
@@ -184,9 +190,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] flex flex-col">
       <TopStatusBar
-        day={save.player.day}
-        energy={save.player.energy}
-        money={save.player.money}
+        player={save.player}
         activeTab={activeTab}
         muted={muted}
         onToggleMute={handleToggleMute}
@@ -237,13 +241,25 @@ export default function App() {
                     onAdvanceDay={handleAdvanceDay}
                     onBuyItem={(itemId) => applyAction(GameEngine.buyItem(save, itemId), 'coin')}
                     onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
+                    onPerformActivity={(activityId) => applyAction(GameEngine.performRealActivity(save, activityId), 'rest')}
+                    onCraftRecipe={(recipeId) => applyAction(GameEngine.craftRecipe(save, recipeId), 'click')}
+                    onUpgradeGear={(slot) => applyAction(GameEngine.upgradeGear(save, slot), 'click')}
+                    onBuyMarketDeal={(itemId) => applyAction(GameEngine.buyMarketDeal(save, itemId), 'coin')}
+                    onSellOnline={(itemId, sellAll) => applyAction(GameEngine.sellLootOnline(save, itemId, sellAll), 'coin')}
                   />
                 )}
 
                 {activeTab === 'FANTASY' && (
                   <FantasyView
                     save={save}
+                    lastExploreOutcome={lastExploreOutcome}
                     onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
+                    onExploreRegion={(regionId) => applyAction(GameEngine.exploreRegion(save, regionId), 'click')}
+                    onChallengeRegionalBoss={(regionId) => applyAction(GameEngine.challengeRegionalBoss(save, regionId), 'battle')}
+                    onClaimBounty={(bountyId) => applyAction(GameEngine.claimBounty(save, bountyId), 'coin')}
+                    onStartDungeon={() => applyAction(GameEngine.startDungeon(save), 'battle')}
+                    onContinueDungeon={() => applyAction(GameEngine.continueDungeon(save), 'battle')}
+                    onRetreatDungeon={() => applyAction(GameEngine.retreatDungeon(save), 'coin')}
                     onGoToRest={() => {
                       soundFx.playClick();
                       setActiveTab('REAL');

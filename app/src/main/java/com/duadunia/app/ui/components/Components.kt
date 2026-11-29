@@ -16,14 +16,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.window.DialogProperties
 import com.duadunia.app.config.RandomEventDefinition
+import com.duadunia.app.data.model.PlayerEntity
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,6 +62,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.GameConfig
 import com.duadunia.app.ui.theme.DuaDuniaColors
+
+private data class BuffBadge(
+    val icon: ImageVector,
+    val label: String,
+    val color: Color
+)
 
 @Composable
 fun PressScaleButton(
@@ -96,6 +110,7 @@ fun TopStatusBar(
     moneyFormatted: String,
     moneyCompactFormatted: String,
     accentColor: Color,
+    player: PlayerEntity = PlayerEntity(),
     onNewGameClick: () -> Unit
 ) {
     val isLowEnergy = energy <= 20
@@ -105,128 +120,178 @@ fun TopStatusBar(
     val displayMoney = if (isCompact) moneyCompactFormatted else moneyFormatted
     val iconButtonSize = if (isCompact) 36.dp else 48.dp
 
+    val buffs = remember(player) {
+        buildList {
+            if (player.mealWinBonusPct > 0) add(BuffBadge(Icons.Default.Restaurant, "Bekal +${player.mealWinBonusPct}% Menang", DuaDuniaColors.RealWorldAccent))
+            if (player.mealHpBuff > 0) add(BuffBadge(Icons.Default.Favorite, "Sup -${player.mealHpBuff} Luka", DuaDuniaColors.RealWorldAccent))
+            if (player.libraryXpBonusPct > 0) add(BuffBadge(Icons.Default.MenuBook, "Perpus +${player.libraryXpBonusPct}% XP", Color(0xFF38BDF8)))
+            if (player.activePotionAttackBonus > 0) add(BuffBadge(Icons.Default.AutoAwesome, "Fokus +${player.activePotionAttackBonus}%", DuaDuniaColors.FantasyAccent))
+            if (player.shieldScrollActive) add(BuffBadge(Icons.Default.Shield, "Perisai", DuaDuniaColors.FantasyAccent))
+            if (player.treasureScrollActive) add(BuffBadge(Icons.Default.Diamond, "+50% Jarahan", DuaDuniaColors.RealWorldAccent))
+        }
+    }
+
     Surface(
         color = DuaDuniaColors.Background,
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = horizontalPadding, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Day
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.CalendarToday,
-                    contentDescription = "Hari",
-                    tint = accentColor,
-                    modifier = Modifier.size(if (isCompact) 14.dp else 16.dp)
-                )
-                Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
-                Text(
-                    text = "Hari $day",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            // Energy Bar (takes remaining width, always shows full 100/100)
-            Column(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = if (isCompact) 8.dp else 14.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isCompact) Arrangement.Start else Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = "Energi",
-                            tint = barColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                text = "Energi",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.width(3.dp))
-                        }
-                    }
+                // Day
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarToday,
+                        contentDescription = "Hari",
+                        tint = accentColor,
+                        modifier = Modifier.size(if (isCompact) 14.dp else 16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
                     Text(
-                        text = "$energy/${GameConfig.MAX_ENERGY}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isLowEnergy) DuaDuniaColors.Error else DuaDuniaColors.TextPrimary,
+                        text = "Hari $day",
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { (energy.toFloat() / GameConfig.MAX_ENERGY).coerceIn(0f, 1f) },
-                    color = barColor,
-                    trackColor = DuaDuniaColors.Surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
-            }
 
-            // Money + Reset
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 6.dp)
-            ) {
-                Surface(
-                    color = DuaDuniaColors.Surface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle)
+                // Energy Bar (takes remaining width, always shows full 100/100)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = if (isCompact) 8.dp else 14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (isCompact) 8.dp else 10.dp,
-                            vertical = 6.dp
-                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isCompact) Arrangement.Start else Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Payments,
-                            contentDescription = "Uang",
-                            tint = DuaDuniaColors.RealWorldAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = "Energi",
+                                tint = barColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            if (!isCompact) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "Energi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.width(3.dp))
+                            }
+                        }
                         Text(
-                            text = displayMoney,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "$energy/${GameConfig.MAX_ENERGY}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLowEnergy) DuaDuniaColors.Error else DuaDuniaColors.TextPrimary,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
-                }
-                IconButton(
-                    onClick = onNewGameClick,
-                    modifier = Modifier.size(iconButtonSize)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = "Permainan Baru",
-                        tint = DuaDuniaColors.TextSecondary,
-                        modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { (energy.toFloat() / GameConfig.MAX_ENERGY).coerceIn(0f, 1f) },
+                        color = barColor,
+                        trackColor = DuaDuniaColors.Surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
                     )
+                }
+
+                // Money + Reset
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 6.dp)
+                ) {
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = if (isCompact) 8.dp else 10.dp,
+                                vertical = 6.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Payments,
+                                contentDescription = "Uang",
+                                tint = DuaDuniaColors.RealWorldAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = displayMoney,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onNewGameClick,
+                        modifier = Modifier.size(iconButtonSize)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = "Permainan Baru",
+                            tint = DuaDuniaColors.TextSecondary,
+                            modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
+                        )
+                    }
+                }
+            }
+
+            if (buffs.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(buffs, key = { it.label }) { buff ->
+                        Surface(
+                            color = buff.color.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, buff.color.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = buff.icon,
+                                    contentDescription = buff.label,
+                                    tint = buff.color,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = buff.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = buff.color,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,8 @@
 package com.duadunia.app.engine
 
+import com.duadunia.app.config.BountyTargetType
+import com.duadunia.app.config.DailyBountyState
+import com.duadunia.app.config.DungeonRunState
 import com.duadunia.app.config.EnemyType
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.GameConfig
@@ -8,12 +11,17 @@ import com.duadunia.app.config.GoalType
 import com.duadunia.app.config.QuestDefinition
 import com.duadunia.app.config.QuestDifficulty
 import com.duadunia.app.config.RandomEventDefinition
+import com.duadunia.app.config.RecipeIngredient
+import com.duadunia.app.config.SkillId
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.InventoryEntity
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.data.model.PlayerEntity
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -43,6 +51,46 @@ data class BattleReport(
     val fantasyEventText: String?
 )
 
+data class ExploreOutcome(
+    val type: String, // "MATERIAL", "ENEMY", "EVENT", "HIDDEN_PATH", "NOTHING"
+    val title: String,
+    val description: String,
+    val progressGain: Int,
+    val regionCompletedNow: Boolean
+)
+
+data class MarketDeal(
+    val item: ItemEntity,
+    val discountPct: Int,
+    val discountedPrice: Int
+)
+
+enum class PriceTrend { UP, DOWN, NORMAL }
+
+data class OnlinePriceInfo(
+    val unitPrice: Int,
+    val multiplier: Double,
+    val trend: PriceTrend,
+    val negotiationBonusPct: Int
+)
+
+data class GearUpgradeSpec(
+    val slot: String, // "weapon" or "armor"
+    val currentTier: Int,
+    val nextTier: Int,
+    val moneyCost: Int,
+    val energyCost: Int,
+    val ingredients: List<RecipeIngredient>,
+    val powerGain: Int
+)
+
+data class BestiaryBonuses(
+    val attackBonus: Int,
+    val defenseBonus: Int,
+    val maxHpBonus: Int,
+    val winPctBonus: Int
+)
+
 data class GoalProgress(
     val current: Int,
     val target: Int,
@@ -57,6 +105,7 @@ data class EngineMutation(
     val logs: List<Pair<String, String>>, // Pair(world, text)
     val battleReport: BattleReport? = null,
     val battleRecord: BattleHistoryEntity? = null,
+    val exploreOutcome: ExploreOutcome? = null,
     val unlockToasts: List<String> = emptyList(),
     val completedGoalTitles: List<String> = emptyList(),
     val endingTriggered: Boolean = false
@@ -81,6 +130,253 @@ class GameEngine(private val random: Random = Random.Default) {
             else -> "Rp $safe"
         }
     }
+
+    // ---- Skill & JSON State Parsers ----
+
+    fun getSkillXpToNextLevel(level: Int): Int {
+        return GameConfig.SKILL_BASE_XP + max(0, level - 1) * GameConfig.SKILL_XP_STEP
+    }
+
+    fun getSkillLevel(player: PlayerEntity, skillId: SkillId): Int = when (skillId) {
+        SkillId.FITNESS -> player.fitnessLevel.coerceAtLeast(1)
+        SkillId.COOKING -> player.cookingLevel.coerceAtLeast(1)
+        SkillId.CRAFTING -> player.craftingLevel.coerceAtLeast(1)
+        SkillId.NEGOTIATION -> player.negotiationLevel.coerceAtLeast(1)
+    }
+
+    fun getSkillXp(player: PlayerEntity, skillId: SkillId): Int = when (skillId) {
+        SkillId.FITNESS -> player.fitnessXp.coerceAtLeast(0)
+        SkillId.COOKING -> player.cookingXp.coerceAtLeast(0)
+        SkillId.CRAFTING -> player.craftingXp.coerceAtLeast(0)
+        SkillId.NEGOTIATION -> player.negotiationXp.coerceAtLeast(0)
+    }
+
+    fun getRegionProgressMap(player: PlayerEntity): Map<String, Int> {
+        val out = GameCatalog.regions.associate { it.id to 0 }.toMutableMap()
+        runCatching {
+            val obj = JSONObject(player.regionProgressJson.ifBlank { "{}" })
+            obj.keys().forEach { key ->
+                out[key] = obj.optInt(key, 0).coerceIn(0, 100)
+            }
+        }
+        return out
+    }
+
+    private fun encodeIntMap(map: Map<String, Int>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    fun getRegionBossClearedMap(player: PlayerEntity): Map<String, Boolean> {
+        val out = GameCatalog.regions.associate { it.id to false }.toMutableMap()
+        runCatching {
+            val obj = JSONObject(player.regionBossClearedJson.ifBlank { "{}" })
+            obj.keys().forEach { key ->
+                out[key] = obj.optBoolean(key, false)
+            }
+        }
+        return out
+    }
+
+    private fun encodeBoolMap(map: Map<String, Boolean>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    fun getBestiaryMap(player: PlayerEntity): Map<EnemyType, Int> {
+        val out = EnemyType.entries.associateWith { 0 }.toMutableMap()
+        runCatching {
+            val obj = JSONObject(player.bestiaryJson.ifBlank { "{}" })
+            EnemyType.entries.forEach { et ->
+                if (obj.has(et.name)) {
+                    out[et] = obj.optInt(et.name, 0).coerceAtLeast(0)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun encodeBestiaryMap(map: Map<EnemyType, Int>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k.name, v) }
+        return obj.toString()
+    }
+
+    fun getBestiaryMilestonesMap(player: PlayerEntity): Map<String, Boolean> {
+        val out = mutableMapOf<String, Boolean>()
+        runCatching {
+            val obj = JSONObject(player.bestiaryMilestonesJson.ifBlank { "{}" })
+            obj.keys().forEach { key ->
+                out[key] = obj.optBoolean(key, false)
+            }
+        }
+        return out
+    }
+
+    fun getBestiaryBonuses(player: PlayerEntity): BestiaryBonuses {
+        val unlocked = getBestiaryMilestonesMap(player)
+        var atk = 0
+        var def = 0
+        var hp = 0
+        var winPct = 0
+        GameCatalog.bestiaryMilestones.forEach { m ->
+            if (unlocked[m.id] == true) {
+                atk += m.attackBonus
+                def += m.defenseBonus
+                hp += m.maxHpBonus
+                winPct += m.winPctBonus
+            }
+        }
+        return BestiaryBonuses(atk, def, hp, winPct)
+    }
+
+    fun generateDailyBounties(day: Int): List<DailyBountyState> {
+        val enemies = listOf(EnemyType.GOBLIN, EnemyType.BEAST, EnemyType.UNDEAD, EnemyType.GOLEM, EnemyType.DRAGON)
+        val poolIndex = (day - 1).coerceAtLeast(0) % 3
+        val primaryEnemy = enemies[(day - 1).coerceAtLeast(0) % enemies.size]
+        val secondaryEnemy = enemies[(day + 1).coerceAtLeast(0) % enemies.size]
+        val enemyTarget = if (poolIndex == 2) secondaryEnemy else primaryEnemy
+        val enemyLabel = GameCatalog.enemyLabels[enemyTarget] ?: enemyTarget.name
+
+        return listOf(
+            DailyBountyState(
+                id = "bounty_${day}_slay",
+                title = "Buruan Guild: $enemyLabel",
+                description = "Kalahkan 2 $enemyLabel di misi, jelajah, atau dungeon hari ini.",
+                targetType = BountyTargetType.DEFEAT_ENEMY,
+                enemyType = enemyTarget,
+                targetCount = 2,
+                currentCount = 0,
+                rewardMoney = 38_000,
+                rewardXp = 30,
+                rewardItemId = "mat_ancient_ore",
+                claimed = false
+            ),
+            DailyBountyState(
+                id = "bounty_${day}_explore",
+                title = "Pemetaan Wilayah",
+                description = "Lakukan aksi Jelajahi sebanyak 2 kali di peta Fantasi.",
+                targetType = BountyTargetType.EXPLORE_REGION,
+                enemyType = null,
+                targetCount = 2,
+                currentCount = 0,
+                rewardMoney = 30_000,
+                rewardXp = 25,
+                rewardItemId = "mat_forest_herb",
+                claimed = false
+            ),
+            DailyBountyState(
+                id = "bounty_${day}_quest",
+                title = "Penjaga Perdamaian",
+                description = "Menangkan 2 misi apa saja di Dunia Pedang & Sihir.",
+                targetType = BountyTargetType.WIN_QUEST,
+                enemyType = null,
+                targetCount = 2,
+                currentCount = 0,
+                rewardMoney = 45_000,
+                rewardXp = 40,
+                rewardItemId = "pot_healing",
+                claimed = false
+            )
+        )
+    }
+
+    fun getBounties(player: PlayerEntity): List<DailyBountyState> {
+        if (player.bountyDay != player.day) {
+            return generateDailyBounties(player.day)
+        }
+        val parsed = mutableListOf<DailyBountyState>()
+        runCatching {
+            val arr = JSONArray(player.bountiesJson.ifBlank { "[]" })
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val targetType = BountyTargetType.valueOf(obj.getString("targetType"))
+                val enemyStr = obj.optString("enemyType", "")
+                val enemyType = if (enemyStr.isNotBlank()) EnemyType.valueOf(enemyStr) else null
+                parsed.add(
+                    DailyBountyState(
+                        id = obj.getString("id"),
+                        title = obj.getString("title"),
+                        description = obj.getString("description"),
+                        targetType = targetType,
+                        enemyType = enemyType,
+                        targetCount = obj.getInt("targetCount"),
+                        currentCount = obj.getInt("currentCount"),
+                        rewardMoney = obj.getInt("rewardMoney"),
+                        rewardXp = obj.getInt("rewardXp"),
+                        rewardItemId = obj.optString("rewardItemId", "").ifBlank { null },
+                        claimed = obj.optBoolean("claimed", false)
+                    )
+                )
+            }
+        }
+        return if (parsed.isNotEmpty()) parsed else generateDailyBounties(player.day)
+    }
+
+    private fun encodeBounties(bounties: List<DailyBountyState>): String {
+        val arr = JSONArray()
+        bounties.forEach { b ->
+            val obj = JSONObject()
+            obj.put("id", b.id)
+            obj.put("title", b.title)
+            obj.put("description", b.description)
+            obj.put("targetType", b.targetType.name)
+            obj.put("enemyType", b.enemyType?.name ?: "")
+            obj.put("targetCount", b.targetCount)
+            obj.put("currentCount", b.currentCount)
+            obj.put("rewardMoney", b.rewardMoney)
+            obj.put("rewardXp", b.rewardXp)
+            obj.put("rewardItemId", b.rewardItemId ?: "")
+            obj.put("claimed", b.claimed)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun getDungeonState(player: PlayerEntity): DungeonRunState {
+        var result = DungeonRunState()
+        runCatching {
+            val obj = JSONObject(player.dungeonJson.ifBlank { "{}" })
+            if (obj.has("active")) {
+                val lootArr = obj.optJSONArray("accumulatedLootIds") ?: JSONArray()
+                val lootIds = buildList {
+                    for (i in 0 until lootArr.length()) {
+                        add(lootArr.getString(i))
+                    }
+                }
+                result = DungeonRunState(
+                    active = obj.optBoolean("active", false),
+                    floor = obj.optInt("floor", 0),
+                    maxFloors = obj.optInt("maxFloors", 3),
+                    awaitingChoice = obj.optBoolean("awaitingChoice", false),
+                    accumulatedMoney = obj.optInt("accumulatedMoney", 0),
+                    accumulatedXp = obj.optInt("accumulatedXp", 0),
+                    accumulatedLootIds = lootIds,
+                    lastFloorText = obj.optString("lastFloorText", "")
+                )
+            }
+        }
+        return result
+    }
+
+    private fun encodeDungeonState(d: DungeonRunState): String {
+        val obj = JSONObject()
+        obj.put("active", d.active)
+        obj.put("floor", d.floor)
+        obj.put("maxFloors", d.maxFloors)
+        obj.put("awaitingChoice", d.awaitingChoice)
+        obj.put("accumulatedMoney", d.accumulatedMoney)
+        obj.put("accumulatedXp", d.accumulatedXp)
+        val arr = JSONArray()
+        d.accumulatedLootIds.forEach { arr.put(it) }
+        obj.put("accumulatedLootIds", arr)
+        obj.put("lastFloorText", d.lastFloorText)
+        return obj.toString()
+    }
+
+    // ---- Stat & Helper Formulas ----
 
     fun getEquippedAccessory(player: PlayerEntity, itemsById: Map<String, ItemEntity>): ItemEntity? {
         return player.accessoryId?.let { itemsById[it] }
@@ -107,12 +403,31 @@ class GameEngine(private val random: Random = Random.Default) {
         } else 0
     }
 
+    fun getGearUpgradePowerPerTier(craftingLevel: Int): Int {
+        return GameConfig.GEAR_UPGRADE_BASE_POWER + max(0, craftingLevel - 1) / 3
+    }
+
+    fun getMealFocusWinBonusPct(cookingLevel: Int): Int {
+        return min(15, 5 + ((max(1, cookingLevel) - 1) * 10) / 9)
+    }
+
+    fun getMealVitalityHpBuff(cookingLevel: Int): Int {
+        return 15 + max(0, cookingLevel - 1) * 3
+    }
+
+    fun getNegotiationBonusPct(player: PlayerEntity): Int {
+        val level = getSkillLevel(player, SkillId.NEGOTIATION)
+        return ((level - 1) * GameConfig.NEGOTIATION_BONUS_PER_LEVEL * 100).roundToInt()
+    }
+
     fun getMaxHp(heroLevel: Int, accessoryHpBonus: Int = 0): Int {
         return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL + accessoryHpBonus
     }
 
     fun getPlayerMaxHp(player: PlayerEntity, itemsById: Map<String, ItemEntity>): Int {
-        return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player, itemsById))
+        val fitnessBonus = max(0, getSkillLevel(player, SkillId.FITNESS) - 1) * GameConfig.FITNESS_HP_PER_LEVEL
+        val bestiaryBonus = getBestiaryBonuses(player).maxHpBonus
+        return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player, itemsById)) + fitnessBonus + bestiaryBonus
     }
 
     fun getXpToNextLevel(heroLevel: Int): Int {
@@ -120,9 +435,13 @@ class GameEngine(private val random: Random = Random.Default) {
     }
 
     fun getHeroPower(player: PlayerEntity, itemsById: Map<String, ItemEntity>): Int {
-        val weaponPower = player.weaponId?.let { itemsById[it]?.power } ?: 0
-        val armorPower = player.armorId?.let { itemsById[it]?.power } ?: 0
-        return player.attack + player.defense + weaponPower + armorPower
+        val powerPerTier = getGearUpgradePowerPerTier(getSkillLevel(player, SkillId.CRAFTING))
+        val weaponPower = (player.weaponId?.let { itemsById[it]?.power } ?: 0) +
+            (if (player.weaponId != null) player.weaponUpgrade * powerPerTier else 0)
+        val armorPower = (player.armorId?.let { itemsById[it]?.power } ?: 0) +
+            (if (player.armorId != null) player.armorUpgrade * powerPerTier else 0)
+        val bestiary = getBestiaryBonuses(player)
+        return player.attack + player.defense + weaponPower + armorPower + bestiary.attackBonus + bestiary.defenseBonus
     }
 
     fun getAvailableBossTier(player: PlayerEntity): Int {
@@ -146,10 +465,11 @@ class GameEngine(private val random: Random = Random.Default) {
         heroPower: Int,
         questDifficulty: Int,
         hasPotionBonus: Boolean = false,
-        accessoryLuckPct: Int = 0
+        accessoryLuckPct: Int = 0,
+        extraWinBonusPct: Int = 0
     ): Double {
         val potionBonus = if (hasPotionBonus) GameConfig.POTION_WIN_CHANCE_BONUS else 0.0
-        val luckBonus = accessoryLuckPct / 100.0
+        val luckBonus = (accessoryLuckPct + extraWinBonusPct) / 100.0
         val raw = GameConfig.BASE_WIN_CHANCE +
             (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT +
             potionBonus +
@@ -191,6 +511,89 @@ class GameEngine(private val random: Random = Random.Default) {
         }
     }
 
+    fun getGearUpgradeSpec(player: PlayerEntity, slot: String): GearUpgradeSpec? {
+        val currentTier = if (slot == "weapon") player.weaponUpgrade else player.armorUpgrade
+        if (currentTier >= GameConfig.MAX_GEAR_UPGRADE) return null
+        val nextTier = currentTier + 1
+        val craftingLv = getSkillLevel(player, SkillId.CRAFTING)
+        val ingredients = mutableListOf(
+            if (slot == "weapon") {
+                RecipeIngredient("mat_ancient_ore", if (nextTier >= 3) 2 else 1)
+            } else {
+                RecipeIngredient("mat_beast_hide", if (nextTier >= 3) 2 else 1)
+            }
+        )
+        if (nextTier >= 3) {
+            ingredients.add(RecipeIngredient("mat_rune_shard", 1))
+        }
+        if (nextTier >= 4) {
+            ingredients.add(RecipeIngredient("mat_shadow_dust", 1))
+        }
+        return GearUpgradeSpec(
+            slot = slot,
+            currentTier = currentTier,
+            nextTier = nextTier,
+            moneyCost = nextTier * 20_000,
+            energyCost = 12 + nextTier * 2,
+            ingredients = ingredients,
+            powerGain = getGearUpgradePowerPerTier(craftingLv)
+        )
+    }
+
+    private fun deterministicHash(input: String): Int {
+        var h = 2166136261L.toInt()
+        for (ch in input) {
+            h = h xor ch.code
+            h *= 16777619
+        }
+        return abs(h)
+    }
+
+    fun getDailyMarketDeals(day: Int, itemsById: Map<String, ItemEntity>): List<MarketDeal> {
+        val catalog = itemsById.values.filter { it.price > 0 }.sortedBy { it.id }
+        if (catalog.isEmpty()) return emptyList()
+        val discounts = listOf(20, 25, 30)
+        val chosen = mutableListOf<MarketDeal>()
+        val usedIds = mutableSetOf<String>()
+        var offset = 0
+        while (chosen.size < 3 && offset < catalog.size * 2) {
+            val idx = deterministicHash("market_${day}_$offset") % catalog.size
+            val item = catalog[idx]
+            offset += 1
+            if (usedIds.contains(item.id)) continue
+            usedIds.add(item.id)
+            val discountPct = discounts[chosen.size % discounts.size]
+            val discountedPrice = max(1_000, (((item.price * (100 - discountPct)) / 100.0) / 500.0).roundToInt() * 500)
+            chosen.add(MarketDeal(item, discountPct, discountedPrice))
+        }
+        return chosen
+    }
+
+    fun getOnlinePriceInfo(item: ItemEntity, player: PlayerEntity): OnlinePriceInfo {
+        val hash = deterministicHash("online_${player.day}_${item.id}")
+        val step = hash % 14 // 0..13 -> 0.80..1.45
+        val multiplier = 0.80 + step * 0.05
+        val negotiationBonusPct = getNegotiationBonusPct(player)
+        val negotiationMult = 1.0 + negotiationBonusPct / 100.0
+        val rawPrice = item.sellValue * multiplier * negotiationMult
+        val unitPrice = max(500, (rawPrice / 500.0).roundToInt() * 500)
+        val trend = when {
+            multiplier >= 1.15 -> PriceTrend.UP
+            multiplier <= 0.90 -> PriceTrend.DOWN
+            else -> PriceTrend.NORMAL
+        }
+        return OnlinePriceInfo(unitPrice, multiplier, trend, negotiationBonusPct)
+    }
+
+    fun getEffectiveLootSellValue(item: ItemEntity, player: PlayerEntity): Int {
+        return if (item.type == "loot" || item.type == "material") {
+            val negotiationMult = 1.0 + getNegotiationBonusPct(player) / 100.0
+            max(500, ((item.sellValue * negotiationMult) / 500.0).roundToInt() * 500)
+        } else {
+            item.sellValue
+        }
+    }
+
     fun getGoalProgress(
         goal: GoalDefinition,
         player: PlayerEntity,
@@ -214,6 +617,103 @@ class GameEngine(private val random: Random = Random.Default) {
             GoalType.DEFEAT_BOSS -> if (player.lastBossClearedTier >= 1) 1 else 0
         }
         return GoalProgress(current = current, target = goal.target, completed = current >= goal.target)
+    }
+
+    private data class SkillXpResult(
+        val player: PlayerEntity,
+        val leveledUp: Boolean,
+        val newLevel: Int
+    )
+
+    private fun applySkillXp(
+        player: PlayerEntity,
+        skillId: SkillId,
+        xpGain: Int,
+        itemsById: Map<String, ItemEntity>
+    ): SkillXpResult {
+        var level = getSkillLevel(player, skillId)
+        var xp = getSkillXp(player, skillId) + xpGain
+        var leveledUp = false
+
+        while (level < GameConfig.MAX_SKILL_LEVEL && xp >= getSkillXpToNextLevel(level)) {
+            xp -= getSkillXpToNextLevel(level)
+            level += 1
+            leveledUp = true
+        }
+        if (level >= GameConfig.MAX_SKILL_LEVEL) {
+            level = GameConfig.MAX_SKILL_LEVEL
+            xp = 0
+        }
+
+        var nextPlayer = when (skillId) {
+            SkillId.FITNESS -> player.copy(fitnessLevel = level, fitnessXp = xp)
+            SkillId.COOKING -> player.copy(cookingLevel = level, cookingXp = xp)
+            SkillId.CRAFTING -> player.copy(craftingLevel = level, craftingXp = xp)
+            SkillId.NEGOTIATION -> player.copy(negotiationLevel = level, negotiationXp = xp)
+        }
+        if (skillId == SkillId.FITNESS && leveledUp) {
+            val newMax = getPlayerMaxHp(nextPlayer, itemsById)
+            nextPlayer = nextPlayer.copy(hp = min(newMax, nextPlayer.hp + GameConfig.FITNESS_HP_PER_LEVEL))
+        }
+        return SkillXpResult(nextPlayer, leveledUp, level)
+    }
+
+    private data class BestiaryUpdateResult(
+        val player: PlayerEntity,
+        val logs: List<Pair<String, String>>,
+        val unlockToasts: List<String>
+    )
+
+    private fun recordEnemyDefeatAndBounties(
+        player: PlayerEntity,
+        enemyType: EnemyType?,
+        wonQuest: Boolean = false,
+        explored: Boolean = false
+    ): BestiaryUpdateResult {
+        var nextPlayer = player
+        val logs = mutableListOf<Pair<String, String>>()
+        val toasts = mutableListOf<String>()
+
+        if (enemyType != null) {
+            val bestiary = getBestiaryMap(nextPlayer).toMutableMap()
+            val nextCount = (bestiary[enemyType] ?: 0) + 1
+            bestiary[enemyType] = nextCount
+
+            val unlocked = getBestiaryMilestonesMap(nextPlayer).toMutableMap()
+            GameCatalog.bestiaryMilestones.forEach { m ->
+                if (m.enemyType == enemyType && nextCount >= m.targetKills && unlocked[m.id] != true) {
+                    unlocked[m.id] = true
+                    val msg = "Bestiary Terbuka: ${m.label} (${m.bonusText})!"
+                    toasts.add(msg)
+                    logs.add("FANTASY" to msg)
+                }
+            }
+            nextPlayer = nextPlayer.copy(
+                bestiaryJson = encodeBestiaryMap(bestiary),
+                bestiaryMilestonesJson = encodeBoolMap(unlocked)
+            )
+        }
+
+        val currentBounties = getBounties(nextPlayer)
+        val updatedBounties = currentBounties.map { b ->
+            if (b.claimed || b.currentCount >= b.targetCount) {
+                b
+            } else {
+                val inc = when {
+                    b.targetType == BountyTargetType.DEFEAT_ENEMY && enemyType != null && b.enemyType == enemyType -> 1
+                    b.targetType == BountyTargetType.EXPLORE_REGION && explored -> 1
+                    b.targetType == BountyTargetType.WIN_QUEST && wonQuest -> 1
+                    else -> 0
+                }
+                if (inc > 0) b.copy(currentCount = min(b.targetCount, b.currentCount + inc)) else b
+            }
+        }
+        nextPlayer = nextPlayer.copy(
+            bountyDay = nextPlayer.day,
+            bountiesJson = encodeBounties(updatedBounties)
+        )
+
+        return BestiaryUpdateResult(nextPlayer, logs, toasts)
     }
 
     private data class StreakResult(
@@ -360,7 +860,7 @@ class GameEngine(private val random: Random = Random.Default) {
         player: PlayerEntity,
         xpGained: Int,
         currentHp: Int,
-        accessoryHpBonus: Int = 0
+        itemsById: Map<String, ItemEntity>
     ): LevelUpResult {
         var nextLevel = player.heroLevel
         var nextXp = player.xp + xpGained
@@ -376,47 +876,50 @@ class GameEngine(private val random: Random = Random.Default) {
             nextLevel += 1
             nextAttack += GameConfig.ATTACK_PER_LEVEL
             nextDefense += GameConfig.DEFENSE_PER_LEVEL
-            nextHp = getMaxHp(nextLevel, accessoryHpBonus)
+            nextHp = getPlayerMaxHp(player.copy(heroLevel = nextLevel), itemsById)
             leveledUp = true
 
             if (prevLevel < 2 && nextLevel >= 2) {
                 toasts.add("Terbuka: Misi baru \"Perkemahan Perampok Goblin\" (Level 2)!")
             }
             if (prevLevel < 3 && nextLevel >= 3) {
-                toasts.add("Terbuka: Misi baru \"Katakomba Abadi\" (Level 3) di tab Fantasi!")
+                toasts.add("Terbuka: Wilayah \"Reruntuhan Tua\" & Misi \"Katakomba Abadi\" (Level 3)!")
             }
             if (prevLevel < 4 && nextLevel >= 4) {
                 toasts.add("Terbuka: Misi baru \"Rawa Miasma & Ular Raksasa\" (Level 4)!")
             }
             if (prevLevel < 5 && nextLevel >= 5) {
-                toasts.add("Terbuka: Bos \"Takhta Raja Bayangan\" & \"Benteng Ksatria Mati\" (Level 5)!")
+                toasts.add("Terbuka: Wilayah \"Rawa Berkabut\" & Bos \"Takhta Raja Bayangan\" (Level 5)!")
             }
             if (prevLevel < 7 && nextLevel >= 7) {
                 toasts.add("Terbuka: Misi baru \"Benteng Naga Kuno\" (Level 7) di tab Fantasi!")
             }
             if (prevLevel < 8 && nextLevel >= 8) {
-                toasts.add("Terbuka: Misi Elit \"Kawah Golem Obsidian\" (Level 8)!")
+                toasts.add("Terbuka: Wilayah \"Pegunungan Beku\" & Misi Elit \"Kawah Golem Obsidian\" (Level 8)!")
             }
             if (prevLevel < 10 && nextLevel >= 10) {
                 toasts.add("Terbuka: Bos \"Kubah Titan Golem\" (Level 10)!")
             }
             if (prevLevel < 11 && nextLevel >= 11) {
-                toasts.add("Terbuka: Misi Elit \"Sarang Wyrm Purba\" (Level 11)!")
+                toasts.add("Terbuka: Wilayah \"Kastil Bayangan\" & Misi Elit \"Sarang Wyrm Purba\" (Level 11)!")
             }
             if (prevLevel < 15 && nextLevel >= 15) {
                 toasts.add("Terbuka: Bos Tertinggi \"Puncak Kaisar Naga\" (Level 15)!")
             }
         }
+        val cappedMax = getPlayerMaxHp(player.copy(heroLevel = nextLevel), itemsById)
         return LevelUpResult(
             level = nextLevel,
             xp = nextXp,
             attack = nextAttack,
             defense = nextDefense,
-            hp = min(getMaxHp(nextLevel, accessoryHpBonus), nextHp),
+            hp = min(cappedMax, nextHp),
             leveledUp = leveledUp,
             unlockToasts = toasts
         )
     }
+
+    // ---- Real World Actions ----
 
     fun performJob(
         player: PlayerEntity,
@@ -454,14 +957,13 @@ class GameEngine(private val random: Random = Random.Default) {
         val msg = "Menyelesaikan ${job.name}: +${formatRupiah(job.pay)} (-${job.energyCost} Energi)."
         val streakRes = applyDailyActionStreak(baseNext)
         val goalRes = evaluateGoalsAndEnding(streakRes.player, inventory, itemsById)
-        val allLogs = listOf("REAL" to msg) + streakRes.logs + goalRes.logs
 
         return EngineMutation(
             ok = true,
             message = msg,
             player = goalRes.player,
             updatedInventory = goalRes.inventory,
-            logs = allLogs,
+            logs = listOf("REAL" to msg) + streakRes.logs + goalRes.logs,
             unlockToasts = streakRes.unlockToasts,
             completedGoalTitles = goalRes.completedTitles,
             endingTriggered = goalRes.endingTriggered
@@ -521,6 +1023,230 @@ class GameEngine(private val random: Random = Random.Default) {
         )
     }
 
+    fun performRealActivity(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        activityId: String
+    ): EngineMutation {
+        val act = GameCatalog.realActivities.find { it.id == activityId }
+            ?: return EngineMutation(false, "Aktivitas tidak ditemukan.", player, inventory, emptyList())
+        if (player.energy < act.energyCost) {
+            return EngineMutation(false, "Energi tidak cukup! Butuh ${act.energyCost} energi.", player, inventory, emptyList())
+        }
+        if (player.money < act.moneyCost) {
+            return EngineMutation(false, "Uang tidak cukup (${formatRupiah(act.moneyCost)}).", player, inventory, emptyList())
+        }
+
+        val afterCost = player.copy(
+            energy = max(0, player.energy - act.energyCost),
+            money = player.money - act.moneyCost
+        )
+        val skillRes = applySkillXp(afterCost, act.skillId, act.skillXpReward, itemsById)
+        var nextPlayer = skillRes.player
+
+        val effectDesc: String
+        when (act.id) {
+            "act_gym" -> {
+                val maxHp = getPlayerMaxHp(nextPlayer, itemsById)
+                nextPlayer = nextPlayer.copy(hp = min(maxHp, nextPlayer.hp + 6))
+                effectDesc = "+6 HP pulih"
+            }
+            "act_cook_focus" -> {
+                val bonus = getMealFocusWinBonusPct(getSkillLevel(nextPlayer, SkillId.COOKING))
+                nextPlayer = nextPlayer.copy(mealWinBonusPct = bonus)
+                effectDesc = "Buff +$bonus% Peluang Menang (1 misi)"
+            }
+            "act_cook_hearty" -> {
+                val hpBuff = getMealVitalityHpBuff(getSkillLevel(nextPlayer, SkillId.COOKING))
+                nextPlayer = nextPlayer.copy(mealHpBuff = hpBuff)
+                effectDesc = "Buff Serap $hpBuff luka di misi berikutnya"
+            }
+            "act_study_library" -> {
+                nextPlayer = nextPlayer.copy(libraryXpBonusPct = 35)
+                effectDesc = "Buff +35% XP pada misi berikutnya"
+            }
+            else -> {
+                effectDesc = "Max HP kini ${getPlayerMaxHp(nextPlayer, itemsById)}"
+            }
+        }
+
+        val skillDef = GameCatalog.skills.find { it.id == act.skillId }
+        val msg = "${act.name}: $effectDesc (+${act.skillXpReward} XP ${skillDef?.name.orEmpty()})."
+        val logs = mutableListOf("REAL" to msg)
+        val toasts = mutableListOf<String>()
+        if (skillRes.leveledUp && skillDef != null) {
+            val sMsg = "Keahlian ${skillDef.name} naik ke Level ${skillRes.newLevel}!"
+            toasts.add(sMsg)
+            logs.add("REAL" to sMsg)
+        }
+
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, inventory, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun craftRecipe(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        recipeId: String
+    ): EngineMutation {
+        val recipe = GameCatalog.workshopRecipes.find { it.id == recipeId }
+            ?: return EngineMutation(false, "Resep bengkel tidak ditemukan.", player, inventory, emptyList())
+        val craftingLv = getSkillLevel(player, SkillId.CRAFTING)
+        if (craftingLv < recipe.minCraftingLevel) {
+            return EngineMutation(
+                false,
+                "Butuh Keahlian Kerajinan Level ${recipe.minCraftingLevel} untuk meracik ${recipe.name}.",
+                player,
+                inventory,
+                emptyList()
+            )
+        }
+        if (player.energy < recipe.energyCost) {
+            return EngineMutation(false, "Energi tidak cukup! Butuh ${recipe.energyCost} energi.", player, inventory, emptyList())
+        }
+        if (player.money < recipe.moneyCost) {
+            return EngineMutation(false, "Biaya bengkel tidak cukup (${formatRupiah(recipe.moneyCost)}).", player, inventory, emptyList())
+        }
+        for (ing in recipe.ingredients) {
+            if ((inventory[ing.itemId] ?: 0) < ing.quantity) {
+                val ingName = itemsById[ing.itemId]?.name ?: ing.itemId
+                return EngineMutation(
+                    false,
+                    "Bahan kurang: butuh ${ing.quantity}x $ingName. Kumpulkan lewat Jelajahi di tab Fantasi.",
+                    player,
+                    inventory,
+                    emptyList()
+                )
+            }
+        }
+
+        val nextInv = inventory.toMutableMap()
+        for (ing in recipe.ingredients) {
+            val rem = (nextInv[ing.itemId] ?: 0) - ing.quantity
+            if (rem <= 0) nextInv.remove(ing.itemId) else nextInv[ing.itemId] = rem
+        }
+        val bonusYield = if (craftingLv >= 5) 1 else 0
+        val totalYield = recipe.resultQty + bonusYield
+        nextInv[recipe.resultItemId] = (nextInv[recipe.resultItemId] ?: 0) + totalYield
+
+        val afterCost = player.copy(
+            energy = max(0, player.energy - recipe.energyCost),
+            money = player.money - recipe.moneyCost
+        )
+        val skillRes = applySkillXp(afterCost, SkillId.CRAFTING, recipe.skillXpReward, itemsById)
+
+        val craftedName = itemsById[recipe.resultItemId]?.name ?: recipe.resultItemId
+        val msg = if (bonusYield > 0) {
+            "Bengkel: Berhasil meracik ${totalYield}x $craftedName (termasuk +1 bonus Kerajinan Lv $craftingLv)!"
+        } else {
+            "Bengkel: Berhasil meracik ${totalYield}x $craftedName."
+        }
+        val logs = mutableListOf("REAL" to msg)
+        val toasts = mutableListOf<String>()
+        if (skillRes.leveledUp) {
+            val sMsg = "Keahlian Kerajinan naik ke Level ${skillRes.newLevel}!"
+            toasts.add(sMsg)
+            logs.add("REAL" to sMsg)
+        }
+
+        val streakRes = applyDailyActionStreak(skillRes.player)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun upgradeGear(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        slot: String
+    ): EngineMutation {
+        val equippedId = if (slot == "weapon") player.weaponId else player.armorId
+        if (equippedId == null) {
+            return EngineMutation(
+                false,
+                "Pasang ${if (slot == "weapon") "senjata" else "zirah"} terlebih dahulu sebelum menempa.",
+                player,
+                inventory,
+                emptyList()
+            )
+        }
+        val spec = getGearUpgradeSpec(player, slot)
+            ?: return EngineMutation(false, "Perlengkapan ini sudah mencapai tingkat tempa maksimal (+5).", player, inventory, emptyList())
+        if (player.energy < spec.energyCost) {
+            return EngineMutation(false, "Energi tidak cukup! Butuh ${spec.energyCost} energi.", player, inventory, emptyList())
+        }
+        if (player.money < spec.moneyCost) {
+            return EngineMutation(false, "Uang tidak cukup (${formatRupiah(spec.moneyCost)}).", player, inventory, emptyList())
+        }
+        for (ing in spec.ingredients) {
+            if ((inventory[ing.itemId] ?: 0) < ing.quantity) {
+                val ingName = itemsById[ing.itemId]?.name ?: ing.itemId
+                return EngineMutation(false, "Bahan tempa kurang: butuh ${ing.quantity}x $ingName.", player, inventory, emptyList())
+            }
+        }
+
+        val nextInv = inventory.toMutableMap()
+        for (ing in spec.ingredients) {
+            val rem = (nextInv[ing.itemId] ?: 0) - ing.quantity
+            if (rem <= 0) nextInv.remove(ing.itemId) else nextInv[ing.itemId] = rem
+        }
+
+        val afterUpgrade = player.copy(
+            energy = max(0, player.energy - spec.energyCost),
+            money = player.money - spec.moneyCost,
+            weaponUpgrade = if (slot == "weapon") spec.nextTier else player.weaponUpgrade,
+            armorUpgrade = if (slot == "armor") spec.nextTier else player.armorUpgrade
+        )
+        val skillRes = applySkillXp(afterUpgrade, SkillId.CRAFTING, 22, itemsById)
+
+        val itemName = itemsById[equippedId]?.name ?: equippedId
+        val msg = "Tempa berhasil! $itemName kini +${spec.nextTier} (+${spec.powerGain} kekuatan tambahan)."
+        val logs = mutableListOf("REAL" to msg)
+        val toasts = mutableListOf<String>()
+        if (skillRes.leveledUp) {
+            val sMsg = "Keahlian Kerajinan naik ke Level ${skillRes.newLevel}!"
+            toasts.add(sMsg)
+            logs.add("REAL" to sMsg)
+        }
+
+        val streakRes = applyDailyActionStreak(skillRes.player)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
     fun advanceDay(
         player: PlayerEntity,
         inventory: Map<String, Int>,
@@ -561,7 +1287,9 @@ class GameEngine(private val random: Random = Random.Default) {
             mustRest = false,
             dailyStreak = nextStreak,
             pendingEventId = pendingEvent?.id ?: player.pendingEventId,
-            lastRealEventId = pendingEvent?.id ?: player.lastRealEventId
+            lastRealEventId = pendingEvent?.id ?: player.lastRealEventId,
+            bountyDay = nextDay,
+            bountiesJson = encodeBounties(generateDailyBounties(nextDay))
         )
         val goalRes = evaluateGoalsAndEnding(baseNext, inventory, itemsById)
 
@@ -581,10 +1309,11 @@ class GameEngine(private val random: Random = Random.Default) {
         player: PlayerEntity,
         inventory: Map<String, Int>,
         itemsById: Map<String, ItemEntity>,
-        itemId: String
+        itemId: String,
+        customPrice: Int? = null
     ): EngineMutation {
         val item = itemsById[itemId]
-        if (item == null || item.type == "loot" || item.price <= 0) {
+        if (item == null || item.type == "loot" || item.type == "material" || item.price <= 0) {
             return EngineMutation(false, "Barang tidak tersedia di toko.", player, inventory, emptyList())
         }
         if (player.heroLevel < item.requiredLevel) {
@@ -596,10 +1325,11 @@ class GameEngine(private val random: Random = Random.Default) {
                 emptyList()
             )
         }
-        if (player.money < item.price) {
+        val finalPrice = customPrice ?: item.price
+        if (player.money < finalPrice) {
             return EngineMutation(
                 false,
-                "Uang tidak cukup untuk membeli ${item.name} (${formatRupiah(item.price)}).",
+                "Uang tidak cukup untuk membeli ${item.name} (${formatRupiah(finalPrice)}).",
                 player,
                 inventory,
                 emptyList()
@@ -619,16 +1349,16 @@ class GameEngine(private val random: Random = Random.Default) {
                 (slot == "accessory" && nextAccessory == item.id && player.accessoryId != item.id)
 
         val baseNext = player.copy(
-            money = player.money - item.price,
+            money = player.money - finalPrice,
             weaponId = nextWeapon,
             armorId = nextArmor,
             accessoryId = nextAccessory
         )
 
         val msg = if (autoEquipped) {
-            "Membeli ${item.name} (${formatRupiah(item.price)}) dan langsung dipakai."
+            "Membeli ${item.name} (${formatRupiah(finalPrice)}) dan langsung dipakai."
         } else {
-            "Membeli ${item.name} seharga ${formatRupiah(item.price)}."
+            "Membeli ${item.name} seharga ${formatRupiah(finalPrice)}."
         }
         val streakRes = applyDailyActionStreak(baseNext)
         val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
@@ -642,6 +1372,33 @@ class GameEngine(private val random: Random = Random.Default) {
             unlockToasts = streakRes.unlockToasts,
             completedGoalTitles = goalRes.completedTitles,
             endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun buyMarketDeal(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        itemId: String
+    ): EngineMutation {
+        val deal = getDailyMarketDeals(player.day, itemsById).find { it.item.id == itemId }
+            ?: return EngineMutation(false, "Promo pasar hari ini tidak tersedia untuk item tersebut.", player, inventory, emptyList())
+        val baseRes = buyItem(player, inventory, itemsById, itemId, deal.discountedPrice)
+        if (!baseRes.ok) return baseRes
+
+        val skillRes = applySkillXp(baseRes.player, SkillId.NEGOTIATION, 8, itemsById)
+        val extraLogs = mutableListOf<Pair<String, String>>()
+        val extraToasts = mutableListOf<String>()
+        if (skillRes.leveledUp) {
+            val sMsg = "Keahlian Negosiasi naik ke Level ${skillRes.newLevel}!"
+            extraToasts.add(sMsg)
+            extraLogs.add("REAL" to sMsg)
+        }
+        return baseRes.copy(
+            message = "${baseRes.message} (Diskon Pasar ${deal.discountPct}%)",
+            player = skillRes.player,
+            logs = baseRes.logs + extraLogs,
+            unlockToasts = baseRes.unlockToasts + extraToasts
         )
     }
 
@@ -808,7 +1565,8 @@ class GameEngine(private val random: Random = Random.Default) {
         val nextInv = inventory.toMutableMap()
         if (remaining <= 0) nextInv.remove(itemId) else nextInv[itemId] = remaining
 
-        val earned = item.sellValue * sellCount
+        val unitPrice = getEffectiveLootSellValue(item, player)
+        val earned = unitPrice * sellCount
         val updated = player.copy(
             money = player.money + earned,
             totalMoneyEarned = player.totalMoneyEarned + earned,
@@ -835,6 +1593,65 @@ class GameEngine(private val random: Random = Random.Default) {
         )
     }
 
+    fun sellLootOnline(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        itemId: String,
+        sellAll: Boolean
+    ): EngineMutation {
+        val item = itemsById[itemId]
+        val qty = inventory[itemId] ?: 0
+        if (item == null || qty <= 0 || (item.type != "loot" && item.type != "material")) {
+            return EngineMutation(false, "Hanya jarahan atau bahan yang dapat dijual di pasar online.", player, inventory, emptyList())
+        }
+
+        val sellCount = if (sellAll) qty else 1
+        val remaining = qty - sellCount
+        val nextInv = inventory.toMutableMap()
+        if (remaining <= 0) nextInv.remove(itemId) else nextInv[itemId] = remaining
+
+        val priceInfo = getOnlinePriceInfo(item, player)
+        val earned = priceInfo.unitPrice * sellCount
+        val xpGain = min(24, sellCount * 8)
+
+        val afterMoney = player.copy(
+            money = player.money + earned,
+            totalMoneyEarned = player.totalMoneyEarned + earned
+        )
+        val skillRes = applySkillXp(afterMoney, SkillId.NEGOTIATION, xpGain, itemsById)
+
+        val trendLabel = when (priceInfo.trend) {
+            PriceTrend.UP -> "Harga Tinggi"
+            PriceTrend.DOWN -> "Harga Turun"
+            PriceTrend.NORMAL -> "Harga Normal"
+        }
+        val msg = "Jual Online ${sellCount}x ${item.name} ($trendLabel): +${formatRupiah(earned)} (+$xpGain XP Negosiasi)."
+        val logs = mutableListOf("REAL" to msg)
+        val toasts = mutableListOf<String>()
+        if (skillRes.leveledUp) {
+            val sMsg = "Keahlian Negosiasi naik ke Level ${skillRes.newLevel}!"
+            toasts.add(sMsg)
+            logs.add("REAL" to sMsg)
+        }
+
+        val streakRes = applyDailyActionStreak(skillRes.player)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    // ---- Fantasy Quests & Exploration ----
+
     fun runQuest(
         player: PlayerEntity,
         inventory: Map<String, Int>,
@@ -853,7 +1670,6 @@ class GameEngine(private val random: Random = Random.Default) {
                 emptyList()
             )
         }
-
         if (player.heroLevel < quest.unlockLevel) {
             return EngineMutation(
                 false,
@@ -863,7 +1679,6 @@ class GameEngine(private val random: Random = Random.Default) {
                 emptyList()
             )
         }
-
         if (player.energy < quest.energyCost) {
             return EngineMutation(
                 false,
@@ -878,11 +1693,21 @@ class GameEngine(private val random: Random = Random.Default) {
         val questTarget = getQuestTargetDifficulty(quest, player)
         val hasPotionBonus = player.activePotionAttackBonus > 0
         val accLuckPct = getAccessoryLuckBonus(player, itemsById)
-        val winChance = calculateWinChance(heroPower, questTarget, hasPotionBonus, accLuckPct)
+        val mealWinBonus = player.mealWinBonusPct
+        val bestiaryWinBonus = getBestiaryBonuses(player).winPctBonus
+        val winChance = calculateWinChance(
+            heroPower,
+            questTarget,
+            hasPotionBonus,
+            accLuckPct,
+            mealWinBonus + bestiaryWinBonus
+        )
         val won = random.nextDouble() <= winChance
 
         val shieldWasActive = player.shieldScrollActive
         val treasureWasActive = player.treasureScrollActive
+        val mealHpBuff = player.mealHpBuff
+        val libraryXpBonusPct = player.libraryXpBonusPct
         val shieldTriggered = !won && shieldWasActive
 
         val nextInv = inventory.toMutableMap()
@@ -893,10 +1718,12 @@ class GameEngine(private val random: Random = Random.Default) {
         } else {
             random.nextInt(quest.minLossDamage, quest.maxLossDamage + 1)
         }
-        val damageTaken = if (shieldTriggered) 0 else max(2, rawDamage - armorReduction)
+        val afterArmorDamage = max(2, rawDamage - armorReduction)
+        val damageTaken = if (shieldTriggered) 0 else max(0, afterArmorDamage - mealHpBuff)
 
         val bossTier = if (quest.difficulty == QuestDifficulty.BOSS) (quest.bossTier ?: 1) else 0
-        val xpGained = if (won) quest.xpReward else floor(quest.xpReward * 0.25).toInt()
+        val baseXp = if (won) quest.xpReward else floor(quest.xpReward * 0.25).toInt()
+        val xpGained = if (libraryXpBonusPct > 0) (baseXp * (1.0 + libraryXpBonusPct / 100.0)).roundToInt() else baseXp
 
         var lootDropped: ItemEntity? = null
         var bonusLoot: ItemEntity? = null
@@ -950,8 +1777,7 @@ class GameEngine(private val random: Random = Random.Default) {
 
         val hpAfterBattle = max(0, player.hp - damageTaken)
         var mustRestAfter = if (shieldTriggered) false else (!won || hpAfterBattle < GameConfig.MIN_HP_TO_QUEST)
-        val accHpBonus = getAccessoryMaxHpBonus(player, itemsById)
-        val leveled = applyXp(player, xpGained, hpAfterBattle, accHpBonus)
+        val leveled = applyXp(player, xpGained, hpAfterBattle, itemsById)
         if (leveled.leveledUp && won) {
             mustRestAfter = false
         }
@@ -971,7 +1797,7 @@ class GameEngine(private val random: Random = Random.Default) {
             baseFlavor
         }
 
-        val baseNext = player.copy(
+        var baseNext = player.copy(
             energy = max(0, player.energy - quest.energyCost),
             heroLevel = leveled.level,
             xp = leveled.xp,
@@ -982,12 +1808,37 @@ class GameEngine(private val random: Random = Random.Default) {
             activePotionAttackBonus = 0,
             shieldScrollActive = if (shieldTriggered) false else player.shieldScrollActive,
             treasureScrollActive = false,
+            mealWinBonusPct = 0,
+            mealHpBuff = 0,
+            libraryXpBonusPct = 0,
             lastBossClearedTier = nextBossCleared,
             lastCompletedQuestId = quest.id,
             questsWon = player.questsWon + if (won) 1 else 0,
             pendingEventId = pendingEvent?.id ?: player.pendingEventId,
             lastFantasyEventId = pendingEvent?.id ?: player.lastFantasyEventId
         )
+
+        val logs = mutableListOf<Pair<String, String>>()
+        val toasts = mutableListOf<String>()
+        toasts.addAll(leveled.unlockToasts)
+
+        val summary = when {
+            won -> "Menang di ${quest.name}! Terima $damageTaken kerusakan, +$xpGained XP${if (gainedNames.isNotEmpty()) ", dapat ${gainedNames.joinToString(", ")}" else ""}."
+            shieldTriggered -> "Tertahan di ${quest.name}, tetapi Gulungan Perisai melindungimu (0 kerusakan, +$xpGained XP)."
+            else -> "Kalah di ${quest.name}! Terima $damageTaken kerusakan, +$xpGained XP. Pahlawan perlu istirahat."
+        }
+        logs.add("FANTASY" to summary)
+        if (leveled.leveledUp) {
+            logs.add("FANTASY" to "Naik Level! Pahlawan kini Level ${leveled.level} (Serangan ${leveled.attack}, Pertahanan ${leveled.defense}).")
+        }
+        leveled.unlockToasts.forEach { logs.add("FANTASY" to it) }
+
+        if (won) {
+            val bestiaryRes = recordEnemyDefeatAndBounties(baseNext, quest.enemyType, wonQuest = true)
+            baseNext = bestiaryRes.player
+            logs.addAll(bestiaryRes.logs)
+            toasts.addAll(bestiaryRes.unlockToasts)
+        }
 
         val report = BattleReport(
             questId = quest.id,
@@ -1012,7 +1863,6 @@ class GameEngine(private val random: Random = Random.Default) {
             fantasyEventText = pendingEvent?.let { "Kejadian di jalan: ${it.title}" }
         )
 
-        val now = System.currentTimeMillis()
         val battleRecord = BattleHistoryEntity(
             day = baseNext.day,
             questName = quest.name,
@@ -1021,22 +1871,8 @@ class GameEngine(private val random: Random = Random.Default) {
             damageTaken = damageTaken,
             xpGained = xpGained,
             lootSummary = lootSummary,
-            timestamp = now
+            timestamp = System.currentTimeMillis()
         )
-
-        val logs = mutableListOf<Pair<String, String>>()
-        val summary = when {
-            won -> "Menang di ${quest.name}! Terima $damageTaken kerusakan, +$xpGained XP${if (gainedNames.isNotEmpty()) ", dapat ${gainedNames.joinToString(", ")}" else ""}."
-            shieldTriggered -> "Tertahan di ${quest.name}, tetapi Gulungan Perisai melindungimu (0 kerusakan, +$xpGained XP)."
-            else -> "Kalah di ${quest.name}! Terima $damageTaken kerusakan, +$xpGained XP. Pahlawan perlu istirahat."
-        }
-        logs.add("FANTASY" to summary)
-        if (leveled.leveledUp) {
-            logs.add("FANTASY" to "Naik Level! Pahlawan kini Level ${leveled.level} (Serangan ${leveled.attack}, Pertahanan ${leveled.defense}).")
-        }
-        leveled.unlockToasts.forEach { toast ->
-            logs.add("FANTASY" to toast)
-        }
 
         val streakRes = applyDailyActionStreak(baseNext)
         val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
@@ -1049,7 +1885,601 @@ class GameEngine(private val random: Random = Random.Default) {
             logs = logs + streakRes.logs + goalRes.logs,
             battleReport = report,
             battleRecord = battleRecord,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun exploreRegion(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        regionId: String
+    ): EngineMutation {
+        val region = GameCatalog.regionsById[regionId]
+            ?: return EngineMutation(false, "Wilayah tidak ditemukan.", player, inventory, emptyList())
+        if (player.heroLevel < region.unlockLevel) {
+            return EngineMutation(false, "Wilayah ${region.name} terbuka pada Level Pahlawan ${region.unlockLevel}.", player, inventory, emptyList())
+        }
+        if (player.energy < region.exploreEnergyCost) {
+            return EngineMutation(false, "Energi tidak cukup! Butuh ${region.exploreEnergyCost} energi untuk menjelajahi ${region.name}.", player, inventory, emptyList())
+        }
+
+        var nextPlayer = player.copy(energy = max(0, player.energy - region.exploreEnergyCost))
+        val nextInv = inventory.toMutableMap()
+        val logs = mutableListOf<Pair<String, String>>()
+        val toasts = mutableListOf<String>()
+
+        val roll = random.nextDouble()
+        val outcomeType: String
+        val progressGain: Int
+        val title: String
+        val description: String
+        var defeatedEnemy: EnemyType? = null
+
+        when {
+            roll < 0.35 -> {
+                outcomeType = "MATERIAL"
+                progressGain = 20
+                val matId = region.materialIds[random.nextInt(region.materialIds.size)]
+                val qty = if (random.nextDouble() < 0.35) 2 else 1
+                nextInv[matId] = (nextInv[matId] ?: 0) + qty
+                val matName = itemsById[matId]?.name ?: matId
+                title = "Menemukan Bahan Alkimia & Tempa"
+                description = "Kamu mengumpulkan ${qty}x $matName di ${region.name}."
+            }
+            roll < 0.63 -> {
+                outcomeType = "ENEMY"
+                progressGain = 25
+                val enemy = region.enemyTypes[random.nextInt(region.enemyTypes.size)]
+                defeatedEnemy = enemy
+                val xpGain = 18 + region.unlockLevel * 4
+                val matId = region.materialIds.first()
+                nextInv[matId] = (nextInv[matId] ?: 0) + 1
+                val leveled = applyXp(nextPlayer, xpGain, nextPlayer.hp, itemsById)
+                nextPlayer = nextPlayer.copy(
+                    heroLevel = leveled.level,
+                    xp = leveled.xp,
+                    hp = leveled.hp,
+                    attack = leveled.attack,
+                    defense = leveled.defense
+                )
+                toasts.addAll(leveled.unlockToasts)
+                val enemyLabel = GameCatalog.enemyLabels[enemy] ?: enemy.name
+                val matName = itemsById[matId]?.name ?: "Bahan"
+                title = "Penghadangan $enemyLabel"
+                description = "Kamu mengalahkan $enemyLabel liar di ${region.name} (+$xpGain XP, +1 $matName)."
+            }
+            roll < 0.78 -> {
+                outcomeType = "EVENT"
+                progressGain = 20
+                val pending = pickRandomEvent("FANTASY", nextPlayer.lastFantasyEventId)
+                if (pending != null) {
+                    nextPlayer = nextPlayer.copy(pendingEventId = pending.id, lastFantasyEventId = pending.id)
+                }
+                title = "Peristiwa Tak Terduga"
+                description = if (pending != null) "Bertemu kejadian: ${pending.title}." else "Suasana kabut berubah misterius di sepanjang jalur."
+            }
+            roll < 0.90 -> {
+                outcomeType = "HIDDEN_PATH"
+                progressGain = 35
+                val foundMoney = 15_000 + region.unlockLevel * 3_000
+                val xpGain = 22 + region.unlockLevel * 3
+                nextPlayer = nextPlayer.copy(
+                    money = nextPlayer.money + foundMoney,
+                    totalMoneyEarned = nextPlayer.totalMoneyEarned + foundMoney
+                )
+                val leveled = applyXp(nextPlayer, xpGain, nextPlayer.hp, itemsById)
+                nextPlayer = nextPlayer.copy(
+                    heroLevel = leveled.level,
+                    xp = leveled.xp,
+                    hp = leveled.hp,
+                    attack = leveled.attack,
+                    defense = leveled.defense
+                )
+                toasts.addAll(leveled.unlockToasts)
+                title = "Jalur Rahasia Terbuka!"
+                description = "Menemukan jalan pintas kuno & peti kecil (+${formatRupiah(foundMoney)}, +$xpGain XP, +35% peta)."
+            }
+            else -> {
+                outcomeType = "NOTHING"
+                progressGain = 15
+                title = "Patroli Tenang"
+                description = "Area ${region.name} tampak sepi, namun pemetaan wilayah tetap bertambah +15%."
+            }
+        }
+
+        val progMap = getRegionProgressMap(nextPlayer).toMutableMap()
+        val prevProg = progMap[regionId] ?: 0
+        val nextProg = min(100, prevProg + progressGain)
+        progMap[regionId] = nextProg
+        nextPlayer = nextPlayer.copy(regionProgressJson = encodeIntMap(progMap))
+
+        val regionCompletedNow = prevProg < 100 && nextProg >= 100
+        if (regionCompletedNow) {
+            nextPlayer = nextPlayer.copy(
+                money = nextPlayer.money + region.exploreBonusMoney,
+                totalMoneyEarned = nextPlayer.totalMoneyEarned + region.exploreBonusMoney
+            )
+            nextInv[region.exploreBonusItemId] = (nextInv[region.exploreBonusItemId] ?: 0) + 1
+            val bonusItemName = itemsById[region.exploreBonusItemId]?.name ?: region.exploreBonusItemId
+            val completeMsg = "Peta ${region.name} 100%! Bos Wilayah \"${region.bossName}\" terbuka + hadiah ${formatRupiah(region.exploreBonusMoney)} & 1x $bonusItemName!"
+            toasts.add(completeMsg)
+            logs.add("FANTASY" to completeMsg)
+        }
+
+        val bestiaryRes = recordEnemyDefeatAndBounties(nextPlayer, defeatedEnemy, explored = true)
+        nextPlayer = bestiaryRes.player
+        logs.addAll(bestiaryRes.logs)
+        toasts.addAll(bestiaryRes.unlockToasts)
+
+        logs.add("FANTASY" to "Jelajah ${region.name} ($title): $description")
+
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = description,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            exploreOutcome = ExploreOutcome(
+                type = outcomeType,
+                title = title,
+                description = description,
+                progressGain = progressGain,
+                regionCompletedNow = regionCompletedNow
+            ),
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun challengeRegionalBoss(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        regionId: String
+    ): EngineMutation {
+        val region = GameCatalog.regionsById[regionId]
+            ?: return EngineMutation(false, "Wilayah tidak ditemukan.", player, inventory, emptyList())
+        val progress = getRegionProgressMap(player)[regionId] ?: 0
+        if (progress < 100) {
+            return EngineMutation(false, "Selesaikan eksplorasi ${region.name} hingga 100% terlebih dahulu.", player, inventory, emptyList())
+        }
+        if (player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST) {
+            return EngineMutation(false, "Pahlawan terluka! Istirahat atau gunakan Ramuan Penyembuh terlebih dahulu.", player, inventory, emptyList())
+        }
+        val energyCost = 25
+        if (player.energy < energyCost) {
+            return EngineMutation(false, "Energi tidak cukup! Butuh $energyCost energi melawan ${region.bossName}.", player, inventory, emptyList())
+        }
+
+        val heroPower = getHeroPower(player, itemsById)
+        val hasPotionBonus = player.activePotionAttackBonus > 0
+        val accLuckPct = getAccessoryLuckBonus(player, itemsById)
+        val winChance = calculateWinChance(
+            heroPower,
+            region.bossDifficulty,
+            hasPotionBonus,
+            accLuckPct,
+            player.mealWinBonusPct + getBestiaryBonuses(player).winPctBonus
+        )
+        val won = random.nextDouble() <= winChance
+        val shieldTriggered = !won && player.shieldScrollActive
+
+        val armorPower = player.armorId?.let { itemsById[it]?.power } ?: 0
+        val armorReduction = floor(armorPower * 0.2).toInt()
+        val afterArmor = max(4, (if (won) 18 else 48) - armorReduction)
+        val damageTaken = if (shieldTriggered) 0 else max(0, afterArmor - player.mealHpBuff)
+        val baseXp = if (won) region.bossXpReward else floor(region.bossXpReward * 0.25).toInt()
+        val xpGained = if (player.libraryXpBonusPct > 0) {
+            (baseXp * (1.0 + player.libraryXpBonusPct / 100.0)).roundToInt()
+        } else baseXp
+
+        val nextInv = inventory.toMutableMap()
+        var lootDropped: ItemEntity? = null
+        val bossClearedMap = getRegionBossClearedMap(player).toMutableMap()
+        if (won) {
+            nextInv[region.bossLootId] = (nextInv[region.bossLootId] ?: 0) + 1
+            lootDropped = itemsById[region.bossLootId]
+            bossClearedMap[regionId] = true
+        }
+
+        val hpAfter = max(0, player.hp - damageTaken)
+        val leveled = applyXp(player, xpGained, hpAfter, itemsById)
+        var nextPlayer = player.copy(
+            energy = max(0, player.energy - energyCost),
+            heroLevel = leveled.level,
+            xp = leveled.xp,
+            hp = leveled.hp,
+            attack = leveled.attack,
+            defense = leveled.defense,
+            mustRest = if (shieldTriggered || (leveled.leveledUp && won)) false else (!won || hpAfter < GameConfig.MIN_HP_TO_QUEST),
+            activePotionAttackBonus = 0,
+            shieldScrollActive = if (shieldTriggered) false else player.shieldScrollActive,
+            treasureScrollActive = false,
+            mealWinBonusPct = 0,
+            mealHpBuff = 0,
+            libraryXpBonusPct = 0,
+            questsWon = player.questsWon + if (won) 1 else 0,
+            regionBossClearedJson = encodeBoolMap(bossClearedMap)
+        )
+
+        val logs = mutableListOf<Pair<String, String>>()
+        val toasts = mutableListOf<String>()
+        toasts.addAll(leveled.unlockToasts)
+
+        val lootName = lootDropped?.name ?: "Tidak ada"
+        val msg = when {
+            won -> "Bos Wilayah Tumbang! Mengalahkan ${region.bossName} di ${region.name} (+$xpGained XP, dapat $lootName)."
+            shieldTriggered -> "Tertahan melawan ${region.bossName}, Gulungan Perisai menyelamatkanmu (0 luka, +$xpGained XP)."
+            else -> "Kalah melawan Bos Wilayah ${region.bossName} (-$damageTaken HP, +$xpGained XP)."
+        }
+        logs.add("FANTASY" to msg)
+
+        if (won) {
+            val bestiaryRes = recordEnemyDefeatAndBounties(nextPlayer, region.bossEnemyType, wonQuest = true)
+            nextPlayer = bestiaryRes.player
+            logs.addAll(bestiaryRes.logs)
+            toasts.addAll(bestiaryRes.unlockToasts)
+        }
+
+        val flavor = GameCatalog.enemyFlavorText[region.bossEnemyType]
+        val report = BattleReport(
+            questId = "regboss_$regionId",
+            questName = "Bos Wilayah: ${region.bossName}",
+            enemies = region.bossName,
+            enemyType = region.bossEnemyType,
+            flavorText = if (won) flavor?.win.orEmpty() else flavor?.lose.orEmpty(),
+            difficulty = QuestDifficulty.ELITE,
+            won = won,
+            heroPower = heroPower,
+            questTarget = region.bossDifficulty,
+            winChancePercent = (winChance * 100).roundToInt(),
+            damageTaken = damageTaken,
+            xpGained = xpGained,
+            leveledUp = leveled.leveledUp,
+            newLevel = leveled.level,
+            lootDropped = lootDropped,
+            bonusLoot = null,
+            rareLootDropped = null,
+            shieldTriggered = shieldTriggered,
+            lootSummary = if (won) lootName else "Tidak ada",
+            fantasyEventText = null
+        )
+
+        val battleRecord = BattleHistoryEntity(
+            day = nextPlayer.day,
+            questName = report.questName,
+            enemies = region.bossName,
+            won = won,
+            damageTaken = damageTaken,
+            xpGained = xpGained,
+            lootSummary = report.lootSummary,
+            timestamp = System.currentTimeMillis()
+        )
+
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            battleReport = report,
+            battleRecord = battleRecord,
+            unlockToasts = toasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun claimBounty(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        bountyId: String
+    ): EngineMutation {
+        val bounties = getBounties(player)
+        val target = bounties.find { it.id == bountyId }
+            ?: return EngineMutation(false, "Tugas Guild tidak ditemukan.", player, inventory, emptyList())
+        if (target.claimed) {
+            return EngineMutation(false, "Hadiah tugas sudah diklaim.", player, inventory, emptyList())
+        }
+        if (target.currentCount < target.targetCount) {
+            return EngineMutation(false, "Syarat tugas belum selesai.", player, inventory, emptyList())
+        }
+
+        val nextInv = inventory.toMutableMap()
+        target.rewardItemId?.let { id ->
+            nextInv[id] = (nextInv[id] ?: 0) + 1
+        }
+
+        val updatedBounties = bounties.map { if (it.id == bountyId) it.copy(claimed = true) else it }
+        val afterMoney = player.copy(
+            money = player.money + target.rewardMoney,
+            totalMoneyEarned = player.totalMoneyEarned + target.rewardMoney,
+            bountyDay = player.day,
+            bountiesJson = encodeBounties(updatedBounties)
+        )
+        val leveled = applyXp(afterMoney, target.rewardXp, afterMoney.hp, itemsById)
+        val nextPlayer = afterMoney.copy(
+            heroLevel = leveled.level,
+            xp = leveled.xp,
+            hp = leveled.hp,
+            attack = leveled.attack,
+            defense = leveled.defense
+        )
+
+        val itemName = target.rewardItemId?.let { itemsById[it]?.name }
+        val msg = "Klaim Papan Guild (${target.title}): +${formatRupiah(target.rewardMoney)}, +${target.rewardXp} XP${if (itemName != null) ", +1 $itemName" else ""}."
+
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = listOf("FANTASY" to msg) + streakRes.logs + goalRes.logs,
             unlockToasts = leveled.unlockToasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    fun startDungeon(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>
+    ): EngineMutation {
+        val currentDungeon = getDungeonState(player)
+        if (currentDungeon.active) {
+            return EngineMutation(false, "Ekspedisi Dungeon sedang berjalan.", player, inventory, emptyList())
+        }
+        if (player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST) {
+            return EngineMutation(false, "Pahlawan terluka! Istirahat atau pulihkan HP dahulu.", player, inventory, emptyList())
+        }
+        if (player.energy < GameConfig.DUNGEON_START_ENERGY) {
+            return EngineMutation(false, "Butuh ${GameConfig.DUNGEON_START_ENERGY} energi untuk masuk Lantai 1 Dungeon.", player, inventory, emptyList())
+        }
+
+        val prepPlayer = player.copy(
+            energy = player.energy - GameConfig.DUNGEON_START_ENERGY,
+            dungeonJson = encodeDungeonState(DungeonRunState(active = true, floor = 0, maxFloors = 3, awaitingChoice = false))
+        )
+        return resolveDungeonFloor(prepPlayer, inventory, itemsById, 1)
+    }
+
+    fun continueDungeon(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>
+    ): EngineMutation {
+        val dungeon = getDungeonState(player)
+        if (!dungeon.active || !dungeon.awaitingChoice || dungeon.floor >= dungeon.maxFloors) {
+            return EngineMutation(false, "Tidak dapat melanjutkan lantai dungeon.", player, inventory, emptyList())
+        }
+        if (player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST) {
+            return EngineMutation(false, "HP terlalu rendah untuk turun ke lantai berikutnya! Pilih Mundur.", player, inventory, emptyList())
+        }
+        if (player.energy < GameConfig.DUNGEON_STEP_ENERGY) {
+            return EngineMutation(false, "Butuh ${GameConfig.DUNGEON_STEP_ENERGY} energi untuk lanjut, atau pilih Mundur & Simpan Jarahan.", player, inventory, emptyList())
+        }
+
+        val prepPlayer = player.copy(energy = player.energy - GameConfig.DUNGEON_STEP_ENERGY)
+        return resolveDungeonFloor(prepPlayer, inventory, itemsById, dungeon.floor + 1)
+    }
+
+    fun retreatDungeon(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>
+    ): EngineMutation {
+        val dungeon = getDungeonState(player)
+        if (!dungeon.active) {
+            return EngineMutation(false, "Tidak ada ekspedisi dungeon yang aktif.", player, inventory, emptyList())
+        }
+
+        val nextInv = inventory.toMutableMap()
+        dungeon.accumulatedLootIds.forEach { id ->
+            nextInv[id] = (nextInv[id] ?: 0) + 1
+        }
+
+        val resetDungeon = DungeonRunState(
+            active = false,
+            floor = 0,
+            maxFloors = 3,
+            awaitingChoice = false,
+            lastFloorText = "Berhasil mundur dari Lantai ${dungeon.floor} sambil menyelamatkan seluruh jarahan."
+        )
+        val afterMoney = player.copy(
+            money = player.money + dungeon.accumulatedMoney,
+            totalMoneyEarned = player.totalMoneyEarned + dungeon.accumulatedMoney,
+            dungeonJson = encodeDungeonState(resetDungeon)
+        )
+        val leveled = applyXp(afterMoney, dungeon.accumulatedXp, afterMoney.hp, itemsById)
+        val nextPlayer = afterMoney.copy(
+            heroLevel = leveled.level,
+            xp = leveled.xp,
+            hp = leveled.hp,
+            attack = leveled.attack,
+            defense = leveled.defense
+        )
+
+        val msg = "Mundur aman dari Dungeon (Lantai ${dungeon.floor}): mengamankan ${formatRupiah(dungeon.accumulatedMoney)}, +${dungeon.accumulatedXp} XP, dan ${dungeon.accumulatedLootIds.size} jarahan!"
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+
+        return EngineMutation(
+            ok = true,
+            message = msg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = listOf("FANTASY" to msg) + streakRes.logs + goalRes.logs,
+            unlockToasts = leveled.unlockToasts + streakRes.unlockToasts,
+            completedGoalTitles = goalRes.completedTitles,
+            endingTriggered = goalRes.endingTriggered
+        )
+    }
+
+    private fun resolveDungeonFloor(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        itemsById: Map<String, ItemEntity>,
+        floor: Int
+    ): EngineMutation {
+        val floorEnemyTypes = listOf(EnemyType.GOBLIN, EnemyType.UNDEAD, EnemyType.DRAGON)
+        val floorLootPools = listOf(
+            listOf("loot_goblin_fang", "mat_forest_herb"),
+            listOf("loot_mana_shard", "mat_ancient_ore", "mat_rune_shard"),
+            listOf("loot_soul_stone", "loot_wyvern_scale", "mat_shadow_dust")
+        )
+
+        val enemyType = floorEnemyTypes[(floor - 1).coerceIn(0, floorEnemyTypes.lastIndex)]
+        val heroPower = getHeroPower(player, itemsById)
+        val floorDifficulty = 16 + floor * 11 + max(0, player.heroLevel - 1) * 3
+        val bestiaryBonus = getBestiaryBonuses(player).winPctBonus
+        val winChance = calculateWinChance(
+            heroPower,
+            floorDifficulty,
+            player.activePotionAttackBonus > 0,
+            getAccessoryLuckBonus(player, itemsById),
+            player.mealWinBonusPct + bestiaryBonus
+        )
+
+        val won = random.nextDouble() <= winChance
+        val shieldTriggered = !won && player.shieldScrollActive
+        val currentDungeon = getDungeonState(player)
+        val nextInv = inventory.toMutableMap()
+        val logs = mutableListOf<Pair<String, String>>()
+        val toasts = mutableListOf<String>()
+
+        var nextPlayer = player.copy(
+            shieldScrollActive = if (shieldTriggered) false else player.shieldScrollActive
+        )
+
+        val enemyLabel = GameCatalog.enemyLabels[enemyType] ?: enemyType.name
+
+        if (won) {
+            val pool = floorLootPools[(floor - 1).coerceIn(0, floorLootPools.lastIndex)]
+            val droppedId = pool[random.nextInt(pool.size)]
+            val floorMoney = 20_000 * floor
+            val floorXp = 30 * floor
+            val armorPower = player.armorId?.let { itemsById[it]?.power } ?: 0
+            val damage = max(3, 8 + floor * 4 - floor(armorPower * 0.2).toInt())
+
+            nextPlayer = nextPlayer.copy(hp = max(1, nextPlayer.hp - damage))
+            val totalMoney = currentDungeon.accumulatedMoney + floorMoney
+            val totalXp = currentDungeon.accumulatedXp + floorXp
+            val totalLoot = currentDungeon.accumulatedLootIds + droppedId
+
+            val bestiaryRes = recordEnemyDefeatAndBounties(nextPlayer, enemyType)
+            nextPlayer = bestiaryRes.player
+            logs.addAll(bestiaryRes.logs)
+            toasts.addAll(bestiaryRes.unlockToasts)
+
+            val dropName = itemsById[droppedId]?.name ?: droppedId
+
+            if (floor >= 3) {
+                val grandBonusMoney = 40_000
+                val finalMoney = totalMoney + grandBonusMoney
+                totalLoot.forEach { id -> nextInv[id] = (nextInv[id] ?: 0) + 1 }
+                nextInv["pot_greater_healing"] = (nextInv["pot_greater_healing"] ?: 0) + 1
+
+                val summary = "Lantai 3 Dungeon ditaklukkan! Membawa pulang ${formatRupiah(finalMoney)}, +$totalXp XP, ${totalLoot.size} jarahan, dan 1x Ramuan Pemulih Agung!"
+                val clearedState = DungeonRunState(active = false, floor = 0, maxFloors = 3, awaitingChoice = false, lastFloorText = summary)
+
+                val afterMoney = nextPlayer.copy(
+                    money = nextPlayer.money + finalMoney,
+                    totalMoneyEarned = nextPlayer.totalMoneyEarned + finalMoney,
+                    dungeonJson = encodeDungeonState(clearedState)
+                )
+                val leveled = applyXp(afterMoney, totalXp, afterMoney.hp, itemsById)
+                nextPlayer = afterMoney.copy(
+                    heroLevel = leveled.level,
+                    xp = leveled.xp,
+                    hp = leveled.hp,
+                    attack = leveled.attack,
+                    defense = leveled.defense
+                )
+                toasts.addAll(leveled.unlockToasts)
+                logs.add("FANTASY" to summary)
+
+                val streakRes = applyDailyActionStreak(nextPlayer)
+                val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+                return EngineMutation(
+                    ok = true,
+                    message = summary,
+                    player = goalRes.player,
+                    updatedInventory = goalRes.inventory,
+                    logs = logs + streakRes.logs + goalRes.logs,
+                    unlockToasts = toasts + streakRes.unlockToasts,
+                    completedGoalTitles = goalRes.completedTitles,
+                    endingTriggered = goalRes.endingTriggered
+                )
+            }
+
+            val floorMsg = "Menang di Lantai $floor ($enemyLabel): Simpan sementara +${formatRupiah(floorMoney)}, +$floorXp XP, $dropName. Pilih Lanjut atau Mundur!"
+            val nextDungeon = DungeonRunState(
+                active = true,
+                floor = floor,
+                maxFloors = 3,
+                awaitingChoice = true,
+                accumulatedMoney = totalMoney,
+                accumulatedXp = totalXp,
+                accumulatedLootIds = totalLoot,
+                lastFloorText = floorMsg
+            )
+            nextPlayer = nextPlayer.copy(dungeonJson = encodeDungeonState(nextDungeon))
+            logs.add("FANTASY" to floorMsg)
+
+            val streakRes = applyDailyActionStreak(nextPlayer)
+            val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+            return EngineMutation(
+                ok = true,
+                message = floorMsg,
+                player = goalRes.player,
+                updatedInventory = goalRes.inventory,
+                logs = logs + streakRes.logs + goalRes.logs,
+                unlockToasts = toasts + streakRes.unlockToasts,
+                completedGoalTitles = goalRes.completedTitles,
+                endingTriggered = goalRes.endingTriggered
+            )
+        }
+
+        // Lost in dungeon
+        val lossDamage = if (shieldTriggered) 0 else 25 + floor * 10
+        val hpAfter = max(0, nextPlayer.hp - lossDamage)
+        val failMsg = if (shieldTriggered) {
+            "Kalah di Lantai $floor Dungeon, tapi Gulungan Perisai menyelamatkanmu (0 luka). Jarahan lantai ini gagal diamankan."
+        } else {
+            "Kalah di Lantai $floor Dungeon melawan $enemyLabel (-$lossDamage HP)! Jarahan sementara hangus."
+        }
+        val failedDungeon = DungeonRunState(active = false, floor = 0, maxFloors = 3, awaitingChoice = false, lastFloorText = failMsg)
+        nextPlayer = nextPlayer.copy(
+            hp = hpAfter,
+            mustRest = if (shieldTriggered) false else hpAfter < GameConfig.MIN_HP_TO_QUEST,
+            dungeonJson = encodeDungeonState(failedDungeon)
+        )
+        logs.add("FANTASY" to failMsg)
+
+        val streakRes = applyDailyActionStreak(nextPlayer)
+        val goalRes = evaluateGoalsAndEnding(streakRes.player, nextInv, itemsById)
+        return EngineMutation(
+            ok = true,
+            message = failMsg,
+            player = goalRes.player,
+            updatedInventory = goalRes.inventory,
+            logs = logs + streakRes.logs + goalRes.logs,
+            unlockToasts = toasts + streakRes.unlockToasts,
             completedGoalTitles = goalRes.completedTitles,
             endingTriggered = goalRes.endingTriggered
         )
@@ -1090,12 +2520,11 @@ class GameEngine(private val random: Random = Random.Default) {
         val nextMoney = max(0, player.money + effect.money)
         val nextEarned = player.totalMoneyEarned + if (effect.money > 0) effect.money else 0
         val nextEnergy = (player.energy + effect.energy).coerceIn(0, GameConfig.MAX_ENERGY)
-        val accHpBonus = getAccessoryMaxHpBonus(player, itemsById)
-        val maxHpBefore = getMaxHp(player.heroLevel, accHpBonus)
+        val maxHpBefore = getPlayerMaxHp(player, itemsById)
         val nextHpRaw = (player.hp + effect.hp).coerceIn(0, maxHpBefore)
         val nextMustRest = if (nextHpRaw < GameConfig.MIN_HP_TO_QUEST) true else player.mustRest
 
-        val leveled = if (effect.xp > 0) applyXp(player, effect.xp, nextHpRaw, accHpBonus) else null
+        val leveled = if (effect.xp > 0) applyXp(player, effect.xp, nextHpRaw, itemsById) else null
 
         val baseNext = player.copy(
             money = nextMoney,

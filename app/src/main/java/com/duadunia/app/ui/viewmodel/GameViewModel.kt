@@ -12,6 +12,7 @@ import com.duadunia.app.data.model.PlayerEntity
 import com.duadunia.app.data.repository.GameRepository
 import com.duadunia.app.engine.BattleReport
 import com.duadunia.app.engine.EngineMutation
+import com.duadunia.app.engine.ExploreOutcome
 import com.duadunia.app.engine.GameEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +34,7 @@ data class GameUiState(
     val logs: List<GameLogEntity> = emptyList(),
     val battleHistory: List<BattleHistoryEntity> = emptyList(),
     val lastBattleReport: BattleReport? = null,
+    val lastExploreOutcome: ExploreOutcome? = null,
     val feedbackMessage: String? = null,
     val feedbackIsError: Boolean = false,
     val showNewGameDialog: Boolean = false,
@@ -45,6 +47,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val activeTab = MutableStateFlow(MainTab.REAL)
     private val lastBattleReport = MutableStateFlow<BattleReport?>(null)
+    private val lastExploreOutcome = MutableStateFlow<ExploreOutcome?>(null)
     private val feedback = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val showNewGameDialog = MutableStateFlow(false)
     private val showEndingDialog = MutableStateFlow(false)
@@ -59,6 +62,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         DataSnapshot(player, items, inventory, logs, battles)
     }
 
+    private val reportStateFlow = combine(
+        lastBattleReport,
+        lastExploreOutcome
+    ) { battle, explore ->
+        battle to explore
+    }
+
     private val modalStateFlow = combine(
         showNewGameDialog,
         showEndingDialog
@@ -69,10 +79,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<GameUiState> = combine(
         baseDataFlow,
         activeTab,
-        lastBattleReport,
+        reportStateFlow,
         feedback,
         modalStateFlow
-    ) { data, tab, report, fb, modals ->
+    ) { data, tab, reports, fb, modals ->
         GameUiState(
             isReady = data.player != null,
             activeTab = tab,
@@ -81,7 +91,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             inventory = data.inventory,
             logs = data.logs,
             battleHistory = data.battleHistory,
-            lastBattleReport = report,
+            lastBattleReport = reports.first,
+            lastExploreOutcome = reports.second,
             feedbackMessage = fb?.first,
             feedbackIsError = fb?.second ?: false,
             showNewGameDialog = modals.first,
@@ -123,6 +134,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.resetNewGame()
             lastBattleReport.value = null
+            lastExploreOutcome.value = null
             showNewGameDialog.value = false
             showEndingDialog.value = false
             activeTab.value = MainTab.REAL
@@ -138,12 +150,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.performRecovery(state.player, state.inventoryMap(), state.itemsById, actionId)
     }
 
+    fun performRealActivity(activityId: String) = executeMutation { state ->
+        engine.performRealActivity(state.player, state.inventoryMap(), state.itemsById, activityId)
+    }
+
+    fun craftRecipe(recipeId: String) = executeMutation { state ->
+        engine.craftRecipe(state.player, state.inventoryMap(), state.itemsById, recipeId)
+    }
+
+    fun upgradeGear(slot: String) = executeMutation { state ->
+        engine.upgradeGear(state.player, state.inventoryMap(), state.itemsById, slot)
+    }
+
     fun advanceDay() = executeMutation { state ->
         engine.advanceDay(state.player, state.inventoryMap(), state.itemsById)
     }
 
     fun buyItem(itemId: String) = executeMutation { state ->
         engine.buyItem(state.player, state.inventoryMap(), state.itemsById, itemId)
+    }
+
+    fun buyMarketDeal(itemId: String) = executeMutation { state ->
+        engine.buyMarketDeal(state.player, state.inventoryMap(), state.itemsById, itemId)
     }
 
     fun equipItem(itemId: String) = executeMutation { state ->
@@ -160,8 +188,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.sellItem(state.player, state.inventoryMap(), state.itemsById, itemId, sellAll)
     }
 
+    fun sellLootOnline(itemId: String, sellAll: Boolean) = executeMutation { state ->
+        engine.sellLootOnline(state.player, state.inventoryMap(), state.itemsById, itemId, sellAll)
+    }
+
     fun runQuest(questId: String) = executeMutation { state ->
         engine.runQuest(state.player, state.inventoryMap(), state.itemsById, questId)
+    }
+
+    fun exploreRegion(regionId: String) = executeMutation { state ->
+        engine.exploreRegion(state.player, state.inventoryMap(), state.itemsById, regionId)
+    }
+
+    fun challengeRegionalBoss(regionId: String) = executeMutation { state ->
+        engine.challengeRegionalBoss(state.player, state.inventoryMap(), state.itemsById, regionId)
+    }
+
+    fun claimBounty(bountyId: String) = executeMutation { state ->
+        engine.claimBounty(state.player, state.inventoryMap(), state.itemsById, bountyId)
+    }
+
+    fun startDungeon() = executeMutation { state ->
+        engine.startDungeon(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun continueDungeon() = executeMutation { state ->
+        engine.continueDungeon(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun retreatDungeon() = executeMutation { state ->
+        engine.retreatDungeon(state.player, state.inventoryMap(), state.itemsById)
     }
 
     fun resolveRandomEvent(choiceId: String) = executeMutation { state ->
@@ -181,6 +237,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             repository.applyMutation(mutation, previousKeys)
             if (mutation.battleReport != null) {
                 lastBattleReport.value = mutation.battleReport
+            }
+            if (mutation.exploreOutcome != null) {
+                lastExploreOutcome.value = mutation.exploreOutcome
             }
             if (mutation.endingTriggered) {
                 showEndingDialog.value = true
