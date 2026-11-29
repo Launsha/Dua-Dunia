@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,7 +68,12 @@ fun RealWorldScreen(
     }
 
     val shopItems = remember(uiState.itemsById, shopCategory) {
-        uiState.itemsById.values.filter { it.type == shopCategory && it.price > 0 }.sortedBy { it.price }
+        uiState.itemsById.values.filter { item ->
+            item.price > 0 && when (shopCategory) {
+                "consumable" -> item.type == "potion" || item.type == "scroll"
+                else -> item.type == shopCategory
+            }
+        }.sortedBy { it.price }
     }
 
     LazyColumn(
@@ -358,9 +364,27 @@ fun RealWorldScreen(
         // Shop
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                Text(text = "Toko Perlengkapan Pahlawan", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("weapon" to "Senjata", "armor" to "Zirah", "potion" to "Ramuan").forEach { (type, label) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "Toko Dunia Nyata & Bekal", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Jual kembali 50%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DuaDuniaColors.TextSecondary
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val tabs = listOf(
+                        "weapon" to "Senjata",
+                        "armor" to "Zirah",
+                        "accessory" to "Aksesori",
+                        "consumable" to "Ramuan & Gulungan",
+                        "food" to "Makanan"
+                    )
+                    items(tabs, key = { it.first }) { (type, label) ->
                         val active = shopCategory == type
                         PressScaleButton(
                             onClick = { shopCategory = type },
@@ -370,7 +394,7 @@ fun RealWorldScreen(
                             ),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text(label)
+                            Text(label, maxLines = 1)
                         }
                     }
                 }
@@ -380,8 +404,9 @@ fun RealWorldScreen(
         items(shopItems, key = { it.id }) { item ->
             ShopItemRow(
                 item = item,
+                heroLevel = uiState.player.heroLevel,
                 ownedQty = invMap[item.id] ?: 0,
-                canBuy = uiState.player.money >= item.price,
+                canAfford = uiState.player.money >= item.price,
                 engine = engine,
                 onBuy = { onBuyItem(item.id) }
             )
@@ -394,17 +419,15 @@ fun RealWorldScreen(
 @Composable
 private fun ShopItemRow(
     item: ItemEntity,
+    heroLevel: Int,
     ownedQty: Int,
-    canBuy: Boolean,
+    canAfford: Boolean,
     engine: GameEngine,
     onBuy: () -> Unit
 ) {
-    val statText = when (item.type) {
-        "weapon" -> "+${item.power} Serangan"
-        "armor" -> "+${item.power} Pertahanan"
-        "potion" -> "Efek +${item.power}"
-        else -> ""
-    }
+    val meetsLevel = heroLevel >= item.requiredLevel
+    val canBuy = canAfford && meetsLevel
+    val statText = engine.getItemEffectPreview(item)
     Surface(
         color = DuaDuniaColors.Surface,
         shape = RoundedCornerShape(16.dp),
@@ -417,10 +440,29 @@ private fun ShopItemRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (ownedQty > 0) "${item.name} (Dimiliki: $ownedQty)" else item.name,
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (ownedQty > 0) "${item.name} (x$ownedQty)" else item.name,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (item.requiredLevel > 1) {
+                        Text(
+                            text = "Lv ${item.requiredLevel}+",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (meetsLevel) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Error
+                        )
+                    }
+                }
+                if (item.description.isNotBlank()) {
+                    Text(
+                        text = item.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DuaDuniaColors.TextSecondary
+                    )
+                }
                 Text(
                     text = "$statText • ${engine.formatRupiah(item.price)}",
                     style = MaterialTheme.typography.labelSmall,
@@ -438,7 +480,7 @@ private fun ShopItemRow(
                     disabledContentColor = Color.Gray
                 )
             ) {
-                Text("Beli")
+                Text(if (!meetsLevel) "Lv ${item.requiredLevel}" else "Beli")
             }
         }
     }

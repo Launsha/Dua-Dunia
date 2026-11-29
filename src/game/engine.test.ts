@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GameConfig, GOALS, JOBS, QUESTS, RANDOM_EVENTS } from './config';
+import { GameConfig, GOALS, ITEM_MAP, ITEMS, JOBS, QUESTS, RANDOM_EVENTS } from './config';
 import {
   calculateWinChance,
   createInitialSaveData,
@@ -9,6 +9,7 @@ import {
   getAvailableBossTier,
   getGoalProgress,
   getHeroPower,
+  getPlayerMaxHp,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
 } from './engine';
@@ -122,7 +123,6 @@ test('daily login streak unlocks cosmetic and +5 energy bonus on 5+ consecutive 
     state = GameEngine.advanceDay(state, () => 0.9, d * 1000 + 500).state;
   }
 
-  // Day 5 action: streak reaches 5 -> cosmetic unlocks and +5 energy bonus applies (100 - 20 + 5 = 85, or energy before + 5)
   const energyBeforeDay5Job = state.player.energy;
   const day5Res = GameEngine.performJob(state, 'job_parttime', 6000);
   state = day5Res.state;
@@ -130,10 +130,9 @@ test('daily login streak unlocks cosmetic and +5 energy bonus on 5+ consecutive 
   assert.equal(state.player.streakCosmeticUnlocked, true);
   assert.equal(state.player.energy, Math.min(GameConfig.MAX_ENERGY, energyBeforeDay5Job - 20 + 5));
 
-  // Skip Day 6 (advance Day 5 -> Day 6 -> Day 7 without acting on Day 6)
-  state = GameEngine.advanceDay(state, () => 0.9, 7000).state; // now Day 6, streak still 5
+  state = GameEngine.advanceDay(state, () => 0.9, 7000).state;
   assert.equal(state.player.dailyStreak, 5);
-  state = GameEngine.advanceDay(state, () => 0.9, 8000).state; // skipped Day 6 -> Day 7 resets streak to 0
+  state = GameEngine.advanceDay(state, () => 0.9, 8000).state;
   assert.equal(state.player.dailyStreak, 0);
 });
 
@@ -154,21 +153,19 @@ test('battle history stores last 10 fantasy battles with enemies, outcome, xp, a
     state = res.state;
   }
   assert.equal(state.battleHistory.length, 10);
-  // Newest battle (i=11) rolled 0.99 -> lost
   assert.equal(state.battleHistory[0]?.won, false);
   assert.equal(state.battleHistory[0]?.enemies, 'Gerombolan Goblin');
   assert.ok((state.battleHistory[0]?.xpGained ?? 0) > 0);
-  // Previous battle (i=10) rolled 0.1 -> won with loot
   assert.equal(state.battleHistory[1]?.won, true);
   assert.ok(state.battleHistory[1]?.lootSummary && state.battleHistory[1]?.lootSummary !== 'Tidak ada');
 });
 
 test('suggested minimum power ensures >=50% win chance for all quests', () => {
   const initial = createInitialSaveData(1000);
-  const lv7Player = { ...initial.player, heroLevel: 7, attack: 30, defense: 20 };
+  const lv15Player = { ...initial.player, heroLevel: 15, attack: 54, defense: 36 };
   for (const quest of QUESTS) {
-    const target = getQuestTargetDifficulty(quest, lv7Player);
-    const minPower = getQuestSuggestedMinPower(quest, lv7Player);
+    const target = getQuestTargetDifficulty(quest, lv15Player);
+    const minPower = getQuestSuggestedMinPower(quest, lv15Player);
     const chance = calculateWinChance(minPower, target);
     assert.ok(chance >= 0.5, `Expected >=50% chance at suggested min power for ${quest.id}, got ${chance}`);
   }
@@ -180,18 +177,15 @@ test('random events respect 35%/25% trigger rates, never repeat twice in a row, 
   assert.ok(realCount >= 8, `Expected >= 8 real events, got ${realCount}`);
   assert.ok(fantasyCount >= 6, `Expected >= 6 fantasy events, got ${fantasyCount}`);
 
-  let state = createInitialSaveData(1000);
-  // 0.30 < 0.35 triggers REAL event, pick index 0
-  const ev1 = GameEngine.advanceDay(state, () => 0.3, 2000);
+  const initial = createInitialSaveData(1000);
+  const ev1 = GameEngine.advanceDay(initial, () => 0.3, 2000);
   assert.ok(ev1.pendingEvent);
   const firstId = ev1.pendingEvent!.id;
 
-  // Resolve choice 2 (always affordable)
   const resolved = GameEngine.resolveRandomEvent(ev1.state, ev1.pendingEvent!.choices[1].id, () => 0.1, 3000);
   assert.equal(resolved.ok, true);
   assert.equal(resolved.state.player.pendingEventId, null);
 
-  // Trigger second REAL event with same rng=0.0 -> must NOT repeat firstId!
   const ev2 = GameEngine.advanceDay(resolved.state, () => 0.0, 4000);
   assert.ok(ev2.pendingEvent);
   assert.notEqual(ev2.pendingEvent!.id, firstId);
@@ -204,21 +198,17 @@ test('progression unlocks jobs on day 5/10, quests on level 3/7, and boss goal t
   assert.equal(QUESTS.some((q) => q.id === 'quest_crypt' && q.unlockLevel === 3), true);
   assert.equal(QUESTS.some((q) => q.id === 'quest_citadel' && q.unlockLevel === 7), true);
 
-  // Blocked job before day 5
   assert.equal(GameEngine.performJob(state, 'job_courier', 2000).ok, false);
 
-  // Advance from day 4 -> day 5 emits unlock toast
   state = { ...state, player: { ...state.player, day: 4 } };
   const day5 = GameEngine.advanceDay(state, () => 0.9, 3000);
   assert.ok(day5.unlockToasts?.some((t) => t.includes('Kurir Ekspres')));
   assert.equal(GameEngine.performJob(day5.state, 'job_courier', 4000).ok, true);
 
-  // Goal #1 completion (buy first weapon) awards reward & advances activeGoalIndex
   const buyRes = GameEngine.buyItem(day5.state, 'wpn_wooden_dagger', 5000);
   assert.equal(buyRes.state.player.activeGoalIndex, 1);
   assert.ok(buyRes.completedGoalTitles?.includes(GOALS[0].title));
 
-  // Final goal: defeating Takhta Raja Bayangan when on final goal triggers ending screen
   const preBossState = {
     ...buyRes.state,
     player: {
@@ -239,10 +229,103 @@ test('progression unlocks jobs on day 5/10, quests on level 3/7, and boss goal t
   const bossGoalProgressBefore = getGoalProgress(GOALS[GOALS.length - 1], preBossState.player, preBossState.inventory);
   assert.equal(bossGoalProgressBefore.completed, false);
 
-  // Win boss quest (rng returns 0.01 to pass win check and avoid event after winning? wait 0.01 < 0.25 triggers event too, that's fine)
   const bossRes = GameEngine.runQuest(preBossState, 'quest_boss', () => 0.01, 6000);
   assert.equal(bossRes.ok, true);
   assert.equal(bossRes.battleReport?.won, true);
   assert.equal(bossRes.endingTriggered, true);
   assert.equal(bossRes.state.player.endingShown, true);
+});
+
+test('expanded items include >=3 tiered equipment per slot, 50% sellback, accessories, scrolls, food, and equippable rare loot', () => {
+  const weapons = ITEMS.filter((i) => i.type === 'weapon' && i.price > 0);
+  const armors = ITEMS.filter((i) => i.type === 'armor' && i.price > 0);
+  const accessories = ITEMS.filter((i) => i.type === 'accessory' && i.price > 0);
+  assert.ok(weapons.length >= 3);
+  assert.ok(armors.length >= 3);
+  assert.ok(accessories.length >= 3);
+
+  const purchasable = ITEMS.filter((i) => i.price > 0);
+  assert.ok(purchasable.length >= 20, `Expected >=20 purchasable items, got ${purchasable.length}`);
+  for (const item of purchasable) {
+    assert.equal(item.sellValue, Math.round(item.price * 0.5), `Expected 50% sellback for ${item.id}`);
+  }
+
+  let state = createInitialSaveData(1000);
+  state = { ...state, player: { ...state.player, money: 500_000, heroLevel: 5, attack: 24, defense: 16, energy: 40 } };
+
+  // Accessory luck ring increases win chance
+  const luckBuy = GameEngine.buyItem(state, 'acc_lucky_clover_ring', 2000);
+  assert.equal(luckBuy.ok, true);
+  assert.equal(luckBuy.state.player.accessoryId, 'acc_lucky_clover_ring');
+
+  // Accessory max HP raises max HP
+  const vitBuy = GameEngine.buyItem(luckBuy.state, 'acc_vitality_amulet', 3000);
+  const vitEquip = GameEngine.equipItem(vitBuy.state, 'acc_vitality_amulet', 3500);
+  assert.equal(vitEquip.ok, true);
+  assert.equal(getPlayerMaxHp(vitEquip.state.player), getPlayerMaxHp(state.player) + 30);
+
+  // Stamina potion & cheap food restore energy
+  const foodBuy = GameEngine.buyItem(vitEquip.state, 'food_onigiri', 4000);
+  const foodUse = GameEngine.useItem(foodBuy.state, 'food_onigiri', 4500);
+  assert.equal(foodUse.ok, true);
+  assert.equal(foodUse.state.player.energy, 55);
+
+  const stamBuy = GameEngine.buyItem(foodUse.state, 'pot_stamina', 5000);
+  const stamUse = GameEngine.useItem(stamBuy.state, 'pot_stamina', 5500);
+  assert.equal(stamUse.ok, true);
+  assert.equal(stamUse.state.player.energy, 90);
+
+  // Shield scroll survives defeat with 0 damage & no mustRest
+  const shieldBuy = GameEngine.buyItem(stamUse.state, 'scr_shield', 6000);
+  const shieldUse = GameEngine.useItem(shieldBuy.state, 'scr_shield', 6500);
+  assert.equal(shieldUse.state.player.shieldScrollActive, true);
+  const hpBeforeLoss = shieldUse.state.player.hp;
+  const lossWithShield = GameEngine.runQuest(shieldUse.state, 'quest_hard', () => 0.99, 7000);
+  assert.equal(lossWithShield.battleReport?.won, false);
+  assert.equal(lossWithShield.battleReport?.shieldTriggered, true);
+  assert.equal(lossWithShield.battleReport?.damageTaken, 0);
+  assert.equal(lossWithShield.state.player.hp, hpBeforeLoss);
+  assert.equal(lossWithShield.state.player.mustRest, false);
+  assert.equal(lossWithShield.state.player.shieldScrollActive, false);
+
+  // Rare loot drop can be equipped OR sold high
+  const rareState = {
+    ...lossWithShield.state,
+    inventory: [...lossWithShield.state.inventory, { itemId: 'loot_rare_dragon_fang_blade', quantity: 1 }],
+  };
+  const equipRare = GameEngine.equipItem(rareState, 'loot_rare_dragon_fang_blade', 8000);
+  assert.equal(equipRare.ok, true);
+  assert.equal(equipRare.state.player.weaponId, 'loot_rare_dragon_fang_blade');
+  assert.ok(ITEM_MAP['loot_rare_dragon_fang_blade'].sellValue >= 200_000);
+});
+
+test('expanded quests cover 12+ quests across 5 tiers, 3 bosses, enemy flavor text, ~10pt/lv win growth, and repeat quest tracking', () => {
+  assert.ok(QUESTS.length >= 12, `Expected >=12 quests, got ${QUESTS.length}`);
+  const tiers = new Set(QUESTS.map((q) => q.difficulty));
+  assert.deepEqual(tiers, new Set(['EASY', 'NORMAL', 'HARD', 'ELITE', 'BOSS']));
+
+  const bosses = QUESTS.filter((q) => q.difficulty === 'BOSS');
+  assert.equal(bosses.length, 3);
+  assert.deepEqual(
+    bosses.map((b) => b.unlockLevel),
+    [5, 10, 15]
+  );
+
+  // Win chance rises ~10 points per hero level above recommendedLevel
+  const normalQuest = QUESTS.find((q) => q.id === 'quest_normal')!; // recLv 3, diff 32
+  const powerAtRec = 12 + (normalQuest.recommendedLevel - 1) * 3 + (8 + (normalQuest.recommendedLevel - 1) * 2); // 30
+  const powerOneLvAbove = powerAtRec + 5; // 35
+  const chanceRec = Math.round(calculateWinChance(powerAtRec, normalQuest.baseDifficulty) * 100);
+  const chanceAbove = Math.round(calculateWinChance(powerOneLvAbove, normalQuest.baseDifficulty) * 100);
+  const gain = chanceAbove - chanceRec;
+  assert.ok(gain >= 10 && gain <= 14, `Expected ~10-13 pt gain per level above recLv, got ${gain}`);
+
+  // Battle report carries enemy flavor text, rare drop on low roll, and lastCompletedQuestId
+  let state = createInitialSaveData(1000);
+  state = { ...state, player: { ...state.player, heroLevel: 5, attack: 35, defense: 25, energy: 100 } };
+  const questRes = GameEngine.runQuest(state, 'quest_easy', () => 0.01, 2000);
+  assert.equal(questRes.ok, true);
+  assert.ok(questRes.battleReport?.flavorText && questRes.battleReport.flavorText.length > 10);
+  assert.equal(questRes.battleReport?.rareLootDropped?.id, 'loot_rare_goblin_charm');
+  assert.equal(questRes.state.player.lastCompletedQuestId, 'quest_easy');
 });

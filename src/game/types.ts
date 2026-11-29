@@ -1,8 +1,26 @@
 export type WorldType = 'REAL' | 'FANTASY';
 
-export type ItemType = 'weapon' | 'armor' | 'potion' | 'loot';
+export type ItemType = 'weapon' | 'armor' | 'accessory' | 'potion' | 'scroll' | 'food' | 'loot';
 
-export type QuestDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'BOSS';
+export type EquipSlot = 'weapon' | 'armor' | 'accessory';
+
+export type ItemEffectType =
+  | 'NONE'
+  | 'ATTACK'
+  | 'DEFENSE'
+  | 'ACC_LUCK'
+  | 'ACC_MAX_HP'
+  | 'ACC_LOOT'
+  | 'HEAL_HP'
+  | 'RESTORE_ENERGY'
+  | 'FOCUS_WIN'
+  | 'SHIELD_SURVIVE'
+  | 'TREASURE_LOOT'
+  | 'FOOD_ENERGY';
+
+export type QuestDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'ELITE' | 'BOSS';
+
+export type EnemyType = 'GOBLIN' | 'BEAST' | 'UNDEAD' | 'GOLEM' | 'DRAGON';
 
 export type GameTab = 'REAL' | 'FANTASY' | 'INVENTORY' | 'LOG';
 
@@ -17,9 +35,13 @@ export interface PlayerState {
   defense: number;
   weaponId: string | null;
   armorId: string | null;
+  accessoryId: string | null;
   mustRest: boolean;
   activePotionAttackBonus: number;
+  shieldScrollActive: boolean;
+  treasureScrollActive: boolean;
   lastBossClearedTier: number;
+  lastCompletedQuestId: string | null;
   dailyStreak: number;
   lastActionDay: number;
   streakCosmeticUnlocked: boolean;
@@ -40,6 +62,11 @@ export interface Item {
   power: number;
   sellValue: number;
   description: string;
+  requiredLevel?: number;
+  effectType?: ItemEffectType;
+  effectValue?: number;
+  equipSlot?: EquipSlot | null;
+  effectPreview?: string;
 }
 
 export interface InventoryEntry {
@@ -76,18 +103,23 @@ export interface RecoveryActionDefinition {
 export interface QuestDefinition {
   id: string;
   difficulty: QuestDifficulty;
+  enemyType: EnemyType;
   name: string;
   subtitle: string;
   enemies: string;
   energyCost: number;
   baseDifficulty: number;
+  recommendedLevel: number;
   xpReward: number;
   unlockLevel: number;
+  bossTier?: number;
   minLossDamage: number;
   maxLossDamage: number;
   minWinDamage: number;
   maxWinDamage: number;
   lootPool: string[];
+  rareDropId?: string;
+  rareDropChance?: number;
 }
 
 export interface RandomEventEffect {
@@ -147,8 +179,11 @@ export interface GoalDefinition {
 export interface BattleReport {
   id?: string;
   day?: number;
+  questId?: string;
   questName: string;
   enemies: string;
+  enemyType?: EnemyType;
+  flavorText?: string;
   difficulty: QuestDifficulty;
   won: boolean;
   heroPower: number;
@@ -160,6 +195,8 @@ export interface BattleReport {
   newLevel: number;
   lootDropped: Item | null;
   bonusLoot: Item | null;
+  rareLootDropped?: Item | null;
+  shieldTriggered?: boolean;
   lootSummary: string;
   fantasyEventText: string | null;
   timestamp: number;

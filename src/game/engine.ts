@@ -1,4 +1,5 @@
 import {
+  ENEMY_FLAVOR_TEXT,
   GameConfig,
   GOALS,
   INITIAL_PLAYER,
@@ -12,6 +13,7 @@ import {
 import type {
   ActionResult,
   BattleReport,
+  EquipSlot,
   GameLog,
   GameSaveData,
   GoalDefinition,
@@ -43,20 +45,43 @@ export function formatCompactRupiah(amount: number): string {
   return `Rp ${safe}`;
 }
 
-export function getMaxHp(heroLevel: number): number {
-  return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL;
-}
-
-export function getXpToNextLevel(heroLevel: number): number {
-  return heroLevel * GameConfig.XP_PER_LEVEL_MULTIPLIER;
-}
-
 export function getEquippedWeapon(player: PlayerState): Item | null {
   return player.weaponId ? ITEM_MAP[player.weaponId] ?? null : null;
 }
 
 export function getEquippedArmor(player: PlayerState): Item | null {
   return player.armorId ? ITEM_MAP[player.armorId] ?? null : null;
+}
+
+export function getEquippedAccessory(player: PlayerState): Item | null {
+  return player.accessoryId ? ITEM_MAP[player.accessoryId] ?? null : null;
+}
+
+export function getAccessoryLuckBonus(player: PlayerState): number {
+  const acc = getEquippedAccessory(player);
+  return acc?.effectType === 'ACC_LUCK' ? acc.effectValue ?? acc.power : 0;
+}
+
+export function getAccessoryMaxHpBonus(player: PlayerState): number {
+  const acc = getEquippedAccessory(player);
+  return acc?.effectType === 'ACC_MAX_HP' ? acc.effectValue ?? acc.power : 0;
+}
+
+export function getAccessoryLootBonus(player: PlayerState): number {
+  const acc = getEquippedAccessory(player);
+  return acc?.effectType === 'ACC_LOOT' ? acc.effectValue ?? acc.power : 0;
+}
+
+export function getMaxHp(heroLevel: number, accessoryHpBonus: number = 0): number {
+  return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL + accessoryHpBonus;
+}
+
+export function getPlayerMaxHp(player: PlayerState): number {
+  return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player));
+}
+
+export function getXpToNextLevel(heroLevel: number): number {
+  return heroLevel * GameConfig.XP_PER_LEVEL_MULTIPLIER;
 }
 
 export function getHeroPower(player: PlayerState): number {
@@ -74,7 +99,7 @@ export function getQuestTargetDifficulty(quest: QuestDefinition, player: PlayerS
   if (quest.difficulty !== 'BOSS') {
     return quest.baseDifficulty;
   }
-  const tier = Math.max(1, getAvailableBossTier(player) || Math.floor(player.heroLevel / 5) || 1);
+  const tier = quest.bossTier ?? Math.max(1, getAvailableBossTier(player) || Math.floor(player.heroLevel / 5) || 1);
   return quest.baseDifficulty + tier * GameConfig.BOSS_DIFFICULTY_PER_TIER;
 }
 
@@ -87,11 +112,29 @@ export function getQuestSuggestedMinPower(quest: QuestDefinition, player: Player
 export function calculateWinChance(
   heroPower: number,
   questDifficulty: number,
-  hasPotionBonus: boolean = false
+  hasPotionBonus: boolean = false,
+  accessoryLuckPct: number = 0
 ): number {
   const potionBonus = hasPotionBonus ? GameConfig.POTION_WIN_CHANCE_BONUS : 0;
-  const raw = GameConfig.BASE_WIN_CHANCE + (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT + potionBonus;
+  const luckBonus = accessoryLuckPct / 100;
+  const raw =
+    GameConfig.BASE_WIN_CHANCE +
+    (heroPower - questDifficulty) * GameConfig.POWER_DIFF_WEIGHT +
+    potionBonus +
+    luckBonus;
   return Math.max(GameConfig.MIN_WIN_CHANCE, Math.min(GameConfig.MAX_WIN_CHANCE, raw));
+}
+
+export function getItemEquipSlot(item: Item): EquipSlot | null {
+  if (item.equipSlot) return item.equipSlot;
+  if (item.type === 'weapon' || item.type === 'armor' || item.type === 'accessory') {
+    return item.type;
+  }
+  return null;
+}
+
+export function isUsableItem(item: Item): boolean {
+  return item.type === 'potion' || item.type === 'scroll' || item.type === 'food';
 }
 
 export function getGoalProgress(
@@ -104,7 +147,11 @@ export function getGoalProgress(
     case 'FIRST_WEAPON': {
       const hasWeapon =
         Boolean(player.weaponId) ||
-        inventory.some((entry) => entry.quantity > 0 && ITEM_MAP[entry.itemId]?.type === 'weapon');
+        inventory.some((entry) => {
+          if (entry.quantity <= 0) return false;
+          const item = ITEM_MAP[entry.itemId];
+          return item ? getItemEquipSlot(item) === 'weapon' : false;
+        });
       current = hasWeapon ? 1 : 0;
       break;
     }
@@ -202,6 +249,7 @@ function applyXpAndLevelUp(
   let nextHp = player.hp;
   let leveledUp = false;
   const unlockToasts: string[] = [];
+  const accHpBonus = getAccessoryMaxHpBonus(player);
 
   while (nextXp >= getXpToNextLevel(nextLevel)) {
     nextXp -= getXpToNextLevel(nextLevel);
@@ -209,17 +257,35 @@ function applyXpAndLevelUp(
     nextLevel += 1;
     nextAttack += GameConfig.ATTACK_PER_LEVEL;
     nextDefense += GameConfig.DEFENSE_PER_LEVEL;
-    nextHp = getMaxHp(nextLevel);
+    nextHp = getMaxHp(nextLevel, accHpBonus);
     leveledUp = true;
 
+    if (prevLevel < 2 && nextLevel >= 2) {
+      unlockToasts.push('Terbuka: Misi baru "Perkemahan Perampok Goblin" (Level 2)!');
+    }
     if (prevLevel < 3 && nextLevel >= 3) {
       unlockToasts.push('Terbuka: Misi baru "Katakomba Abadi" (Level 3) di tab Fantasi!');
     }
+    if (prevLevel < 4 && nextLevel >= 4) {
+      unlockToasts.push('Terbuka: Misi baru "Rawa Miasma & Ular Raksasa" (Level 4)!');
+    }
     if (prevLevel < 5 && nextLevel >= 5) {
-      unlockToasts.push('Terbuka: Misi Bos "Takhta Raja Bayangan" (Level 5)!');
+      unlockToasts.push('Terbuka: Bos "Takhta Raja Bayangan" & "Benteng Ksatria Mati" (Level 5)!');
     }
     if (prevLevel < 7 && nextLevel >= 7) {
       unlockToasts.push('Terbuka: Misi baru "Benteng Naga Kuno" (Level 7) di tab Fantasi!');
+    }
+    if (prevLevel < 8 && nextLevel >= 8) {
+      unlockToasts.push('Terbuka: Misi Elit "Kawah Golem Obsidian" (Level 8)!');
+    }
+    if (prevLevel < 10 && nextLevel >= 10) {
+      unlockToasts.push('Terbuka: Bos "Kubah Titan Golem" (Level 10)!');
+    }
+    if (prevLevel < 11 && nextLevel >= 11) {
+      unlockToasts.push('Terbuka: Misi Elit "Sarang Wyrm Purba" (Level 11)!');
+    }
+    if (prevLevel < 15 && nextLevel >= 15) {
+      unlockToasts.push('Terbuka: Bos Tertinggi "Puncak Kaisar Naga" (Level 15)!');
     }
   }
 
@@ -230,7 +296,7 @@ function applyXpAndLevelUp(
       xp: nextXp,
       attack: nextAttack,
       defense: nextDefense,
-      hp: Math.min(getMaxHp(nextLevel), nextHp),
+      hp: Math.min(getMaxHp(nextLevel, accHpBonus), nextHp),
     },
     leveledUp,
     unlockToasts,
@@ -315,10 +381,15 @@ function evaluateGoalsAndEnding(
       const qty = goal.reward.itemQty ?? 1;
       nextInventory = addInventoryItem(nextInventory, goal.reward.itemId, qty);
       const rewardItem = ITEM_MAP[goal.reward.itemId];
-      if (rewardItem?.type === 'weapon' && !nextPlayer.weaponId) {
-        nextPlayer.weaponId = rewardItem.id;
-      } else if (rewardItem?.type === 'armor' && !nextPlayer.armorId) {
-        nextPlayer.armorId = rewardItem.id;
+      if (rewardItem) {
+        const slot = getItemEquipSlot(rewardItem);
+        if (slot === 'weapon' && !nextPlayer.weaponId) {
+          nextPlayer.weaponId = rewardItem.id;
+        } else if (slot === 'armor' && !nextPlayer.armorId) {
+          nextPlayer.armorId = rewardItem.id;
+        } else if (slot === 'accessory' && !nextPlayer.accessoryId) {
+          nextPlayer.accessoryId = rewardItem.id;
+        }
       }
     }
 
@@ -428,7 +499,7 @@ export const GameEngine = {
       };
     }
 
-    const maxHp = getMaxHp(state.player.heroLevel);
+    const maxHp = getPlayerMaxHp(state.player);
     const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + action.energyRestore);
     const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore);
     const energyGain = nextEnergy - state.player.energy;
@@ -473,11 +544,10 @@ export const GameEngine = {
   advanceDay(state: GameSaveData, rng: RandomFn = Math.random, now: number = Date.now()): ActionResult {
     const prevDay = state.player.day;
     const nextDay = prevDay + 1;
-    const maxHp = getMaxHp(state.player.heroLevel);
+    const maxHp = getPlayerMaxHp(state.player);
     const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE);
     const nextHp = Math.min(maxHp, state.player.hp + GameConfig.NEXT_DAY_HP_RESTORE);
 
-    // If player skipped taking any action yesterday, streak resets
     const missedYesterday = state.player.lastActionDay < prevDay;
     const nextStreak = missedYesterday ? 0 : state.player.dailyStreak;
 
@@ -536,6 +606,14 @@ export const GameEngine = {
     if (!item || item.type === 'loot' || item.price <= 0) {
       return { state, ok: false, message: 'Barang tidak tersedia di toko.' };
     }
+    const reqLv = item.requiredLevel ?? 1;
+    if (state.player.heroLevel < reqLv) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh Pahlawan Level ${reqLv} untuk membeli ${item.name}.`,
+      };
+    }
     if (state.player.money < item.price) {
       return {
         state,
@@ -545,16 +623,19 @@ export const GameEngine = {
     }
 
     const nextInventory = addInventoryItem(state.inventory, item.id, 1);
+    const slot = getItemEquipSlot(item);
     let nextPlayer: PlayerState = {
       ...state.player,
       money: state.player.money - item.price,
-      weaponId: item.type === 'weapon' && !state.player.weaponId ? item.id : state.player.weaponId,
-      armorId: item.type === 'armor' && !state.player.armorId ? item.id : state.player.armorId,
+      weaponId: slot === 'weapon' && !state.player.weaponId ? item.id : state.player.weaponId,
+      armorId: slot === 'armor' && !state.player.armorId ? item.id : state.player.armorId,
+      accessoryId: slot === 'accessory' && !state.player.accessoryId ? item.id : state.player.accessoryId,
     };
 
     const autoEquipped =
-      (item.type === 'weapon' && nextPlayer.weaponId === item.id && state.player.weaponId !== item.id) ||
-      (item.type === 'armor' && nextPlayer.armorId === item.id && state.player.armorId !== item.id);
+      (slot === 'weapon' && nextPlayer.weaponId === item.id && state.player.weaponId !== item.id) ||
+      (slot === 'armor' && nextPlayer.armorId === item.id && state.player.armorId !== item.id) ||
+      (slot === 'accessory' && nextPlayer.accessoryId === item.id && state.player.accessoryId !== item.id);
 
     const msg = autoEquipped
       ? `Membeli ${item.name} (${formatRupiah(item.price)}) dan langsung dipakai.`
@@ -584,8 +665,17 @@ export const GameEngine = {
 
   equipItem(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
     const item = ITEM_MAP[itemId];
-    if (!item || (item.type !== 'weapon' && item.type !== 'armor')) {
+    const slot = item ? getItemEquipSlot(item) : null;
+    if (!item || !slot) {
       return { state, ok: false, message: 'Item ini tidak dapat dipakai sebagai perlengkapan.' };
+    }
+    const reqLv = item.requiredLevel ?? 1;
+    if (state.player.heroLevel < reqLv) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh Pahlawan Level ${reqLv} untuk memakai ${item.name}.`,
+      };
     }
     if (getItemQuantity(state.inventory, itemId) <= 0) {
       return { state, ok: false, message: 'Item tidak ada di inventori.' };
@@ -593,10 +683,19 @@ export const GameEngine = {
 
     let nextPlayer: PlayerState = {
       ...state.player,
-      weaponId: item.type === 'weapon' ? item.id : state.player.weaponId,
-      armorId: item.type === 'armor' ? item.id : state.player.armorId,
+      weaponId: slot === 'weapon' ? item.id : state.player.weaponId,
+      armorId: slot === 'armor' ? item.id : state.player.armorId,
+      accessoryId: slot === 'accessory' ? item.id : state.player.accessoryId,
     };
-    const msg = `Memasang perlengkapan: ${item.name} (+${item.power} ${item.type === 'weapon' ? 'Serangan' : 'Pertahanan'}).`;
+    const nextMaxHp = getPlayerMaxHp(nextPlayer);
+    if (nextPlayer.hp > nextMaxHp) {
+      nextPlayer.hp = nextMaxHp;
+    }
+
+    const effectSummary =
+      item.effectPreview ??
+      (slot === 'weapon' ? `+${item.power} Serangan` : slot === 'armor' ? `+${item.power} Pertahanan` : item.description);
+    const msg = `Memasang perlengkapan: ${item.name} (${effectSummary}).`;
 
     let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
     const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
@@ -620,39 +719,81 @@ export const GameEngine = {
     };
   },
 
-  usePotion(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
+  useItem(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
     const item = ITEM_MAP[itemId];
-    if (!item || item.type !== 'potion') {
-      return { state, ok: false, message: 'Item ini bukan ramuan.' };
+    if (!item || !isUsableItem(item)) {
+      return { state, ok: false, message: 'Item ini tidak dapat digunakan.' };
     }
     if (getItemQuantity(state.inventory, itemId) <= 0) {
-      return { state, ok: false, message: 'Stok ramuan habis.' };
+      return { state, ok: false, message: `Stok ${item.name} habis.` };
     }
 
     const nextInventory = addInventoryItem(state.inventory, itemId, -1);
-    const maxHp = getMaxHp(state.player.heroLevel);
+    const maxHp = getPlayerMaxHp(state.player);
     let nextPlayer: PlayerState = { ...state.player };
     let msg = '';
+    const effType = item.effectType ?? (item.id === 'pot_healing' ? 'HEAL_HP' : 'FOCUS_WIN');
+    const effVal = item.effectValue ?? item.power;
 
-    if (item.id === 'pot_healing') {
-      const nextHp = Math.min(maxHp, nextPlayer.hp + item.power);
-      const healed = nextHp - nextPlayer.hp;
-      nextPlayer = {
-        ...nextPlayer,
-        hp: nextHp,
-        mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
-      };
-      msg = `Meminum ${item.name}: memulihkan +${healed} HP (HP ${nextHp}/${maxHp}).`;
-    } else {
-      const bonusPct = Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100);
-      nextPlayer = {
-        ...nextPlayer,
-        activePotionAttackBonus: bonusPct,
-      };
-      msg = `Meminum ${item.name}: +${bonusPct}% Peluang menang untuk 1 misi berikutnya!`;
+    switch (effType) {
+      case 'HEAL_HP': {
+        const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
+        const healed = nextHp - nextPlayer.hp;
+        nextPlayer = {
+          ...nextPlayer,
+          hp: nextHp,
+          mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
+        };
+        msg = `Menggunakan ${item.name}: memulihkan +${healed} HP (HP ${nextHp}/${maxHp}).`;
+        break;
+      }
+      case 'RESTORE_ENERGY': {
+        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
+        const gained = nextEnergy - nextPlayer.energy;
+        nextPlayer = { ...nextPlayer, energy: nextEnergy };
+        msg = `Menggunakan ${item.name}: memulihkan +${gained} Energi (${nextEnergy}/${GameConfig.MAX_ENERGY}).`;
+        break;
+      }
+      case 'FOOD_ENERGY': {
+        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
+        const energyGain = nextEnergy - nextPlayer.energy;
+        const hpBonus = item.id === 'food_bento' ? 10 : 0;
+        const nextHp = Math.min(maxHp, nextPlayer.hp + hpBonus);
+        const hpGain = nextHp - nextPlayer.hp;
+        nextPlayer = {
+          ...nextPlayer,
+          energy: nextEnergy,
+          hp: nextHp,
+          mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
+        };
+        msg =
+          hpBonus > 0
+            ? `Menyantap ${item.name}: +${energyGain} Energi, +${hpGain} HP.`
+            : `Menyantap ${item.name}: +${energyGain} Energi (${nextEnergy}/${GameConfig.MAX_ENERGY}).`;
+        break;
+      }
+      case 'FOCUS_WIN': {
+        const bonusPct = Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100);
+        nextPlayer = { ...nextPlayer, activePotionAttackBonus: bonusPct };
+        msg = `Menggunakan ${item.name}: +${bonusPct}% Peluang menang untuk 1 misi berikutnya!`;
+        break;
+      }
+      case 'SHIELD_SURVIVE': {
+        nextPlayer = { ...nextPlayer, shieldScrollActive: true };
+        msg = `Menggunakan ${item.name}: Perlindungan aktif untuk menahan 1 kekalahan tanpa luka!`;
+        break;
+      }
+      case 'TREASURE_LOOT': {
+        nextPlayer = { ...nextPlayer, treasureScrollActive: true };
+        msg = `Menggunakan ${item.name}: +50% Peluang jarahan aktif untuk misi berikutnya!`;
+        break;
+      }
+      default:
+        return { state, ok: false, message: 'Efek item belum tersedia.' };
     }
 
-    let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    const logWorld: WorldType = item.type === 'food' ? 'REAL' : 'FANTASY';
+    let nextLogs = appendLog(state.logs, logWorld, msg, nextPlayer.day, now);
     const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
     nextPlayer = streakRes.player;
     nextLogs = streakRes.logs;
@@ -672,6 +813,10 @@ export const GameEngine = {
         logs: goalRes.logs,
       },
     };
+  },
+
+  usePotion(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
+    return GameEngine.useItem(state, itemId, now);
   },
 
   sellItem(state: GameSaveData, itemId: string, sellAll: boolean = false, now: number = Date.now()): ActionResult {
@@ -695,7 +840,12 @@ export const GameEngine = {
       totalMoneyEarned: state.player.totalMoneyEarned + earned,
       weaponId: state.player.weaponId === itemId && remainingQty <= 0 ? null : state.player.weaponId,
       armorId: state.player.armorId === itemId && remainingQty <= 0 ? null : state.player.armorId,
+      accessoryId: state.player.accessoryId === itemId && remainingQty <= 0 ? null : state.player.accessoryId,
     };
+    const nextMaxHp = getPlayerMaxHp(nextPlayer);
+    if (nextPlayer.hp > nextMaxHp) {
+      nextPlayer.hp = nextMaxHp;
+    }
 
     const msg = `Menjual ${sellCount}× ${item.name} seharga ${formatRupiah(earned)}.`;
     let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
@@ -730,17 +880,10 @@ export const GameEngine = {
       return {
         state,
         ok: false,
-        message: 'Pahlawan terluka! Istirahat di Dunia Nyata atau minum Ramuan Penyembuh terlebih dahulu.',
+        message: 'Pahlawan terluka! Istirahat di Dunia Nyata atau gunakan Ramuan Penyembuh terlebih dahulu.',
       };
     }
-    if (quest.difficulty === 'BOSS' && getAvailableBossTier(state.player) === 0) {
-      return {
-        state,
-        ok: false,
-        message: 'Misi Bos terbuka setiap mencapai kelipatan 5 level pahlawan (Lv 5, 10, 15...).',
-      };
-    }
-    if (quest.difficulty !== 'BOSS' && state.player.heroLevel < quest.unlockLevel) {
+    if (state.player.heroLevel < quest.unlockLevel) {
       return {
         state,
         ok: false,
@@ -758,32 +901,37 @@ export const GameEngine = {
     const heroPower = getHeroPower(state.player);
     const questTarget = getQuestTargetDifficulty(quest, state.player);
     const hasPotionBonus = state.player.activePotionAttackBonus > 0;
-    const winChance = calculateWinChance(heroPower, questTarget, hasPotionBonus);
+    const accLuckPct = getAccessoryLuckBonus(state.player);
+    const winChance = calculateWinChance(heroPower, questTarget, hasPotionBonus, accLuckPct);
     const won = rng() <= winChance;
+
+    const shieldWasActive = state.player.shieldScrollActive;
+    const treasureWasActive = state.player.treasureScrollActive;
+    const shieldTriggered = !won && shieldWasActive;
 
     let nextInventory = [...state.inventory.map((e) => ({ ...e }))];
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - quest.energyCost),
       activePotionAttackBonus: 0,
+      shieldScrollActive: shieldTriggered ? false : state.player.shieldScrollActive,
+      treasureScrollActive: false,
       questsWon: state.player.questsWon + (won ? 1 : 0),
+      lastCompletedQuestId: quest.id,
     };
 
     const armorReduction = Math.floor((getEquippedArmor(state.player)?.power ?? 0) * 0.2);
     const rawDamage = won
       ? quest.minWinDamage + Math.floor(rng() * (quest.maxWinDamage - quest.minWinDamage + 1))
       : quest.minLossDamage + Math.floor(rng() * (quest.maxLossDamage - quest.minLossDamage + 1));
-    const damageTaken = Math.max(2, rawDamage - armorReduction);
+    const damageTaken = shieldTriggered ? 0 : Math.max(2, rawDamage - armorReduction);
 
-    const bossTier = quest.difficulty === 'BOSS' ? getAvailableBossTier(state.player) : 0;
-    const xpGained = won
-      ? quest.difficulty === 'BOSS'
-        ? quest.xpReward * Math.max(1, bossTier)
-        : quest.xpReward
-      : Math.floor(quest.xpReward * 0.25);
+    const bossTier = quest.difficulty === 'BOSS' ? (quest.bossTier ?? 1) : 0;
+    const xpGained = won ? quest.xpReward : Math.floor(quest.xpReward * 0.25);
 
     let lootDropped: Item | null = null;
     let bonusLoot: Item | null = null;
+    let rareLootDropped: Item | null = null;
     const gainedNames: string[] = [];
 
     if (won && quest.lootPool.length > 0) {
@@ -793,16 +941,48 @@ export const GameEngine = {
         nextInventory = addInventoryItem(nextInventory, lootDropped.id, 1);
         gainedNames.push(lootDropped.name);
       }
+
+      // Bonus common drop via Accessory (+loot%) or Treasure Finder scroll (+50%)
+      const accLootChance = getAccessoryLootBonus(state.player) / 100;
+      const scrollLootChance = treasureWasActive ? GameConfig.TREASURE_SCROLL_LOOT_BONUS : 0;
+      const extraDropChance = accLootChance + scrollLootChance;
+      if (extraDropChance > 0 && rng() < extraDropChance) {
+        const extraId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
+        const extraItem = ITEM_MAP[extraId] ?? null;
+        if (extraItem) {
+          nextInventory = addInventoryItem(nextInventory, extraItem.id, 1);
+          bonusLoot = extraItem;
+          gainedNames.push(extraItem.name);
+        }
+      }
+
+      // Rare drop roll (5-10% base, boosted by loot accessory & treasure scroll)
+      if (quest.rareDropId) {
+        const baseRareChance = quest.rareDropChance ?? GameConfig.DEFAULT_RARE_DROP_CHANCE;
+        const effectiveRareChance = baseRareChance * (1 + extraDropChance);
+        if (rng() < effectiveRareChance) {
+          const rareItem = ITEM_MAP[quest.rareDropId] ?? null;
+          if (rareItem) {
+            nextInventory = addInventoryItem(nextInventory, rareItem.id, 1);
+            rareLootDropped = rareItem;
+            gainedNames.push(`${rareItem.name} [LANGKA]`);
+          }
+        }
+      }
+
       if (quest.difficulty === 'BOSS') {
         nextInventory = addInventoryItem(nextInventory, 'pot_healing', 1);
-        bonusLoot = ITEM_MAP['pot_healing'] ?? null;
-        if (bonusLoot) gainedNames.push(bonusLoot.name);
-        nextPlayer.lastBossClearedTier = bossTier;
+        const bossPot = ITEM_MAP['pot_healing'] ?? null;
+        if (bossPot) {
+          if (!bonusLoot) bonusLoot = bossPot;
+          gainedNames.push(bossPot.name);
+        }
+        nextPlayer.lastBossClearedTier = Math.max(nextPlayer.lastBossClearedTier, bossTier);
       }
     }
 
     const hpAfterBattle = Math.max(0, nextPlayer.hp - damageTaken);
-    const mustRestAfterBattle = !won || hpAfterBattle < GameConfig.MIN_HP_TO_QUEST;
+    const mustRestAfterBattle = shieldTriggered ? false : !won || hpAfterBattle < GameConfig.MIN_HP_TO_QUEST;
     nextPlayer = {
       ...nextPlayer,
       hp: hpAfterBattle,
@@ -826,14 +1006,20 @@ export const GameEngine = {
     }
 
     const lootSummary = gainedNames.length > 0 ? gainedNames.join(', ') : 'Tidak ada';
-    const enemiesText =
-      quest.difficulty === 'BOSS' && bossTier > 1 ? `${quest.enemies} (Tier ${bossTier})` : quest.enemies;
+    const enemiesText = quest.enemies;
+    const baseFlavor = ENEMY_FLAVOR_TEXT[quest.enemyType][won ? 'win' : 'lose'];
+    const flavorText = shieldTriggered
+      ? `${baseFlavor} Namun Gulungan Perisai Ajaib menyelamatkanmu tanpa goresan sedikit pun!`
+      : baseFlavor;
 
     const report: BattleReport = {
       id: `battle_${now}_${Math.floor(Math.random() * 100_000)}`,
       day: nextPlayer.day,
+      questId: quest.id,
       questName: quest.name,
       enemies: enemiesText,
+      enemyType: quest.enemyType,
+      flavorText,
       difficulty: quest.difficulty,
       won,
       heroPower,
@@ -845,14 +1031,18 @@ export const GameEngine = {
       newLevel: nextPlayer.heroLevel,
       lootDropped,
       bonusLoot,
+      rareLootDropped,
+      shieldTriggered,
       lootSummary,
       fantasyEventText: pendingEvent ? `Kejadian di jalan: ${pendingEvent.title}` : null,
       timestamp: now,
     };
 
     const resultSummary = won
-      ? `Menang di ${quest.name}! Terima ${damageTaken} kerusakan, +${xpGained} XP${lootDropped ? `, dapat ${lootDropped.name}` : ''}.`
-      : `Kalah di ${quest.name}! Terima ${damageTaken} kerusakan, +${xpGained} XP. Pahlawan perlu istirahat.`;
+      ? `Menang di ${quest.name}! Terima ${damageTaken} kerusakan, +${xpGained} XP${gainedNames.length > 0 ? `, dapat ${gainedNames.join(', ')}` : ''}.`
+      : shieldTriggered
+        ? `Tertahan di ${quest.name}, tetapi Gulungan Perisai melindungimu (0 kerusakan, +${xpGained} XP).`
+        : `Kalah di ${quest.name}! Terima ${damageTaken} kerusakan, +${xpGained} XP. Pahlawan perlu istirahat.`;
 
     let nextLogs = appendLog(state.logs, 'FANTASY', resultSummary, nextPlayer.day, now);
     const unlockToasts = [...leveled.unlockToasts];
@@ -947,7 +1137,7 @@ export const GameEngine = {
       nextPlayer.energy = Math.max(0, Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effect.energy));
     }
     if (effect.hp) {
-      const maxHp = getMaxHp(nextPlayer.heroLevel);
+      const maxHp = getPlayerMaxHp(nextPlayer);
       nextPlayer.hp = Math.max(0, Math.min(maxHp, nextPlayer.hp + effect.hp));
       if (nextPlayer.hp < GameConfig.MIN_HP_TO_QUEST) {
         nextPlayer.mustRest = true;

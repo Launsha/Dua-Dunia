@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -53,6 +55,14 @@ import com.duadunia.app.ui.viewmodel.GameUiState
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private fun difficultyLabel(difficulty: QuestDifficulty): String = when (difficulty) {
+    QuestDifficulty.EASY -> "Mudah"
+    QuestDifficulty.NORMAL -> "Normal"
+    QuestDifficulty.HARD -> "Sulit"
+    QuestDifficulty.ELITE -> "Elit"
+    QuestDifficulty.BOSS -> "Bos"
+}
+
 @Composable
 fun FantasyScreen(
     uiState: GameUiState,
@@ -62,20 +72,32 @@ fun FantasyScreen(
     onQuickHeal: () -> Unit
 ) {
     val player = uiState.player
-    val maxHp = engine.getMaxHp(player.heroLevel)
+    val maxHp = engine.getPlayerMaxHp(player, uiState.itemsById)
     val xpNeeded = engine.getXpToNextLevel(player.heroLevel)
     val heroPower = engine.getHeroPower(player, uiState.itemsById)
-    val bossTier = engine.getAvailableBossTier(player)
+    val accLuckPct = engine.getAccessoryLuckBonus(player, uiState.itemsById)
+    val equippedWeapon = player.weaponId?.let { uiState.itemsById[it] }
+    val equippedArmor = player.armorId?.let { uiState.itemsById[it] }
+    val equippedAccessory = player.accessoryId?.let { uiState.itemsById[it] }
     val isInjured = player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST
     val healCount = remember(uiState.inventory) {
         uiState.inventory.find { it.itemId == "pot_healing" }?.quantity ?: 0
     }
     var selectedInfoQuest by remember { mutableStateOf<QuestDefinition?>(null) }
+    var tierFilter by remember { mutableStateOf<QuestDifficulty?>(null) }
+
+    val filteredQuests = remember(tierFilter) {
+        if (tierFilter == null) GameCatalog.quests else GameCatalog.quests.filter { it.difficulty == tierFilter }
+    }
+    val lastQuest = player.lastCompletedQuestId?.let { GameCatalog.questsById[it] }
 
     selectedInfoQuest?.let { infoQuest ->
         val targetDiff = engine.getQuestTargetDifficulty(infoQuest, player)
         val minSuggested = engine.getQuestSuggestedMinPower(infoQuest, player)
         val deficit = max(0, minSuggested - heroPower)
+        val commonDropNames = infoQuest.lootPool.mapNotNull { uiState.itemsById[it]?.name }.joinToString(", ")
+        val rareDropName = infoQuest.rareDropId?.let { uiState.itemsById[it]?.name }
+
         AlertDialog(
             onDismissRequest = { selectedInfoQuest = null },
             containerColor = DuaDuniaColors.Surface,
@@ -88,12 +110,12 @@ fun FantasyScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Musuh: ${infoQuest.enemies}",
+                        text = "Musuh: ${infoQuest.enemies} (${infoQuest.enemyType.name})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = DuaDuniaColors.TextSecondary
                     )
                     Text(
-                        text = "Kekuatan minimum disarankan: $minSuggested (peluang menang >= 50%; ideal $targetDiff untuk 75%).",
+                        text = "Rekomendasi Level ${infoQuest.recommendedLevel}. Kekuatan minimum disarankan: $minSuggested (peluang menang >= 50%; ideal $targetDiff untuk 75%).",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -105,6 +127,21 @@ fun FantasyScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (deficit > 0) DuaDuniaColors.RealWorldAccent else DuaDuniaColors.FantasyAccent
                     )
+                    if (commonDropNames.isNotBlank()) {
+                        Text(
+                            text = "Jarahan umum: $commonDropNames",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.TextSecondary
+                        )
+                    }
+                    if (rareDropName != null) {
+                        val rarePct = (infoQuest.rareDropChance * 100).roundToInt()
+                        Text(
+                            text = "Jarahan langka ($rarePct%): $rareDropName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.RealWorldAccent
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -178,12 +215,31 @@ fun FantasyScreen(
                             )
                             if (player.activePotionAttackBonus > 0) {
                                 Text(
-                                    text = "(+${(GameConfig.POTION_WIN_CHANCE_BONUS * 100).roundToInt()}% Peluang Ramuan)",
+                                    text = "+${(GameConfig.POTION_WIN_CHANCE_BONUS * 100).roundToInt()}% Fokus",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DuaDuniaColors.FantasyAccent
                                 )
                             }
                         }
+                    }
+
+                    // Equipped summary & scroll buffs
+                    Text(
+                        text = "Senjata: ${equippedWeapon?.name ?: "-"} • Zirah: ${equippedArmor?.name ?: "-"} • Aksesori: ${equippedAccessory?.name ?: "-"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DuaDuniaColors.TextSecondary
+                    )
+                    if (player.shieldScrollActive || player.treasureScrollActive || accLuckPct > 0) {
+                        val buffs = buildList {
+                            if (player.shieldScrollActive) add("Perisai Aktif (Tahan 1 Kalah)")
+                            if (player.treasureScrollActive) add("+50% Jarahan Misi Berikutnya")
+                            if (accLuckPct > 0) add("+$accLuckPct% Keberuntungan")
+                        }
+                        Text(
+                            text = "Efek Aktif: ${buffs.joinToString(" • ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.RealWorldAccent
+                        )
                     }
 
                     // HP bar
@@ -239,7 +295,7 @@ fun FantasyScreen(
                             Text("Pahlawan Terluka & Harus Istirahat", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "Beristirahatlah di Dunia Nyata atau minum Ramuan Penyembuh sebelum misi berikutnya.",
+                            text = "Beristirahatlah di Dunia Nyata atau gunakan Ramuan Penyembuh sebelum misi berikutnya.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,7 +335,11 @@ fun FantasyScreen(
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (report.won) DuaDuniaColors.FantasyAccent.copy(alpha = 0.4f) else DuaDuniaColors.Error.copy(alpha = 0.4f)
+                            if (report.won || report.shieldTriggered) {
+                                DuaDuniaColors.FantasyAccent.copy(alpha = 0.4f)
+                            } else {
+                                DuaDuniaColors.Error.copy(alpha = 0.4f)
+                            }
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -288,17 +348,36 @@ fun FantasyScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = "Laporan: ${report.questName}", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = if (report.won) "MENANG" else "KALAH",
+                                    text = "Laporan: ${report.questName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = when {
+                                        report.won -> "MENANG"
+                                        report.shieldTriggered -> "PERISAI"
+                                        else -> "KALAH"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (report.won) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Error
+                                    color = if (report.won || report.shieldTriggered) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Error
+                                )
+                            }
+                            if (report.flavorText.isNotBlank()) {
+                                Text(
+                                    text = report.flavorText,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             }
                             Text(
-                                text = "Kerusakan -${report.damageTaken} HP • +${report.xpGained} XP • Jarahan: ${report.lootSummary}",
+                                text = "Musuh: ${report.enemies} • Kerusakan -${report.damageTaken} HP • +${report.xpGained} XP",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DuaDuniaColors.TextSecondary
+                            )
+                            Text(
+                                text = "Jarahan: ${report.lootSummary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (report.rareLootDropped != null) DuaDuniaColors.RealWorldAccent else DuaDuniaColors.TextSecondary
                             )
                             if (report.leveledUp) {
                                 Text(
@@ -319,18 +398,70 @@ fun FantasyScreen(
             }
         }
 
-        // Quests
+        // Quests Header + Repeat Quest + Tier Filter
         item {
-            Text(text = "Pilih Misi Otomatis", style = MaterialTheme.typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Pilih Misi Otomatis (${GameCatalog.quests.size})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (lastQuest != null) {
+                    val canRepeat = player.heroLevel >= lastQuest.unlockLevel &&
+                        player.energy >= lastQuest.energyCost &&
+                        !isInjured
+                    PressScaleButton(
+                        onClick = { onRunQuest(lastQuest.id) },
+                        enabled = canRepeat,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.SurfaceVariant,
+                            contentColor = DuaDuniaColors.TextPrimary,
+                            disabledContainerColor = DuaDuniaColors.Surface,
+                            disabledContentColor = Color.Gray
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Ulangi Misi: ${lastQuest.name} (-${lastQuest.energyCost} Energi)")
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        val active = tierFilter == null
+                        PressScaleButton(
+                            onClick = { tierFilter = null },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Surface,
+                                contentColor = if (active) Color.White else DuaDuniaColors.TextSecondary
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Semua", maxLines = 1)
+                        }
+                    }
+                    items(QuestDifficulty.entries) { diff ->
+                        val active = tierFilter == diff
+                        PressScaleButton(
+                            onClick = { tierFilter = diff },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Surface,
+                                contentColor = if (active) Color.White else DuaDuniaColors.TextSecondary
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(difficultyLabel(diff), maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
 
-        items(GameCatalog.quests, key = { it.id }) { quest ->
-            val isBoss = quest.difficulty == QuestDifficulty.BOSS
-            val bossUnlocked = !isBoss || bossTier > 0
-            val levelUnlocked = if (isBoss) bossUnlocked else player.heroLevel >= quest.unlockLevel
+        items(filteredQuests, key = { it.id }) { quest ->
+            val levelUnlocked = player.heroLevel >= quest.unlockLevel
             val targetDiff = engine.getQuestTargetDifficulty(quest, player)
             val hasPotionBonus = player.activePotionAttackBonus > 0
-            val winChance = (engine.calculateWinChance(heroPower, targetDiff, hasPotionBonus) * 100).roundToInt()
+            val winChance = (engine.calculateWinChance(heroPower, targetDiff, hasPotionBonus, accLuckPct) * 100).roundToInt()
             val hasEnergy = player.energy >= quest.energyCost
             val enabled = levelUnlocked && hasEnergy && !isInjured
 
@@ -351,7 +482,7 @@ fun FantasyScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (!levelUnlocked && !isBoss) {
+                            if (!levelUnlocked) {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = "Terkunci",
@@ -360,7 +491,7 @@ fun FantasyScreen(
                                 )
                             }
                             Text(
-                                text = if (isBoss && bossTier > 0) "${quest.name} (Tier $bossTier)" else quest.name,
+                                text = quest.name,
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -388,7 +519,7 @@ fun FantasyScreen(
                     }
                     Text(text = quest.subtitle, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
                     Text(
-                        text = "-${quest.energyCost} Energi • Kesulitan $targetDiff • +${quest.xpReward * if (isBoss) maxOf(1, bossTier) else 1} XP",
+                        text = "${difficultyLabel(quest.difficulty)} • Rekomendasi Lv ${quest.recommendedLevel} • -${quest.energyCost} Energi • +${quest.xpReward} XP",
                         style = MaterialTheme.typography.labelSmall
                     )
                     PressScaleButton(
@@ -406,7 +537,6 @@ fun FantasyScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             when {
-                                isBoss && !bossUnlocked -> "Buka di Level ${(player.lastBossClearedTier + 1) * 5}"
                                 !levelUnlocked -> "Buka di Level ${quest.unlockLevel}"
                                 isInjured -> "Butuh Istirahat"
                                 !hasEnergy -> "Energi Kurang"

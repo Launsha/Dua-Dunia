@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Award, Briefcase, Coffee, Flame, Lock, Moon, ShoppingBag, Sparkles, Sun, Tag } from 'lucide-react';
 import { GameConfig, ITEMS, ITEM_MAP, JOBS, RECOVERY_ACTIONS } from '../game/config';
 import { formatRupiah } from '../game/engine';
-import type { GameSaveData, ItemType } from '../game/types';
+import type { GameSaveData, Item } from '../game/types';
 
 interface RealWorldViewProps {
   save: GameSaveData;
@@ -13,7 +13,7 @@ interface RealWorldViewProps {
   onSellItem: (itemId: string, sellAll: boolean) => void;
 }
 
-type ShopCategory = 'weapon' | 'armor' | 'potion';
+type ShopCategory = 'weapon' | 'armor' | 'accessory' | 'consumable' | 'food';
 
 export function RealWorldView({
   save,
@@ -26,7 +26,14 @@ export function RealWorldView({
   const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
   const { player, inventory } = save;
 
-  const shopItems = ITEMS.filter((item) => item.type === shopCategory && item.price > 0);
+  const shopItems = ITEMS.filter((item) => {
+    if (item.price <= 0) return false;
+    if (shopCategory === 'consumable') {
+      return item.type === 'potion' || item.type === 'scroll';
+    }
+    return item.type === shopCategory;
+  });
+
   const lootEntries = inventory
     .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
     .filter((pair) => pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0);
@@ -257,26 +264,28 @@ export function RealWorldView({
 
       {/* Shop */}
       <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-col gap-2">
           <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
             <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-            <span>Toko Perlengkapan Pahlawan</span>
+            <span>Toko Perlengkapan &amp; Bekal</span>
           </h2>
 
           {/* Interactive category filter buttons */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
             {(
               [
                 { id: 'weapon', label: 'Senjata' },
                 { id: 'armor', label: 'Zirah' },
-                { id: 'potion', label: 'Ramuan' },
+                { id: 'accessory', label: 'Aksesori' },
+                { id: 'consumable', label: 'Ramuan & Gulungan' },
+                { id: 'food', label: 'Makanan' },
               ] as Array<{ id: ShopCategory; label: string }>
             ).map((cat) => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setShopCategory(cat.id)}
-                className={`press-scale min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`press-scale min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   shopCategory === cat.id
                     ? 'bg-[#f59e0b] text-[#0f0f14]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -290,9 +299,11 @@ export function RealWorldView({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {shopItems.map((item) => {
-            const canBuy = player.money >= item.price;
+            const reqLv = item.requiredLevel ?? 1;
+            const meetsLevel = player.heroLevel >= reqLv;
+            const canBuy = meetsLevel && player.money >= item.price;
             const owned = ownedCount(item.id);
-            const statLabel = formatItemPower(item.type, item.power);
+            const statLabel = formatItemEffect(item);
 
             return (
               <div
@@ -300,8 +311,13 @@ export function RealWorldView({
                 className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="flex items-baseline gap-2">
+                  <div className="flex flex-wrap items-baseline gap-2">
                     <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{item.name}</h3>
+                    {reqLv > 1 && (
+                      <span className={`text-[11px] font-mono tabular-nums ${meetsLevel ? 'text-[#a78bfa]' : 'text-[#ef4444]'}`}>
+                        Lv {reqLv}+
+                      </span>
+                    )}
                     {owned > 0 && (
                       <span className="text-xs text-[#9e9a91] tabular-nums shrink-0">
                         Dimiliki: {owned}
@@ -320,7 +336,7 @@ export function RealWorldView({
                   onClick={() => onBuyItem(item.id)}
                   className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold shrink-0 whitespace-nowrap"
                 >
-                  Beli
+                  {meetsLevel ? 'Beli' : `Lv ${reqLv}`}
                 </button>
               </div>
             );
@@ -331,9 +347,9 @@ export function RealWorldView({
   );
 }
 
-function formatItemPower(type: ItemType, power: number): string {
-  if (type === 'weapon') return `+${power} Serangan`;
-  if (type === 'armor') return `+${power} Pertahanan`;
-  if (type === 'potion') return `Efek +${power}`;
-  return '';
+function formatItemEffect(item: Item): string {
+  if (item.effectPreview) return item.effectPreview;
+  if (item.type === 'weapon') return `+${item.power} Serangan`;
+  if (item.type === 'armor') return `+${item.power} Pertahanan`;
+  return `Efek +${item.power}`;
 }

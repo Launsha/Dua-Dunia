@@ -22,10 +22,7 @@ class GameRepository(private val db: DuaDuniaDatabase) {
 
     suspend fun ensureInitialized() {
         db.withTransaction {
-            val existingItems = dao.getAllItems()
-            if (existingItems.size < SeedItems.all.size) {
-                dao.upsertItems(SeedItems.all)
-            }
+            dao.upsertItems(SeedItems.all)
             if (dao.getPlayer() == null) {
                 dao.upsertPlayer(PlayerEntity())
                 dao.upsertInventory(InventoryEntity("pot_healing", 1))

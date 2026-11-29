@@ -1,6 +1,12 @@
 import { Award, Heart, Shield, Sword } from 'lucide-react';
 import { GameConfig } from '../game/config';
-import { getEquippedArmor, getEquippedWeapon, getHeroPower, getMaxHp } from '../game/engine';
+import {
+  getEquippedAccessory,
+  getEquippedArmor,
+  getEquippedWeapon,
+  getHeroPower,
+  getPlayerMaxHp,
+} from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
 interface HeroSidebarProps {
@@ -9,10 +15,11 @@ interface HeroSidebarProps {
 
 export function HeroSidebar({ save }: HeroSidebarProps) {
   const { player, logs } = save;
-  const maxHp = getMaxHp(player.heroLevel);
+  const maxHp = getPlayerMaxHp(player);
   const heroPower = getHeroPower(player);
   const weapon = getEquippedWeapon(player);
   const armor = getEquippedArmor(player);
+  const accessory = getEquippedAccessory(player);
   const recentLogs = logs.slice(0, 5);
 
   return (
@@ -96,6 +103,12 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
               <span>Zirah</span>
               <span className="text-[#f3f1ec] font-medium truncate">
                 {armor ? armor.name : 'Kosong'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Aksesori</span>
+              <span className="text-[#f3f1ec] font-medium truncate">
+                {accessory ? accessory.name : 'Kosong'}
               </span>
             </div>
           </div>

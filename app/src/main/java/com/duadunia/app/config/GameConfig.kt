@@ -28,12 +28,14 @@ object GameConfig {
     const val STREAK_ENERGY_BONUS = 5
     const val STREAK_COSMETIC_TITLE = "Pengelana Setia"
 
-    // Battle formula bounds
+    // Battle & loot formula bounds
     const val MIN_WIN_CHANCE = 0.05
     const val MAX_WIN_CHANCE = 0.95
     const val BASE_WIN_CHANCE = 0.75
     const val POWER_DIFF_WEIGHT = 0.025
     const val POTION_WIN_CHANCE_BONUS = 0.10
+    const val TREASURE_SCROLL_LOOT_BONUS = 0.50
+    const val DEFAULT_RARE_DROP_CHANCE = 0.07
     const val BOSS_BASE_DIFFICULTY = 37
     const val BOSS_DIFFICULTY_PER_TIER = 25
     const val SUGGESTED_MIN_POWER_OFFSET = 10
@@ -62,24 +64,38 @@ data class RecoveryActionDefinition(
 )
 
 enum class QuestDifficulty {
-    EASY, NORMAL, HARD, BOSS
+    EASY, NORMAL, HARD, ELITE, BOSS
 }
+
+enum class EnemyType {
+    GOBLIN, BEAST, UNDEAD, GOLEM, DRAGON
+}
+
+data class EnemyFlavor(
+    val win: String,
+    val lose: String
+)
 
 data class QuestDefinition(
     val id: String,
     val difficulty: QuestDifficulty,
+    val enemyType: EnemyType,
     val name: String,
     val subtitle: String,
     val enemies: String,
     val energyCost: Int,
     val baseDifficulty: Int,
+    val recommendedLevel: Int,
     val xpReward: Int,
     val unlockLevel: Int = 1,
+    val bossTier: Int? = null,
     val minWinDamage: Int,
     val maxWinDamage: Int,
     val minLossDamage: Int,
     val maxLossDamage: Int,
-    val lootPool: List<String>
+    val lootPool: List<String>,
+    val rareDropId: String? = null,
+    val rareDropChance: Double = GameConfig.DEFAULT_RARE_DROP_CHANCE
 )
 
 data class RandomEventEffect(
@@ -146,104 +162,325 @@ object GameCatalog {
         RecoveryActionDefinition("REST", "Istirahat", "Rebahan pulihkan tenaga & luka", 0, 25, 45)
     )
 
+    val enemyFlavorText: Map<EnemyType, EnemyFlavor> = mapOf(
+        EnemyType.GOBLIN to EnemyFlavor(
+            win = "Gerombolan goblin kocar-kacir meninggalkan belati karatan mereka di balik semak!",
+            lose = "Goblin licik menyergap dari dua arah dengan teriakan riuh hingga kamu terpaksa mundur."
+        ),
+        EnemyType.BEAST to EnemyFlavor(
+            win = "Auman buas mereda setelah serangan pamungkasmu membuat kawanan pemburu itu kabur ke hutan.",
+            lose = "Cakaran cepat dan taring tajam binatang buas menguras tenagamu sebelum sempat membalas."
+        ),
+        EnemyType.UNDEAD to EnemyFlavor(
+            win = "Kabut biru dingin memudar saat tulang-belulang ksatria terkutuk runtuh menjadi debu.",
+            lose = "Aura dingin makam kuno memperlambat gerakmu di hadapan pasukan mayat hidup."
+        ),
+        EnemyType.GOLEM to EnemyFlavor(
+            win = "Rune penyangga tubuh batu raksasa retak dan berhenti berdenyut dengan dentuman keras!",
+            lose = "Hantaman lengan batu sekeras baja membuat perisaimu bergetar hebat."
+        ),
+        EnemyType.DRAGON to EnemyFlavor(
+            win = "Sayap raksasa mengempas udara terakhir kali sebelum sang penguasa langit tumbang!",
+            lose = "Semburan api bayangan menyapu medan laga dan memaksamu menyelamatkan diri."
+        )
+    )
+
     val quests = listOf(
+        // Tier 1: EASY (3 quests)
         QuestDefinition(
             id = "quest_easy",
             difficulty = QuestDifficulty.EASY,
+            enemyType = EnemyType.GOBLIN,
             name = "Patroli Hutan Kabut",
-            subtitle = "Mudah • Hadapi gerombolan goblin kecil",
+            subtitle = "Mudah • Hadapi gerombolan goblin pengintai di batas desa",
             enemies = "Gerombolan Goblin",
             energyCost = 15,
             baseDifficulty = 20,
+            recommendedLevel = 1,
             xpReward = 25,
             unlockLevel = 1,
             minWinDamage = 5,
             maxWinDamage = 12,
             minLossDamage = 25,
             maxLossDamage = 35,
-            lootPool = listOf("loot_goblin_fang", "loot_glowing_shroom")
+            lootPool = listOf("loot_goblin_fang", "loot_glowing_shroom"),
+            rareDropId = "loot_rare_goblin_charm",
+            rareDropChance = 0.07
         ),
+        QuestDefinition(
+            id = "quest_beast_meadow",
+            difficulty = QuestDifficulty.EASY,
+            enemyType = EnemyType.BEAST,
+            name = "Perburuan Serigala Lembah",
+            subtitle = "Mudah • Kawanan serigala perak meresahkan jalur dagang",
+            enemies = "Serigala Lembah",
+            energyCost = 18,
+            baseDifficulty = 23,
+            recommendedLevel = 2,
+            xpReward = 35,
+            unlockLevel = 1,
+            minWinDamage = 6,
+            maxWinDamage = 14,
+            minLossDamage = 26,
+            maxLossDamage = 38,
+            lootPool = listOf("loot_wolf_pelt", "loot_glowing_shroom"),
+            rareDropId = "loot_rare_goblin_charm",
+            rareDropChance = 0.07
+        ),
+        QuestDefinition(
+            id = "quest_goblin_camp",
+            difficulty = QuestDifficulty.EASY,
+            enemyType = EnemyType.GOBLIN,
+            name = "Perkemahan Perampok Goblin",
+            subtitle = "Mudah • Serbu tenda komandan goblin penjarah karavan",
+            enemies = "Komandan Goblin & Pengawal",
+            energyCost = 20,
+            baseDifficulty = 26,
+            recommendedLevel = 2,
+            xpReward = 42,
+            unlockLevel = 2,
+            minWinDamage = 8,
+            maxWinDamage = 16,
+            minLossDamage = 28,
+            maxLossDamage = 40,
+            lootPool = listOf("loot_goblin_fang", "loot_goblin_horn"),
+            rareDropId = "loot_rare_goblin_charm",
+            rareDropChance = 0.08
+        ),
+
+        // Tier 2: NORMAL (3 quests)
         QuestDefinition(
             id = "quest_normal",
             difficulty = QuestDifficulty.NORMAL,
+            enemyType = EnemyType.GOLEM,
             name = "Reruntuhan Menara Tua",
-            subtitle = "Normal • Penjaga golem & roh penunggu",
+            subtitle = "Normal • Penjaga golem batu & roh penunggu menara",
             enemies = "Golem Penjaga & Roh Penunggu",
             energyCost = 25,
             baseDifficulty = 32,
+            recommendedLevel = 3,
             xpReward = 55,
             unlockLevel = 1,
             minWinDamage = 10,
             maxWinDamage = 20,
             minLossDamage = 35,
             maxLossDamage = 50,
-            lootPool = listOf("loot_mana_shard", "loot_bronze_relic")
+            lootPool = listOf("loot_mana_shard", "loot_bronze_relic"),
+            rareDropId = "loot_rare_golem_core",
+            rareDropChance = 0.07
         ),
         QuestDefinition(
             id = "quest_crypt",
             difficulty = QuestDifficulty.NORMAL,
+            enemyType = EnemyType.UNDEAD,
             name = "Katakomba Abadi",
-            subtitle = "Terbuka Lv 3 • Ksatria kerangka penjaga ruang bawah tanah",
+            subtitle = "Normal • Ksatria kerangka penjaga ruang bawah tanah",
             enemies = "Ksatria Kerangka & Liche",
             energyCost = 30,
             baseDifficulty = 36,
+            recommendedLevel = 3,
             xpReward = 85,
             unlockLevel = 3,
             minWinDamage = 12,
             maxWinDamage = 24,
             minLossDamage = 40,
             maxLossDamage = 55,
-            lootPool = listOf("loot_mana_shard", "loot_ancient_tome")
+            lootPool = listOf("loot_mana_shard", "loot_ancient_tome"),
+            rareDropId = "loot_rare_undead_ring",
+            rareDropChance = 0.08
         ),
+        QuestDefinition(
+            id = "quest_swamp_beasts",
+            difficulty = QuestDifficulty.NORMAL,
+            enemyType = EnemyType.BEAST,
+            name = "Rawa Miasma & Ular Raksasa",
+            subtitle = "Normal • Telusuri kabut beracun sarang ular purba",
+            enemies = "Basilisk Rawa",
+            energyCost = 30,
+            baseDifficulty = 38,
+            recommendedLevel = 4,
+            xpReward = 95,
+            unlockLevel = 4,
+            minWinDamage = 14,
+            maxWinDamage = 25,
+            minLossDamage = 42,
+            maxLossDamage = 58,
+            lootPool = listOf("loot_wolf_pelt", "loot_venom_gland"),
+            rareDropId = "loot_rare_undead_ring",
+            rareDropChance = 0.08
+        ),
+
+        // Tier 3: HARD (3 quests)
         QuestDefinition(
             id = "quest_hard",
             difficulty = QuestDifficulty.HARD,
+            enemyType = EnemyType.DRAGON,
             name = "Ngarai Naga Bayangan",
-            subtitle = "Sulit • Wyvern buas penjaga jurang",
+            subtitle = "Sulit • Wyvern buas penjaga jurang berangin",
             enemies = "Wyvern Bayangan",
             energyCost = 35,
             baseDifficulty = 40,
+            recommendedLevel = 5,
             xpReward = 110,
             unlockLevel = 1,
             minWinDamage = 16,
             maxWinDamage = 28,
             minLossDamage = 45,
             maxLossDamage = 65,
-            lootPool = listOf("loot_wyvern_scale", "loot_soul_stone")
+            lootPool = listOf("loot_wyvern_scale", "loot_soul_stone"),
+            rareDropId = "loot_rare_dragon_fang_blade",
+            rareDropChance = 0.06
+        ),
+        QuestDefinition(
+            id = "quest_undead_fort",
+            difficulty = QuestDifficulty.HARD,
+            enemyType = EnemyType.UNDEAD,
+            name = "Benteng Ksatria Mati",
+            subtitle = "Sulit • Rebut kembali gerbang utara dari panglima arwah",
+            enemies = "Panglima Arwah & Pengawal",
+            energyCost = 38,
+            baseDifficulty = 48,
+            recommendedLevel = 6,
+            xpReward = 145,
+            unlockLevel = 5,
+            minWinDamage = 17,
+            maxWinDamage = 30,
+            minLossDamage = 48,
+            maxLossDamage = 68,
+            lootPool = listOf("loot_ancient_tome", "loot_soul_stone"),
+            rareDropId = "loot_rare_undead_ring",
+            rareDropChance = 0.09
         ),
         QuestDefinition(
             id = "quest_citadel",
             difficulty = QuestDifficulty.HARD,
+            enemyType = EnemyType.DRAGON,
             name = "Benteng Naga Kuno",
-            subtitle = "Terbuka Lv 7 • Naga kuno & penjaga astral",
+            subtitle = "Sulit • Naga kuno & penjaga astral di puncak kabut",
             enemies = "Naga Kuno & Penjaga Astral",
             energyCost = 45,
             baseDifficulty = 54,
+            recommendedLevel = 7,
             xpReward = 170,
             unlockLevel = 7,
             minWinDamage = 18,
             maxWinDamage = 32,
             minLossDamage = 50,
             maxLossDamage = 72,
-            lootPool = listOf("loot_soul_stone", "loot_dragon_heart")
+            lootPool = listOf("loot_soul_stone", "loot_dragon_heart"),
+            rareDropId = "loot_rare_dragon_fang_blade",
+            rareDropChance = 0.08
         ),
+
+        // Tier 4: ELITE (2 quests)
+        QuestDefinition(
+            id = "quest_obsidian_golems",
+            difficulty = QuestDifficulty.ELITE,
+            enemyType = EnemyType.GOLEM,
+            name = "Kawah Golem Obsidian",
+            subtitle = "Elit • Penjaga kawah magma dengan perisai kristal purba",
+            enemies = "Golem Obsidian Agung",
+            energyCost = 48,
+            baseDifficulty = 64,
+            recommendedLevel = 8,
+            xpReward = 230,
+            unlockLevel = 8,
+            minWinDamage = 20,
+            maxWinDamage = 34,
+            minLossDamage = 54,
+            maxLossDamage = 76,
+            lootPool = listOf("loot_obsidian_plate", "loot_mana_shard"),
+            rareDropId = "loot_rare_golem_core",
+            rareDropChance = 0.10
+        ),
+        QuestDefinition(
+            id = "quest_abyssal_wyrm",
+            difficulty = QuestDifficulty.ELITE,
+            enemyType = EnemyType.DRAGON,
+            name = "Sarang Wyrm Purba",
+            subtitle = "Elit • Tantang naga purba penimbun harta karun kuno",
+            enemies = "Wyrm Purba Jurang",
+            energyCost = 52,
+            baseDifficulty = 78,
+            recommendedLevel = 11,
+            xpReward = 310,
+            unlockLevel = 11,
+            minWinDamage = 22,
+            maxWinDamage = 38,
+            minLossDamage = 58,
+            maxLossDamage = 84,
+            lootPool = listOf("loot_dragon_heart", "loot_wyvern_scale"),
+            rareDropId = "loot_rare_dragon_fang_blade",
+            rareDropChance = 0.10
+        ),
+
+        // Tier 5: BOSS (3 different bosses, unlocking every 5 hero levels: 5, 10, 15)
         QuestDefinition(
             id = "quest_boss",
             difficulty = QuestDifficulty.BOSS,
+            enemyType = EnemyType.UNDEAD,
             name = "Takhta Raja Bayangan",
-            subtitle = "Bos • Terbuka tiap 5 level pahlawan",
+            subtitle = "Bos Lv 5 • Penguasa pertama alam bayangan",
             enemies = "Raja Bayangan",
             energyCost = 40,
             baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
+            recommendedLevel = 5,
             xpReward = 200,
             unlockLevel = 5,
+            bossTier = 1,
             minWinDamage = 22,
             maxWinDamage = 36,
             minLossDamage = 55,
             maxLossDamage = 80,
-            lootPool = listOf("loot_shadow_crown")
+            lootPool = listOf("loot_shadow_crown", "loot_soul_stone"),
+            rareDropId = "loot_rare_undead_ring",
+            rareDropChance = 0.10
+        ),
+        QuestDefinition(
+            id = "quest_boss_colossus",
+            difficulty = QuestDifficulty.BOSS,
+            enemyType = EnemyType.GOLEM,
+            name = "Kubah Titan Golem",
+            subtitle = "Bos Lv 10 • Raksasa penjaga gerbang inti bumi",
+            enemies = "Titan Golem Purba",
+            energyCost = 50,
+            baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
+            recommendedLevel = 10,
+            xpReward = 380,
+            unlockLevel = 10,
+            bossTier = 2,
+            minWinDamage = 26,
+            maxWinDamage = 42,
+            minLossDamage = 62,
+            maxLossDamage = 90,
+            lootPool = listOf("loot_titan_core", "loot_obsidian_plate"),
+            rareDropId = "loot_rare_golem_core",
+            rareDropChance = 0.10
+        ),
+        QuestDefinition(
+            id = "quest_boss_emperor",
+            difficulty = QuestDifficulty.BOSS,
+            enemyType = EnemyType.DRAGON,
+            name = "Puncak Kaisar Naga",
+            subtitle = "Bos Lv 15 • Ujian tertinggi di puncak dunia sihir",
+            enemies = "Kaisar Naga Astral",
+            energyCost = 60,
+            baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
+            recommendedLevel = 15,
+            xpReward = 550,
+            unlockLevel = 15,
+            bossTier = 3,
+            minWinDamage = 30,
+            maxWinDamage = 48,
+            minLossDamage = 70,
+            maxLossDamage = 100,
+            lootPool = listOf("loot_emperor_scale", "loot_dragon_heart"),
+            rareDropId = "loot_rare_dragon_fang_blade",
+            rareDropChance = 0.10
         )
     )
+
+    val questsById = quests.associateBy { it.id }
 
     val randomEvents = listOf(
         // 8 Real World Events
@@ -448,9 +685,9 @@ object GameCatalog {
                 RandomEventChoice(
                     id = "buy_elixir",
                     label = "Beli Eliksir Rahasia",
-                    tradeoffHint = "Bayar Rp 25.000 • Eliksir Kekuatan + 15 XP",
+                    tradeoffHint = "Bayar Rp 25.000 • Eliksir Fokus + 15 XP",
                     minMoneyCost = 25_000,
-                    successText = "Pedagang menyerahkan 1 Eliksir Kekuatan serta peta kuno (-Rp 25.000, +15 XP).",
+                    successText = "Pedagang menyerahkan 1 Eliksir Fokus serta peta kuno (-Rp 25.000, +15 XP).",
                     successEffect = RandomEventEffect(money = -25_000, xp = 15, itemId = "pot_fury", itemQty = 1)
                 ),
                 RandomEventChoice(
@@ -612,7 +849,7 @@ object GameCatalog {
             description = "Kumpulkan saldo tabungan hingga Rp 300.000.",
             type = GoalType.SAVE_MONEY,
             target = 300_000,
-            reward = GoalReward(label = "1x Eliksir Kekuatan", itemId = "pot_fury", itemQty = 1)
+            reward = GoalReward(label = "1x Eliksir Fokus", itemId = "pot_fury", itemQty = 1)
         ),
         GoalDefinition(
             id = "goal_hero_level_5",

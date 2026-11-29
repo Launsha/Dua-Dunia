@@ -256,7 +256,7 @@ export default function App() {
                   <InventoryView
                     save={save}
                     onEquipItem={(itemId) => applyAction(GameEngine.equipItem(save, itemId), 'click')}
-                    onUsePotion={(itemId) => applyAction(GameEngine.usePotion(save, itemId), 'rest')}
+                    onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
                     onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
                   />
                 )}

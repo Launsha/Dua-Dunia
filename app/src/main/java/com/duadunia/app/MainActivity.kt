@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
                                     uiState = uiState,
                                     engine = viewModel.engine,
                                     onEquipItem = viewModel::equipItem,
-                                    onUsePotion = viewModel::usePotion,
+                                    onUseItem = viewModel::useItem,
                                     onSellItem = viewModel::sellItem
                                 )
                                 MainTab.LOG -> LogScreen(

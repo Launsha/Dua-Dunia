@@ -20,7 +20,7 @@ import com.duadunia.app.data.model.PlayerEntity
         GameLogEntity::class,
         BattleHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class DuaDuniaDatabase : RoomDatabase() {
@@ -61,6 +61,21 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player ADD COLUMN accessoryId TEXT")
+                db.execSQL("ALTER TABLE player ADD COLUMN shieldScrollActive INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN treasureScrollActive INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN lastCompletedQuestId TEXT")
+
+                db.execSQL("ALTER TABLE items ADD COLUMN requiredLevel INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE items ADD COLUMN effectType TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE items ADD COLUMN effectValue INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE items ADD COLUMN equipSlot TEXT")
+                db.execSQL("ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): DuaDuniaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -68,7 +83,7 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
                     DuaDuniaDatabase::class.java,
                     "dua_dunia.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

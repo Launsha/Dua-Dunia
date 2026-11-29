@@ -1,26 +1,36 @@
 import { useState } from 'react';
-import { Backpack, FlaskConical, Shield, Sword, Tag } from 'lucide-react';
+import { Backpack, Coffee, FlaskConical, Gem, ScrollText, Shield, Sword, Tag } from 'lucide-react';
 import { ITEM_MAP } from '../game/config';
-import { formatRupiah } from '../game/engine';
-import type { GameSaveData, ItemType } from '../game/types';
+import { formatRupiah, getItemEquipSlot, isUsableItem } from '../game/engine';
+import type { GameSaveData } from '../game/types';
 
 interface InventoryViewProps {
   save: GameSaveData;
   onEquipItem: (itemId: string) => void;
-  onUsePotion: (itemId: string) => void;
+  onUseItem: (itemId: string) => void;
   onSellItem: (itemId: string, sellAll: boolean) => void;
 }
 
-type FilterType = 'ALL' | ItemType;
+type InventoryTab = 'ALL' | 'EQUIPMENT' | 'USABLE' | 'LOOT';
 
-export function InventoryView({ save, onEquipItem, onUsePotion, onSellItem }: InventoryViewProps) {
-  const [filter, setFilter] = useState<FilterType>('ALL');
+export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: InventoryViewProps) {
+  const [tab, setTab] = useState<InventoryTab>('ALL');
   const { player, inventory } = save;
 
-  const entries = inventory
+  const allEntries = inventory
     .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
-    .filter((pair) => pair.item && pair.entry.quantity > 0)
-    .filter((pair) => filter === 'ALL' || pair.item.type === filter);
+    .filter((pair) => pair.item && pair.entry.quantity > 0);
+
+  const equipmentCount = allEntries.filter(({ item }) => Boolean(getItemEquipSlot(item))).length;
+  const usableCount = allEntries.filter(({ item }) => isUsableItem(item)).length;
+  const lootCount = allEntries.filter(({ item }) => item.type === 'loot').length;
+
+  const entries = allEntries.filter(({ item }) => {
+    if (tab === 'EQUIPMENT') return Boolean(getItemEquipSlot(item));
+    if (tab === 'USABLE') return isUsableItem(item);
+    if (tab === 'LOOT') return item.type === 'loot';
+    return true;
+  });
 
   return (
     <div className="space-y-5">
@@ -33,31 +43,30 @@ export function InventoryView({ save, onEquipItem, onUsePotion, onSellItem }: In
             Inventori
           </h1>
           <p className="text-sm text-[#a8a49c]">
-            Pasang senjata atau zirah terbaik, minum ramuan, atau jual jarahan untuk menambah uang.
+            Pasang perlengkapan, gunakan ramuan, gulungan, atau makanan, dan jual jarahan bernilai tinggi.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0f0f14] border border-white/[0.06] w-fit">
           {(
             [
-              { id: 'ALL', label: 'Semua' },
-              { id: 'weapon', label: 'Senjata' },
-              { id: 'armor', label: 'Zirah' },
-              { id: 'potion', label: 'Ramuan' },
-              { id: 'loot', label: 'Jarahan' },
-            ] as Array<{ id: FilterType; label: string }>
-          ).map((tab) => (
+              { id: 'ALL', label: `Semua (${allEntries.length})` },
+              { id: 'EQUIPMENT', label: `Perlengkapan (${equipmentCount})` },
+              { id: 'USABLE', label: `Habis Pakai (${usableCount})` },
+              { id: 'LOOT', label: `Jarahan (${lootCount})` },
+            ] as Array<{ id: InventoryTab; label: string }>
+          ).map((itemTab) => (
             <button
-              key={tab.id}
+              key={itemTab.id}
               type="button"
-              onClick={() => setFilter(tab.id)}
+              onClick={() => setTab(itemTab.id)}
               className={`press-scale min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                filter === tab.id
+                tab === itemTab.id
                   ? 'bg-[#f59e0b] text-[#0f0f14]'
                   : 'text-[#a8a49c] hover:text-[#f3f1ec]'
               }`}
             >
-              {tab.label}
+              {itemTab.label}
             </button>
           ))}
         </div>
@@ -74,15 +83,29 @@ export function InventoryView({ save, onEquipItem, onUsePotion, onSellItem }: In
       ) : (
         <div className="space-y-2.5">
           {entries.map(({ entry, item }) => {
-            const isEquipped = player.weaponId === item.id || player.armorId === item.id;
+            const equipSlot = getItemEquipSlot(item);
+            const usable = isUsableItem(item);
+            const isEquipped =
+              player.weaponId === item.id ||
+              player.armorId === item.id ||
+              player.accessoryId === item.id;
+            const reqLv = item.requiredLevel ?? 1;
+            const meetsLevel = player.heroLevel >= reqLv;
+
             const Icon =
-              item.type === 'weapon'
+              item.type === 'weapon' || equipSlot === 'weapon'
                 ? Sword
                 : item.type === 'armor'
                   ? Shield
-                  : item.type === 'potion'
-                    ? FlaskConical
-                    : Tag;
+                  : item.type === 'accessory' || equipSlot === 'accessory'
+                    ? Gem
+                    : item.type === 'potion'
+                      ? FlaskConical
+                      : item.type === 'scroll'
+                        ? ScrollText
+                        : item.type === 'food'
+                          ? Coffee
+                          : Tag;
 
             return (
               <div
@@ -100,6 +123,11 @@ export function InventoryView({ save, onEquipItem, onUsePotion, onSellItem }: In
                       <span className="text-xs font-mono tabular-nums text-[#cbc6bc]">
                         ×{entry.quantity}
                       </span>
+                      {reqLv > 1 && (
+                        <span className="text-[11px] font-mono text-[#a78bfa]">
+                          Min. Lv {reqLv}
+                        </span>
+                      )}
                       {isEquipped && (
                         <span className="text-xs font-semibold text-[#8b5cf6]">
                           · Sedang Dipakai
@@ -108,30 +136,31 @@ export function InventoryView({ save, onEquipItem, onUsePotion, onSellItem }: In
                     </div>
                     <p className="text-sm text-[#a8a49c]">{item.description}</p>
                     <p className="text-xs text-[#9e9a91] font-mono tabular-nums">
+                      {item.effectPreview ? `${item.effectPreview} · ` : ''}
                       Nilai jual: {formatRupiah(item.sellValue)}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {(item.type === 'weapon' || item.type === 'armor') && (
+                  {equipSlot && (
                     <button
                       type="button"
-                      disabled={isEquipped}
+                      disabled={isEquipped || !meetsLevel}
                       onClick={() => onEquipItem(item.id)}
                       className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#8e8a82] text-white text-sm font-semibold whitespace-nowrap"
                     >
-                      {isEquipped ? 'Terpasang' : 'Pakai'}
+                      {isEquipped ? 'Terpasang' : !meetsLevel ? `Lv ${reqLv}` : 'Pakai'}
                     </button>
                   )}
 
-                  {item.type === 'potion' && (
+                  {usable && (
                     <button
                       type="button"
-                      onClick={() => onUsePotion(item.id)}
+                      onClick={() => onUseItem(item.id)}
                       className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-sm font-semibold whitespace-nowrap"
                     >
-                      Minum
+                      Gunakan
                     </button>
                   )}
 

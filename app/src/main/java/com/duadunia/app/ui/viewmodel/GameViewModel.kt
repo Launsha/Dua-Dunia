@@ -150,9 +150,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.equipItem(state.player, state.inventoryMap(), state.itemsById, itemId)
     }
 
-    fun usePotion(itemId: String) = executeMutation { state ->
-        engine.usePotion(state.player, state.inventoryMap(), state.itemsById, itemId)
+    fun useItem(itemId: String) = executeMutation { state ->
+        engine.useItem(state.player, state.inventoryMap(), state.itemsById, itemId)
     }
+
+    fun usePotion(itemId: String) = useItem(itemId)
 
     fun sellItem(itemId: String, sellAll: Boolean) = executeMutation { state ->
         engine.sellItem(state.player, state.inventoryMap(), state.itemsById, itemId, sellAll)
