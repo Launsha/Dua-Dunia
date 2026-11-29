@@ -1,4 +1,5 @@
-import { Heart, Shield, Sword } from 'lucide-react';
+import { Award, Heart, Shield, Sword } from 'lucide-react';
+import { GameConfig } from '../game/config';
 import { getEquippedArmor, getEquippedWeapon, getHeroPower, getMaxHp } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
@@ -17,7 +18,11 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
   return (
     <aside className="hidden lg:flex flex-col gap-4 sticky top-20 self-start">
       {/* Cozy Hero Ledger Card */}
-      <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] overflow-hidden">
+      <div
+        className={`rounded-2xl bg-[#1a1a24] border overflow-hidden ${
+          player.streakCosmeticUnlocked ? 'border-[#f59e0b]/45' : 'border-white/[0.07]'
+        }`}
+      >
         <div className="relative h-44 bg-[#0f0f14]">
           <img
             src="/src/assets/images/hero_diary_portrait_1795957504381.jpg"
@@ -33,7 +38,12 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
           />
           <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between">
             <div>
-              <p className="text-[11px] font-medium text-[#f59e0b]">Pengelana Dua Alam</p>
+              <p className="text-[11px] font-medium text-[#f59e0b] flex items-center gap-1">
+                {player.streakCosmeticUnlocked && <Award className="w-3.5 h-3.5" aria-hidden="true" />}
+                <span>
+                  {player.streakCosmeticUnlocked ? GameConfig.STREAK_COSMETIC_TITLE : 'Pengelana Dua Alam'}
+                </span>
+              </p>
               <h2 className="font-['Fraunces',Georgia,serif] text-lg font-semibold text-[#f3f1ec]">
                 Pahlawan Lv {player.heroLevel}
               </h2>

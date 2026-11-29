@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
 import com.duadunia.app.data.model.ItemEntity
@@ -53,4 +54,13 @@ interface DuaDuniaDao {
 
     @Query("DELETE FROM game_logs")
     suspend fun clearLogs()
+
+    @Query("SELECT * FROM battle_history ORDER BY timestamp DESC, id DESC LIMIT 10")
+    fun observeRecentBattles(): Flow<List<BattleHistoryEntity>>
+
+    @Insert
+    suspend fun insertBattle(battle: BattleHistoryEntity)
+
+    @Query("DELETE FROM battle_history")
+    suspend fun clearBattles()
 }

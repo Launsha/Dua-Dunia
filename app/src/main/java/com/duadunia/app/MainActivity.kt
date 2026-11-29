@@ -36,7 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.duadunia.app.config.GameCatalog
+import com.duadunia.app.ui.components.EndingDialog
 import com.duadunia.app.ui.components.NewGameConfirmationDialog
+import com.duadunia.app.ui.components.RandomEventDialog
 import com.duadunia.app.ui.components.TopStatusBar
 import com.duadunia.app.ui.screens.FantasyScreen
 import com.duadunia.app.ui.screens.InventoryScreen
@@ -175,11 +178,30 @@ class MainActivity : ComponentActivity() {
                                 )
                                 MainTab.LOG -> LogScreen(
                                     uiState = uiState,
+                                    engine = viewModel.engine,
                                     onRequestNewGame = viewModel::openNewGameDialog
                                 )
                             }
                         }
                     }
+                }
+
+                val pendingEvent = uiState.player.pendingEventId?.let { GameCatalog.randomEventsById[it] }
+                if (pendingEvent != null) {
+                    RandomEventDialog(
+                        event = pendingEvent,
+                        playerMoney = uiState.player.money,
+                        formatRupiah = viewModel.engine::formatRupiah,
+                        onSelectChoice = viewModel::resolveRandomEvent
+                    )
+                } else if (uiState.showEndingDialog) {
+                    EndingDialog(
+                        totalDays = uiState.player.day,
+                        questsWon = uiState.player.questsWon,
+                        totalMoneyEarnedFormatted = viewModel.engine.formatRupiah(uiState.player.totalMoneyEarned),
+                        onPlayAgain = viewModel::confirmNewGame,
+                        onContinueExploring = viewModel::dismissEndingDialog
+                    )
                 }
 
                 if (uiState.showNewGameDialog) {

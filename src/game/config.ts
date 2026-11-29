@@ -1,4 +1,12 @@
-import type { Item, JobDefinition, PlayerState, QuestDefinition, RecoveryActionDefinition } from './types';
+import type {
+  GoalDefinition,
+  Item,
+  JobDefinition,
+  PlayerState,
+  QuestDefinition,
+  RandomEventDefinition,
+  RecoveryActionDefinition,
+} from './types';
 
 export const GameConfig = {
   // Player starting values
@@ -19,9 +27,14 @@ export const GameConfig = {
   // Next day & recovery balance
   NEXT_DAY_ENERGY_RESTORE: 45,
   NEXT_DAY_HP_RESTORE: 25,
-  REAL_EVENT_CHANCE: 0.45,
-  FANTASY_EVENT_CHANCE: 0.35,
+  REAL_EVENT_CHANCE: 0.35,
+  FANTASY_EVENT_CHANCE: 0.25,
   MIN_HP_TO_QUEST: 15,
+
+  // Daily login streak balance
+  STREAK_THRESHOLD_DAYS: 5,
+  STREAK_ENERGY_BONUS: 5,
+  STREAK_COSMETIC_TITLE: 'Pengelana Setia',
 
   // Battle formula bounds
   MIN_WIN_CHANCE: 0.05,
@@ -31,9 +44,11 @@ export const GameConfig = {
   POTION_WIN_CHANCE_BONUS: 0.10,
   BOSS_BASE_DIFFICULTY: 37,
   BOSS_DIFFICULTY_PER_TIER: 25,
+  SUGGESTED_MIN_POWER_OFFSET: 10,
 
-  // History log cap
+  // History caps
   MAX_LOG_ENTRIES: 120,
+  MAX_BATTLE_HISTORY: 10,
 } as const;
 
 export const INITIAL_PLAYER: PlayerState = {
@@ -50,6 +65,16 @@ export const INITIAL_PLAYER: PlayerState = {
   mustRest: false,
   activePotionAttackBonus: 0,
   lastBossClearedTier: 0,
+  dailyStreak: 0,
+  lastActionDay: 0,
+  streakCosmeticUnlocked: false,
+  questsWon: 0,
+  totalMoneyEarned: 0,
+  activeGoalIndex: 0,
+  lastRealEventId: null,
+  lastFantasyEventId: null,
+  pendingEventId: null,
+  endingShown: false,
 };
 
 export const ITEMS: Item[] = [
@@ -71,6 +96,15 @@ export const ITEMS: Item[] = [
     power: 15,
     sellValue: 42_500,
     description: '+15 Serangan baja tempa',
+  },
+  {
+    id: 'wpn_eclipse_blade',
+    name: 'Pedang Gerhana Langka',
+    type: 'weapon',
+    price: 0,
+    power: 22,
+    sellValue: 110_000,
+    description: '+22 Serangan pusaka langka hadiah pencapaian',
   },
   {
     id: 'wpn_runic_blade',
@@ -178,6 +212,15 @@ export const ITEMS: Item[] = [
     description: 'Pecahan energi murni dari menara tua',
   },
   {
+    id: 'loot_ancient_tome',
+    name: 'Kitab Kuno Katakomba',
+    type: 'loot',
+    price: 0,
+    power: 0,
+    sellValue: 78_000,
+    description: 'Manuskrip sihir langka dari ruang bawah tanah',
+  },
+  {
     id: 'loot_bronze_relic',
     name: 'Relik Perunggu',
     type: 'loot',
@@ -205,6 +248,15 @@ export const ITEMS: Item[] = [
     description: 'Permata berdenyut penuh sihir purba',
   },
   {
+    id: 'loot_dragon_heart',
+    name: 'Jantung Naga Purba',
+    type: 'loot',
+    price: 0,
+    power: 0,
+    sellValue: 175_000,
+    description: 'Relik panas membara dari benteng naga kuno',
+  },
+  {
     id: 'loot_shadow_crown',
     name: 'Mahkota Raja Bayangan',
     type: 'loot',
@@ -224,6 +276,7 @@ export const JOBS: JobDefinition[] = [
     subtitle: 'Jaga kedai kopi sore hari',
     energyCost: 20,
     pay: 35_000,
+    unlockDay: 1,
   },
   {
     id: 'job_freelance',
@@ -231,6 +284,7 @@ export const JOBS: JobDefinition[] = [
     subtitle: 'Desain & olah data klien',
     energyCost: 35,
     pay: 70_000,
+    unlockDay: 1,
   },
   {
     id: 'job_overtime',
@@ -238,6 +292,23 @@ export const JOBS: JobDefinition[] = [
     subtitle: 'Selesaikan target proyek malam',
     energyCost: 50,
     pay: 115_000,
+    unlockDay: 1,
+  },
+  {
+    id: 'job_courier',
+    name: 'Kurir Ekspres',
+    subtitle: 'Antar paket cepat keliling kota',
+    energyCost: 55,
+    pay: 145_000,
+    unlockDay: 5,
+  },
+  {
+    id: 'job_tutor',
+    name: 'Mentor & Tutor Privat',
+    subtitle: 'Bimbing siswa persiapan ujian',
+    energyCost: 65,
+    pay: 210_000,
+    unlockDay: 10,
   },
 ];
 
@@ -266,9 +337,11 @@ export const QUESTS: QuestDefinition[] = [
     difficulty: 'EASY',
     name: 'Patroli Hutan Kabut',
     subtitle: 'Mudah · Hadapi gerombolan goblin kecil',
+    enemies: 'Gerombolan Goblin',
     energyCost: 15,
     baseDifficulty: 20,
     xpReward: 25,
+    unlockLevel: 1,
     minWinDamage: 5,
     maxWinDamage: 12,
     minLossDamage: 25,
@@ -280,9 +353,11 @@ export const QUESTS: QuestDefinition[] = [
     difficulty: 'NORMAL',
     name: 'Reruntuhan Menara Tua',
     subtitle: 'Normal · Penjaga golem & roh penunggu',
+    enemies: 'Golem Penjaga & Roh Penunggu',
     energyCost: 25,
     baseDifficulty: 32,
     xpReward: 55,
+    unlockLevel: 1,
     minWinDamage: 10,
     maxWinDamage: 20,
     minLossDamage: 35,
@@ -290,13 +365,31 @@ export const QUESTS: QuestDefinition[] = [
     lootPool: ['loot_mana_shard', 'loot_bronze_relic'],
   },
   {
+    id: 'quest_crypt',
+    difficulty: 'NORMAL',
+    name: 'Katakomba Abadi',
+    subtitle: 'Terbuka Lv 3 · Ksatria kerangka penjaga ruang bawah tanah',
+    enemies: 'Ksatria Kerangka & Liche',
+    energyCost: 30,
+    baseDifficulty: 36,
+    xpReward: 85,
+    unlockLevel: 3,
+    minWinDamage: 12,
+    maxWinDamage: 24,
+    minLossDamage: 40,
+    maxLossDamage: 55,
+    lootPool: ['loot_mana_shard', 'loot_ancient_tome'],
+  },
+  {
     id: 'quest_hard',
     difficulty: 'HARD',
     name: 'Ngarai Naga Bayangan',
     subtitle: 'Sulit · Wyvern buas penjaga jurang',
+    enemies: 'Wyvern Bayangan',
     energyCost: 35,
     baseDifficulty: 40,
     xpReward: 110,
+    unlockLevel: 1,
     minWinDamage: 16,
     maxWinDamage: 28,
     minLossDamage: 45,
@@ -304,13 +397,31 @@ export const QUESTS: QuestDefinition[] = [
     lootPool: ['loot_wyvern_scale', 'loot_soul_stone'],
   },
   {
+    id: 'quest_citadel',
+    difficulty: 'HARD',
+    name: 'Benteng Naga Kuno',
+    subtitle: 'Terbuka Lv 7 · Naga kuno & penjaga astral',
+    enemies: 'Naga Kuno & Penjaga Astral',
+    energyCost: 45,
+    baseDifficulty: 54,
+    xpReward: 170,
+    unlockLevel: 7,
+    minWinDamage: 18,
+    maxWinDamage: 32,
+    minLossDamage: 50,
+    maxLossDamage: 72,
+    lootPool: ['loot_soul_stone', 'loot_dragon_heart'],
+  },
+  {
     id: 'quest_boss',
     difficulty: 'BOSS',
     name: 'Takhta Raja Bayangan',
     subtitle: 'Bos · Terbuka tiap 5 level pahlawan',
+    enemies: 'Raja Bayangan',
     energyCost: 40,
     baseDifficulty: GameConfig.BOSS_BASE_DIFFICULTY,
     xpReward: 200,
+    unlockLevel: 5,
     minWinDamage: 22,
     maxWinDamage: 36,
     minLossDamage: 55,
@@ -318,3 +429,403 @@ export const QUESTS: QuestDefinition[] = [
     lootPool: ['loot_shadow_crown'],
   },
 ];
+
+export const RANDOM_EVENTS: RandomEventDefinition[] = [
+  // 8 Real World Events
+  {
+    id: 'rw_motorbike',
+    world: 'REAL',
+    title: 'Motor Mogok di Persimpangan',
+    text: 'Sepeda motormu tiba-tiba batuk dan mati di tengah jalan berangkat kerja.',
+    choices: [
+      {
+        id: 'pay_mechanic',
+        label: 'Masuk Bengkel Kilat',
+        tradeoffHint: 'Bayar Rp 25.000 · Hemat tenaga',
+        minMoneyCost: 25_000,
+        successText: 'Montir sigap memperbaiki busi motormu. Perjalanan lancar (-Rp 25.000).',
+        successEffect: { money: -25_000 },
+      },
+      {
+        id: 'push_self',
+        label: 'Dorong & Perbaiki Sendiri',
+        tradeoffHint: 'Gratis · -20 Energi',
+        successText: 'Motormu kembali menyala setelah didorong cukup jauh, namun badan pegal (-20 Energi).',
+        successEffect: { energy: -20 },
+      },
+    ],
+  },
+  {
+    id: 'rw_neighbor',
+    world: 'REAL',
+    title: 'Tetangga Minta Tolong',
+    text: 'Pak Budi sebelah rumah kewalahan mengangkat lemari kayu ke lantai atas.',
+    choices: [
+      {
+        id: 'help_neighbor',
+        label: 'Bantu Angkat Barang',
+        tradeoffHint: '-15 Energi · Dapat +Rp 30.000',
+        successText: 'Pak Budi berterima kasih dan memberimu uang lelah serta kue (+Rp 30.000, -15 Energi).',
+        successEffect: { energy: -15, money: 30_000 },
+      },
+      {
+        id: 'decline_politely',
+        label: 'Maafkan, Lagi Sibuk',
+        tradeoffHint: 'Aman · +5 Energi istirahat',
+        successText: 'Kamu beristirahat di rumah agar siap bekerja penuh hari ini (+5 Energi).',
+        successEffect: { energy: 5 },
+      },
+    ],
+  },
+  {
+    id: 'rw_flash_sale',
+    world: 'REAL',
+    title: 'Flash Sale Toko Sebelah',
+    text: 'Toko perlengkapan mengadakan obral kilat persediaan kesehatan pagi ini!',
+    choices: [
+      {
+        id: 'buy_bundle',
+        label: 'Borong Paket Promo',
+        tradeoffHint: 'Bayar Rp 22.000 · +1 Ramuan & +5 Energi',
+        minMoneyCost: 22_000,
+        successText: 'Berhasil membeli 1 Ramuan Penyembuh diskon plus kopi hangat (+1 Ramuan, +5 Energi, -Rp 22.000).',
+        successEffect: { money: -22_000, itemId: 'pot_healing', itemQty: 1, energy: 5 },
+      },
+      {
+        id: 'skip_sale',
+        label: 'Tahan Diri & Hemat',
+        tradeoffHint: 'Dompet aman · +Rp 5.000 sisa kembalian',
+        successText: 'Kamu memilih berhemat dan menemukan uang receh di laci (+Rp 5.000).',
+        successEffect: { money: 5_000 },
+      },
+    ],
+  },
+  {
+    id: 'rw_surprise_bonus',
+    world: 'REAL',
+    title: 'Peluang Bonus Kejutan',
+    text: 'Atasan menawarkan tugas kilat berhadiah bonus besar, tapi butuh fokus ekstra.',
+    choices: [
+      {
+        id: 'risk_bonus',
+        label: 'Ambil Target Berisiko',
+        tradeoffHint: '-15 Energi · Peluang 70% dapat +Rp 60.000',
+        chance: 0.7,
+        successText: 'Target tercapai sempurna! Bonus besar langsung cair (+Rp 60.000, -15 Energi).',
+        successEffect: { energy: -15, money: 60_000 },
+        failureText: 'Deadline meleset tipis, hanya dapat uang transport kecil (+Rp 10.000, -15 Energi).',
+        failureEffect: { energy: -15, money: 10_000 },
+      },
+      {
+        id: 'safe_bonus',
+        label: 'Pilih Apresiasi Standar',
+        tradeoffHint: 'Pasti aman · +Rp 20.000',
+        successText: 'Kamu menerima bonus standar tanpa kelelahan (+Rp 20.000).',
+        successEffect: { money: 20_000 },
+      },
+    ],
+  },
+  {
+    id: 'rw_bad_weather',
+    world: 'REAL',
+    title: 'Hujan Badai Pagi Hari',
+    text: 'Awan gelap menumpahkan hujan deras tepat saat kamu hendak beraktivitas.',
+    choices: [
+      {
+        id: 'order_ride',
+        label: 'Pesan Transportasi Online',
+        tradeoffHint: 'Bayar Rp 18.000 · Tetap bugar (+5 Energi)',
+        minMoneyCost: 18_000,
+        successText: 'Tiba dengan kering dan nyaman berkat jaket dan mobil hangat (-Rp 18.000, +5 Energi).',
+        successEffect: { money: -18_000, energy: 5 },
+      },
+      {
+        id: 'brave_rain',
+        label: 'Terobos Hujan Sendiri',
+        tradeoffHint: 'Gratis · -15 Energi & -8 HP',
+        successText: 'Basah kuyup diterjang angin dingin dan sedikit masuk angin (-15 Energi, -8 HP).',
+        successEffect: { energy: -15, hp: -8 },
+      },
+    ],
+  },
+  {
+    id: 'rw_old_friend',
+    world: 'REAL',
+    title: 'Teman Lama Mengajak Proyek',
+    text: 'Rekan kuliah lamamu menghubungi dan mengajak bertemu membahas peluang usaha.',
+    choices: [
+      {
+        id: 'treat_friend',
+        label: 'Traktir Kopi & Pitching',
+        tradeoffHint: 'Bayar Rp 20.000 · Peluang 65% +Rp 65.000',
+        minMoneyCost: 20_000,
+        chance: 0.65,
+        successText: 'Diskusi membuahkan kontrak kilat! Kamu langsung dibayar uang muka (+Rp 65.000, biaya kopi -Rp 20.000).',
+        successEffect: { money: 45_000 },
+        failureText: 'Obrolan seru tapi proyeknya batal. Setidaknya hubungan baik terjaga (-Rp 20.000, +5 Energi).',
+        failureEffect: { money: -20_000, energy: 5 },
+      },
+      {
+        id: 'chat_briefly',
+        label: 'Sapa Singkat Lewat Pesan',
+        tradeoffHint: 'Hemat biaya · +10 Energi semangat',
+        successText: 'Bertukar kabar singkat membuat harimu lebih bersemangat (+10 Energi).',
+        successEffect: { energy: 10 },
+      },
+    ],
+  },
+  {
+    id: 'rw_sudden_tax',
+    world: 'REAL',
+    title: 'Tagihan Administrasi Mendadak',
+    text: 'Surat pemberitahuan iuran lingkungan & pajak kendaraan baru saja tiba.',
+    choices: [
+      {
+        id: 'pay_tax_now',
+        label: 'Bayar Lunas Hari Ini',
+        tradeoffHint: 'Bayar Rp 25.000 · Bebas repot',
+        minMoneyCost: 25_000,
+        successText: 'Semua urusan administrasi beres tanpa antre (-Rp 25.000).',
+        successEffect: { money: -25_000 },
+      },
+      {
+        id: 'queue_waiver',
+        label: 'Urus Keringanan di Loket',
+        tradeoffHint: 'Tanpa biaya · -22 Energi antre',
+        successText: 'Setelah mengantre berjam-jam, kamu mendapat pembebasan biaya tahun ini (-22 Energi).',
+        successEffect: { energy: -22 },
+      },
+    ],
+  },
+  {
+    id: 'rw_attic_find',
+    world: 'REAL',
+    title: 'Peti Tua di Gudang',
+    text: 'Saat merapikan kamar, kamu menemukan jam saku tua berdebu peninggalan keluarga.',
+    choices: [
+      {
+        id: 'polish_appraise',
+        label: 'Bersihkan & Taksir Kolektor',
+        tradeoffHint: '-12 Energi · Peluang 70% laku +Rp 55.000',
+        chance: 0.7,
+        successText: 'Kolektor terpikat kemilaunya dan membayar mahal! (+Rp 55.000, -12 Energi).',
+        successEffect: { energy: -12, money: 55_000 },
+        failureText: 'Ternyata hanya barang tiruan, laku murah di pasar loak (+Rp 10.000, -12 Energi).',
+        failureEffect: { energy: -12, money: 10_000 },
+      },
+      {
+        id: 'sell_as_is',
+        label: 'Jual Cepat Apa Adanya',
+        tradeoffHint: 'Tanpa repot · Pasti +Rp 18.000',
+        successText: 'Laku cepat di lapak barang bekas terdekat (+Rp 18.000).',
+        successEffect: { money: 18_000 },
+      },
+    ],
+  },
+
+  // 6 Fantasy World Events
+  {
+    id: 'fw_wandering_merchant',
+    world: 'FANTASY',
+    title: 'Pedagang Keliling Misterius',
+    text: 'Kereta kayu bercahaya ungu melintas di jalur hutan sambil menawarkan ramuan langka.',
+    choices: [
+      {
+        id: 'buy_elixir',
+        label: 'Beli Eliksir Rahasia',
+        tradeoffHint: 'Bayar Rp 25.000 · Dapat Eliksir Kekuatan + 15 XP',
+        minMoneyCost: 25_000,
+        successText: 'Pedagang tersenyum dan menyerahkan 1 Eliksir Kekuatan serta peta kuno (-Rp 25.000, +15 XP).',
+        successEffect: { money: -25_000, itemId: 'pot_fury', itemQty: 1, xp: 15 },
+      },
+      {
+        id: 'share_campfire',
+        label: 'Berbagi Cerita di Api Unggun',
+        tradeoffHint: 'Gratis · Pulihkan +15 HP & +10 Energi',
+        successText: 'Sup hangat pedagang memulihkan staminamu sebelum melanjutkan perjalanan (+15 HP, +10 Energi).',
+        successEffect: { hp: 15, energy: 10 },
+      },
+    ],
+  },
+  {
+    id: 'fw_ambush',
+    world: 'FANTASY',
+    title: 'Penyergapan di Balik Kabut',
+    text: 'Sekelompok perampok bayangan mengepungmu saat kamu keluar dari area misi!',
+    choices: [
+      {
+        id: 'counter_attack',
+        label: 'Balas Serang Mereka',
+        tradeoffHint: '-12 HP · Peluang 65% rampas +30 XP & Taring Goblin',
+        chance: 0.65,
+        successText: 'Serangan balikmu berhasil memukul mundur penyergap! (+30 XP, 1x Taring Goblin, -12 HP).',
+        successEffect: { hp: -12, xp: 30, itemId: 'loot_goblin_fang', itemQty: 1 },
+        failureText: 'Pertarungan sengit membuatmu terluka sebelum mereka kabur (-22 HP, +10 XP).',
+        failureEffect: { hp: -22, xp: 10 },
+      },
+      {
+        id: 'smoke_escape',
+        label: 'Lari Menuju Terang',
+        tradeoffHint: 'Hindari luka · -15 Energi',
+        successText: 'Kamu berhasil lolos dari sergapan tanpa luka berarti, walau napas terengah (-15 Energi).',
+        successEffect: { energy: -15 },
+      },
+    ],
+  },
+  {
+    id: 'fw_treasure_chest',
+    world: 'FANTASY',
+    title: 'Peti Harta Terkunci Sihir',
+    text: 'Sebuah peti berukir rune berkilau di antara puing batu, disegel perangkap kuno.',
+    choices: [
+      {
+        id: 'force_lock',
+        label: 'Bongkar Segel Paksa',
+        tradeoffHint: '-10 Energi · Peluang 65% dapat Relik Perunggu & +25 XP',
+        chance: 0.65,
+        successText: 'Segel terbuka! Kamu menemukan Relik Perunggu utuh dan catatan petualang (+25 XP, 1x Relik Perunggu, -10 Energi).',
+        successEffect: { energy: -10, xp: 25, itemId: 'loot_bronze_relic', itemQty: 1 },
+        failureText: 'Jarum perangkap meletus dari lubang kunci (-15 HP, -10 Energi).',
+        failureEffect: { energy: -10, hp: -15 },
+      },
+      {
+        id: 'take_outer_coins',
+        label: 'Ambil Koin di Sekitar Peti',
+        tradeoffHint: 'Aman tanpa risiko · +Rp 18.000',
+        successText: 'Kamu mengumpulkan kepingan perak yang tercecer di luar peti (+Rp 18.000).',
+        successEffect: { money: 18_000 },
+      },
+    ],
+  },
+  {
+    id: 'fw_wounded_traveler',
+    world: 'FANTASY',
+    title: 'Pengelana yang Terluka',
+    text: 'Seorang ksatria pengembara terduduk lemah bersandar di akar pohon tua.',
+    choices: [
+      {
+        id: 'tend_wounds',
+        label: 'Rawat Lukanya dengan Telaten',
+        tradeoffHint: '-12 Energi · +25 XP & hadiah 1 Ramuan Penyembuh',
+        successText: 'Ia berterima kasih dan memberimu ramuan cadangan serta teknik bertarung (+25 XP, 1x Ramuan Penyembuh, -12 Energi).',
+        successEffect: { energy: -12, xp: 25, itemId: 'pot_healing', itemQty: 1 },
+      },
+      {
+        id: 'share_supplies',
+        label: 'Berikan Sedikit Bekal Uang',
+        tradeoffHint: 'Bayar Rp 15.000 · +30 XP kehormatan',
+        minMoneyCost: 15_000,
+        successText: 'Ksatria itu memberkati perjalananmu dengan wawasan bertarung (+30 XP, -Rp 15.000).',
+        successEffect: { money: -15_000, xp: 30 },
+      },
+    ],
+  },
+  {
+    id: 'fw_cursed_shrine',
+    world: 'FANTASY',
+    title: 'Kuil Terkutuk di Persimpangan',
+    text: 'Altar batu memancarkan energi gelap yang menggoda, menjanjikan kekuatan instan.',
+    choices: [
+      {
+        id: 'offer_blood',
+        label: 'Terima Berkah Gelap',
+        tradeoffHint: '-18 HP · Peluang 60% dapat +45 XP & Kristal Mana',
+        chance: 0.6,
+        successText: 'Energi kuil mengalir deras dan mengkristal di tanganmu (+45 XP, 1x Kristal Mana Retak, -18 HP).',
+        successEffect: { hp: -18, xp: 45, itemId: 'loot_mana_shard', itemQty: 1 },
+        failureText: 'Kutukan berbalik menyengat tubuhmu tanpa hasil (-22 HP).',
+        failureEffect: { hp: -22 },
+      },
+      {
+        id: 'purify_altar',
+        label: 'Bersihkan Altar dari Jauh',
+        tradeoffHint: '-10 Energi · Pasti +18 XP',
+        successText: 'Kabut hitam mereda dengan tenang, memberimu ketenangan batin (+18 XP, -10 Energi).',
+        successEffect: { energy: -10, xp: 18 },
+      },
+    ],
+  },
+  {
+    id: 'fw_rival_adventurer',
+    world: 'FANTASY',
+    title: 'Tantangan Petualang Saingan',
+    text: 'Seorang pemburu bayaran menantangmu beradu ketangkasan demi taruhan kehormatan.',
+    choices: [
+      {
+        id: 'accept_duel',
+        label: 'Terima Duel Latihan',
+        tradeoffHint: '-15 Energi · Peluang 55% menang +40 XP & +Rp 35.000',
+        chance: 0.55,
+        successText: 'Kamu memenangkan duel dengan telak! Sainganmu membayar taruhan (+40 XP, +Rp 35.000, -15 Energi).',
+        successEffect: { energy: -15, xp: 40, money: 35_000 },
+        failureText: 'Serangannya terlalu cepat, kamu tergores ringan namun tetap mendapat pengalaman (-15 Energi, -10 HP, +15 XP).',
+        failureEffect: { energy: -15, hp: -10, xp: 15 },
+      },
+      {
+        id: 'trade_intel',
+        label: 'Tukar Informasi Jalur Monster',
+        tradeoffHint: 'Tanpa risiko · +15 XP & +10 HP pulih',
+        successText: 'Kalian bertukar peta persembunyian monster dan beristirahat sejenak (+15 XP, +10 HP).',
+        successEffect: { xp: 15, hp: 10 },
+      },
+    ],
+  },
+];
+
+export const RANDOM_EVENT_MAP: Record<string, RandomEventDefinition> = Object.fromEntries(
+  RANDOM_EVENTS.map((ev) => [ev.id, ev])
+);
+
+export const GOALS: GoalDefinition[] = [
+  {
+    id: 'goal_first_weapon',
+    title: 'Bekal Senjata Pertama',
+    description: 'Beli dan miliki senjata pertamamu di toko Dunia Nyata.',
+    type: 'FIRST_WEAPON',
+    target: 1,
+    reward: { label: '+Rp 20.000', money: 20_000 },
+  },
+  {
+    id: 'goal_win_5_quests',
+    title: 'Penjelajah Pemula',
+    description: 'Menangkan total 5 misi di Dunia Pedang & Sihir.',
+    type: 'WIN_QUESTS',
+    target: 5,
+    reward: { label: '1x Ramuan Penyembuh', itemId: 'pot_healing', itemQty: 1 },
+  },
+  {
+    id: 'goal_save_300k',
+    title: 'Tabungan Mantap',
+    description: 'Kumpulkan saldo tabungan hingga Rp 300.000.',
+    type: 'SAVE_MONEY',
+    target: 300_000,
+    reward: { label: '1x Eliksir Kekuatan', itemId: 'pot_fury', itemQty: 1 },
+  },
+  {
+    id: 'goal_hero_level_5',
+    title: 'Pahlawan Level 5',
+    description: 'Latih pahlawan hingga mencapai Level 5 untuk membuka misi Bos.',
+    type: 'HERO_LEVEL',
+    target: 5,
+    reward: { label: 'Pedang Gerhana Langka (+22 ATK)', itemId: 'wpn_eclipse_blade', itemQty: 1 },
+  },
+  {
+    id: 'goal_survive_14_days',
+    title: 'Bertahan 14 Hari',
+    description: 'Jalani kehidupan Dua Dunia hingga mencapai Hari ke-14.',
+    type: 'SURVIVE_DAYS',
+    target: 14,
+    reward: { label: '+Rp 75.000', money: 75_000 },
+  },
+  {
+    id: 'goal_defeat_boss',
+    title: 'Taklukkan Takhta Raja Bayangan',
+    description: 'Kalahkan Bos pertama "Takhta Raja Bayangan" di tab Fantasi.',
+    type: 'DEFEAT_BOSS',
+    target: 1,
+    reward: { label: '+Rp 250.000 & Tamat', money: 250_000 },
+    isFinal: true,
+  },
+];
+
+export const QUEST_MAP: Record<string, QuestDefinition> = Object.fromEntries(QUESTS.map((q) => [q.id, q]));

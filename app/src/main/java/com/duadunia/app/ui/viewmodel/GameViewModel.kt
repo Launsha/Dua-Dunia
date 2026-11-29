@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duadunia.app.data.local.DuaDuniaDatabase
+import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
 import com.duadunia.app.data.model.ItemEntity
@@ -30,10 +31,12 @@ data class GameUiState(
     val itemsById: Map<String, ItemEntity> = emptyMap(),
     val inventory: List<InventoryEntity> = emptyList(),
     val logs: List<GameLogEntity> = emptyList(),
+    val battleHistory: List<BattleHistoryEntity> = emptyList(),
     val lastBattleReport: BattleReport? = null,
     val feedbackMessage: String? = null,
     val feedbackIsError: Boolean = false,
-    val showNewGameDialog: Boolean = false
+    val showNewGameDialog: Boolean = false,
+    val showEndingDialog: Boolean = false
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,14 +47,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val lastBattleReport = MutableStateFlow<BattleReport?>(null)
     private val feedback = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val showNewGameDialog = MutableStateFlow(false)
+    private val showEndingDialog = MutableStateFlow(false)
 
     private val baseDataFlow = combine(
         repository.playerFlow,
         repository.itemsFlow,
         repository.inventoryFlow,
-        repository.logsFlow
-    ) { player, items, inventory, logs ->
-        DataSnapshot(player, items, inventory, logs)
+        repository.logsFlow,
+        repository.battleHistoryFlow
+    ) { player, items, inventory, logs, battles ->
+        DataSnapshot(player, items, inventory, logs, battles)
+    }
+
+    private val modalStateFlow = combine(
+        showNewGameDialog,
+        showEndingDialog
+    ) { newGameDlg, endingDlg ->
+        newGameDlg to endingDlg
     }
 
     val uiState: StateFlow<GameUiState> = combine(
@@ -59,8 +71,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         activeTab,
         lastBattleReport,
         feedback,
-        showNewGameDialog
-    ) { data, tab, report, fb, dialog ->
+        modalStateFlow
+    ) { data, tab, report, fb, modals ->
         GameUiState(
             isReady = data.player != null,
             activeTab = tab,
@@ -68,10 +80,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             itemsById = data.items.associateBy { it.id },
             inventory = data.inventory,
             logs = data.logs,
+            battleHistory = data.battleHistory,
             lastBattleReport = report,
             feedbackMessage = fb?.first,
             feedbackIsError = fb?.second ?: false,
-            showNewGameDialog = dialog
+            showNewGameDialog = modals.first,
+            showEndingDialog = modals.second
         )
     }.stateIn(
         scope = viewModelScope,
@@ -101,26 +115,31 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         showNewGameDialog.value = false
     }
 
+    fun dismissEndingDialog() {
+        showEndingDialog.value = false
+    }
+
     fun confirmNewGame() {
         viewModelScope.launch {
             repository.resetNewGame()
             lastBattleReport.value = null
             showNewGameDialog.value = false
+            showEndingDialog.value = false
             activeTab.value = MainTab.REAL
             feedback.value = "Permainan baru dimulai dari Hari ke-1." to false
         }
     }
 
     fun performJob(jobId: String) = executeMutation { state ->
-        engine.performJob(state.player, state.inventoryMap(), jobId)
+        engine.performJob(state.player, state.inventoryMap(), state.itemsById, jobId)
     }
 
     fun performRecovery(actionId: String) = executeMutation { state ->
-        engine.performRecovery(state.player, state.inventoryMap(), actionId)
+        engine.performRecovery(state.player, state.inventoryMap(), state.itemsById, actionId)
     }
 
     fun advanceDay() = executeMutation { state ->
-        engine.advanceDay(state.player, state.inventoryMap())
+        engine.advanceDay(state.player, state.inventoryMap(), state.itemsById)
     }
 
     fun buyItem(itemId: String) = executeMutation { state ->
@@ -143,6 +162,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.runQuest(state.player, state.inventoryMap(), state.itemsById, questId)
     }
 
+    fun resolveRandomEvent(choiceId: String) = executeMutation { state ->
+        engine.resolveRandomEvent(state.player, state.inventoryMap(), state.itemsById, choiceId)
+    }
+
     private fun executeMutation(block: (GameUiState) -> EngineMutation) {
         val current = uiState.value
         if (!current.isReady) return
@@ -157,7 +180,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             if (mutation.battleReport != null) {
                 lastBattleReport.value = mutation.battleReport
             }
-            feedback.value = mutation.message to false
+            if (mutation.endingTriggered) {
+                showEndingDialog.value = true
+            }
+            val extras = buildList {
+                addAll(mutation.unlockToasts)
+                if (mutation.completedGoalTitles.isNotEmpty()) {
+                    add("Tujuan tercapai: ${mutation.completedGoalTitles.joinToString(", ")}!")
+                }
+            }
+            val finalMsg = if (extras.isNotEmpty()) {
+                "${mutation.message} • ${extras.joinToString(" • ")}"
+            } else {
+                mutation.message
+            }
+            feedback.value = finalMsg to false
         }
     }
 
@@ -169,6 +206,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val player: PlayerEntity?,
         val items: List<ItemEntity>,
         val inventory: List<InventoryEntity>,
-        val logs: List<GameLogEntity>
+        val logs: List<GameLogEntity>,
+        val battleHistory: List<BattleHistoryEntity>
     )
 }

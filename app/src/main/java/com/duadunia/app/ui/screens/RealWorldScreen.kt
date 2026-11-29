@@ -11,15 +11,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,9 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.GameCatalog
+import com.duadunia.app.config.GameConfig
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.ui.components.EmptyStateCard
@@ -106,6 +112,67 @@ fun RealWorldScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Hari Berikutnya", style = MaterialTheme.typography.titleMedium, color = DuaDuniaColors.Background)
                     }
+
+                    // Daily Login Streak
+                    val streak = uiState.player.dailyStreak
+                    val actedToday = uiState.player.lastActionDay == uiState.player.day
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalFireDepartment,
+                                        contentDescription = null,
+                                        tint = DuaDuniaColors.RealWorldAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Runtun: $streak/${GameConfig.STREAK_THRESHOLD_DAYS} Hari",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        uiState.player.streakCosmeticUnlocked ->
+                                            "${GameConfig.STREAK_COSMETIC_TITLE} • +${GameConfig.STREAK_ENERGY_BONUS} Energi/hari"
+                                        actedToday -> "Aksi hari ini tercatat"
+                                        else -> "Min. 1 aksi hari ini"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.player.streakCosmeticUnlocked) {
+                                        DuaDuniaColors.RealWorldAccent
+                                    } else {
+                                        DuaDuniaColors.TextSecondary
+                                    }
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (streak.toFloat() / GameConfig.STREAK_THRESHOLD_DAYS).coerceIn(0f, 1f) },
+                                color = DuaDuniaColors.RealWorldAccent,
+                                trackColor = DuaDuniaColors.Surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -120,7 +187,9 @@ fun RealWorldScreen(
         }
 
         items(GameCatalog.jobs, key = { it.id }) { job ->
+            val isUnlocked = uiState.player.day >= job.unlockDay
             val canAffordEnergy = uiState.player.energy >= job.energyCost
+            val enabled = isUnlocked && canAffordEnergy
             Surface(
                 color = DuaDuniaColors.Surface,
                 shape = RoundedCornerShape(16.dp),
@@ -133,7 +202,20 @@ fun RealWorldScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(text = job.name, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(text = job.name, style = MaterialTheme.typography.titleMedium)
+                            if (!isUnlocked) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Terkunci",
+                                    tint = DuaDuniaColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         Text(text = job.subtitle, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
                         Text(
                             text = "+${engine.formatRupiah(job.pay)} • -${job.energyCost} Energi",
@@ -144,13 +226,19 @@ fun RealWorldScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     PressScaleButton(
                         onClick = { onJob(job.id) },
-                        enabled = canAffordEnergy,
+                        enabled = enabled,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = DuaDuniaColors.SurfaceVariant,
                             contentColor = DuaDuniaColors.TextPrimary
                         )
                     ) {
-                        Text(if (canAffordEnergy) "Kerjakan" else "Kurang")
+                        Text(
+                            when {
+                                !isUnlocked -> "Hari ${job.unlockDay}"
+                                canAffordEnergy -> "Kerjakan"
+                                else -> "Kurang"
+                            }
+                        )
                     }
                 }
             }

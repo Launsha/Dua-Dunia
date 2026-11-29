@@ -2,15 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BottomNav } from './components/BottomNav';
 import { ConfirmNewGameModal } from './components/ConfirmNewGameModal';
+import { EndingModal } from './components/EndingModal';
 import { FantasyView } from './components/FantasyView';
 import { HeroSidebar } from './components/HeroSidebar';
 import { InventoryView } from './components/InventoryView';
 import { LogView } from './components/LogView';
+import { RandomEventModal } from './components/RandomEventModal';
 import { RealWorldView } from './components/RealWorldView';
 import { TitleScreen } from './components/TitleScreen';
 import { TopStatusBar } from './components/TopStatusBar';
 import { soundFx } from './game/audio';
-import { createInitialSaveData, GameEngine } from './game/engine';
+import { RANDOM_EVENT_MAP } from './game/config';
+import { createInitialSaveData, GameEngine, hydrateSaveData } from './game/engine';
 import type { ActionResult, GameSaveData, GameTab } from './game/types';
 
 const STORAGE_KEY = 'duadunia_save_v1';
@@ -24,9 +27,9 @@ function loadSavedGame(): { save: GameSaveData; hasExisting: boolean } {
     if (!raw) {
       return { save: createInitialSaveData(), hasExisting: false };
     }
-    const parsed = JSON.parse(raw) as GameSaveData;
+    const parsed = JSON.parse(raw) as Partial<GameSaveData>;
     if (parsed && parsed.player && Array.isArray(parsed.inventory) && Array.isArray(parsed.logs)) {
-      return { save: parsed, hasExisting: true };
+      return { save: hydrateSaveData(parsed), hasExisting: true };
     }
   } catch {
     // Ignore corrupted storage
@@ -50,7 +53,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<GameTab>('REAL');
   const [muted, setMuted] = useState(false);
   const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
+  const [endingOpen, setEndingOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const pendingEvent = save.player.pendingEventId
+    ? RANDOM_EVENT_MAP[save.player.pendingEventId] ?? null
+    : null;
 
   // Sync body state attribute
   useEffect(() => {
@@ -68,17 +76,30 @@ export default function App() {
     }
   }, [save, screen]);
 
-  // Clear feedback toast after 3.5s
+  // Clear feedback toast after 4.2s
   useEffect(() => {
     if (!feedback) return;
-    const timer = window.setTimeout(() => setFeedback(null), 3500);
+    const timer = window.setTimeout(() => setFeedback(null), 4200);
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
   const applyAction = useCallback((result: ActionResult, soundType: 'coin' | 'rest' | 'day' | 'battle' | 'click') => {
     if (result.ok) {
       setSave(result.state);
-      setFeedback({ text: result.message, isError: false });
+      const extras: string[] = [];
+      if (result.unlockToasts && result.unlockToasts.length > 0) {
+        extras.push(...result.unlockToasts);
+      }
+      if (result.completedGoalTitles && result.completedGoalTitles.length > 0) {
+        extras.push(`Tujuan tercapai: ${result.completedGoalTitles.join(', ')}!`);
+      }
+      const combinedMessage = extras.length > 0 ? `${result.message} • ${extras.join(' • ')}` : result.message;
+      setFeedback({ text: combinedMessage, isError: false });
+
+      if (result.endingTriggered) {
+        setEndingOpen(true);
+      }
+
       if (soundType === 'coin') soundFx.playCoin();
       else if (soundType === 'rest') soundFx.playRest();
       else if (soundType === 'day') soundFx.playDayAdvance();
@@ -122,7 +143,7 @@ export default function App() {
 
   // Keyboard shortcuts during gameplay
   useEffect(() => {
-    if (screen !== 'playing' || confirmNewGameOpen) return;
+    if (screen !== 'playing' || confirmNewGameOpen || endingOpen || Boolean(pendingEvent)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === '1') setActiveTab('REAL');
@@ -134,13 +155,14 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, confirmNewGameOpen, handleAdvanceDay, handleToggleMute]);
+  }, [screen, confirmNewGameOpen, endingOpen, pendingEvent, handleAdvanceDay, handleToggleMute]);
 
   const handleConfirmNewGame = () => {
     const fresh = createInitialSaveData();
     setSave(fresh);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
     setConfirmNewGameOpen(false);
+    setEndingOpen(false);
     setActiveTab('REAL');
     setFeedback({ text: 'Permainan baru dimulai dari Hari ke-1.', isError: false });
     soundFx.playDayAdvance();
@@ -241,7 +263,7 @@ export default function App() {
 
                 {activeTab === 'LOG' && (
                   <LogView
-                    logs={save.logs}
+                    save={save}
                     onRequestNewGame={() => setConfirmNewGameOpen(true)}
                   />
                 )}
@@ -260,6 +282,21 @@ export default function App() {
           setActiveTab(tab);
         }}
         inventoryCount={totalInventoryItems}
+      />
+
+      <RandomEventModal
+        event={pendingEvent}
+        playerMoney={save.player.money}
+        onSelectChoice={(choiceId) => applyAction(GameEngine.resolveRandomEvent(save, choiceId), 'click')}
+      />
+
+      <EndingModal
+        open={endingOpen && !pendingEvent}
+        totalDays={save.player.day}
+        questsWon={save.player.questsWon}
+        totalMoneyEarned={save.player.totalMoneyEarned}
+        onPlayAgain={handleConfirmNewGame}
+        onContinueExploring={() => setEndingOpen(false)}
       />
 
       <ConfirmNewGameModal

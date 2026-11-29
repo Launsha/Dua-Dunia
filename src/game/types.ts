@@ -20,6 +20,16 @@ export interface PlayerState {
   mustRest: boolean;
   activePotionAttackBonus: number;
   lastBossClearedTier: number;
+  dailyStreak: number;
+  lastActionDay: number;
+  streakCosmeticUnlocked: boolean;
+  questsWon: number;
+  totalMoneyEarned: number;
+  activeGoalIndex: number;
+  lastRealEventId: string | null;
+  lastFantasyEventId: string | null;
+  pendingEventId: string | null;
+  endingShown: boolean;
 }
 
 export interface Item {
@@ -51,6 +61,7 @@ export interface JobDefinition {
   subtitle: string;
   energyCost: number;
   pay: number;
+  unlockDay: number;
 }
 
 export interface RecoveryActionDefinition {
@@ -67,9 +78,11 @@ export interface QuestDefinition {
   difficulty: QuestDifficulty;
   name: string;
   subtitle: string;
+  enemies: string;
   energyCost: number;
   baseDifficulty: number;
   xpReward: number;
+  unlockLevel: number;
   minLossDamage: number;
   maxLossDamage: number;
   minWinDamage: number;
@@ -77,8 +90,65 @@ export interface QuestDefinition {
   lootPool: string[];
 }
 
+export interface RandomEventEffect {
+  money?: number;
+  energy?: number;
+  hp?: number;
+  xp?: number;
+  itemId?: string;
+  itemQty?: number;
+}
+
+export interface RandomEventChoice {
+  id: string;
+  label: string;
+  tradeoffHint: string;
+  chance?: number;
+  minMoneyCost?: number;
+  successText: string;
+  successEffect: RandomEventEffect;
+  failureText?: string;
+  failureEffect?: RandomEventEffect;
+}
+
+export interface RandomEventDefinition {
+  id: string;
+  world: WorldType;
+  title: string;
+  text: string;
+  choices: [RandomEventChoice, RandomEventChoice];
+}
+
+export type GoalType =
+  | 'FIRST_WEAPON'
+  | 'WIN_QUESTS'
+  | 'SAVE_MONEY'
+  | 'SURVIVE_DAYS'
+  | 'HERO_LEVEL'
+  | 'DEFEAT_BOSS';
+
+export interface GoalReward {
+  label: string;
+  money?: number;
+  itemId?: string;
+  itemQty?: number;
+}
+
+export interface GoalDefinition {
+  id: string;
+  title: string;
+  description: string;
+  type: GoalType;
+  target: number;
+  reward: GoalReward;
+  isFinal?: boolean;
+}
+
 export interface BattleReport {
+  id?: string;
+  day?: number;
   questName: string;
+  enemies: string;
   difficulty: QuestDifficulty;
   won: boolean;
   heroPower: number;
@@ -90,6 +160,7 @@ export interface BattleReport {
   newLevel: number;
   lootDropped: Item | null;
   bonusLoot: Item | null;
+  lootSummary: string;
   fantasyEventText: string | null;
   timestamp: number;
 }
@@ -99,6 +170,7 @@ export interface GameSaveData {
   inventory: InventoryEntry[];
   logs: GameLog[];
   lastBattleReport: BattleReport | null;
+  battleHistory: BattleReport[];
 }
 
 export interface ActionResult {
@@ -107,4 +179,8 @@ export interface ActionResult {
   ok: boolean;
   battleReport?: BattleReport;
   eventTriggered?: string | null;
+  pendingEvent?: RandomEventDefinition | null;
+  unlockToasts?: string[];
+  completedGoalTitles?: string[];
+  endingTriggered?: boolean;
 }

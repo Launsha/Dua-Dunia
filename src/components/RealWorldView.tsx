@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Briefcase, Coffee, Moon, ShoppingBag, Sparkles, Sun, Tag } from 'lucide-react';
-import { ITEMS, ITEM_MAP, JOBS, RECOVERY_ACTIONS } from '../game/config';
+import { Award, Briefcase, Coffee, Flame, Lock, Moon, ShoppingBag, Sparkles, Sun, Tag } from 'lucide-react';
+import { GameConfig, ITEMS, ITEM_MAP, JOBS, RECOVERY_ACTIONS } from '../game/config';
 import { formatRupiah } from '../game/engine';
 import type { GameSaveData, ItemType } from '../game/types';
 
@@ -26,37 +26,79 @@ export function RealWorldView({
   const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
   const { player, inventory } = save;
 
-  const shopItems = ITEMS.filter((item) => item.type === shopCategory);
+  const shopItems = ITEMS.filter((item) => item.type === shopCategory && item.price > 0);
   const lootEntries = inventory
     .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
     .filter((pair) => pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0);
 
   const ownedCount = (id: string) => inventory.find((e) => e.itemId === id)?.quantity ?? 0;
 
+  const streakPct = Math.min(100, Math.round((player.dailyStreak / GameConfig.STREAK_THRESHOLD_DAYS) * 100));
+  const actedToday = player.lastActionDay === player.day;
+
   return (
     <div className="space-y-6">
       {/* Section Header + Next Day Primary CTA */}
-      <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-[11px] font-medium text-[#f59e0b] tracking-wide">
-            Dunia Nyata · Hari ke-{player.day}
-          </p>
-          <h1 className="font-['Fraunces',Georgia,serif] text-xl sm:text-2xl font-semibold text-[#f3f1ec]">
-            Kehidupan Sehari-hari
-          </h1>
-          <p className="text-sm text-[#a8a49c]">
-            Cari penghasilan, jaga energi, dan beli perlengkapan untuk pahlawanmu.
-          </p>
+      <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[11px] font-medium text-[#f59e0b] tracking-wide">
+              Dunia Nyata · Hari ke-{player.day}
+            </p>
+            <h1 className="font-['Fraunces',Georgia,serif] text-xl sm:text-2xl font-semibold text-[#f3f1ec]">
+              Kehidupan Sehari-hari
+            </h1>
+            <p className="text-sm text-[#a8a49c]">
+              Cari penghasilan, jaga energi, dan beli perlengkapan untuk pahlawanmu.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onAdvanceDay}
+            className="press-scale min-h-[48px] px-5 py-3 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] font-semibold text-sm flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+          >
+            <Sun className="w-4 h-4" aria-hidden="true" />
+            <span>Hari Berikutnya</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onAdvanceDay}
-          className="press-scale min-h-[48px] px-5 py-3 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] font-semibold text-sm flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
-        >
-          <Sun className="w-4 h-4" aria-hidden="true" />
-          <span>Hari Berikutnya</span>
-        </button>
+        {/* Daily Login Streak */}
+        <div className="rounded-xl bg-[#0f0f14] border border-white/[0.06] p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-[#f3f1ec] tabular-nums">
+              <Flame className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>
+                Runtun Harian: {player.dailyStreak}/{GameConfig.STREAK_THRESHOLD_DAYS} Hari
+              </span>
+            </span>
+            <span className="text-[11px] text-[#a8a49c]">
+              {player.streakCosmeticUnlocked ? (
+                <span className="inline-flex items-center gap-1 text-[#f59e0b] font-medium">
+                  <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{GameConfig.STREAK_COSMETIC_TITLE} · +{GameConfig.STREAK_ENERGY_BONUS} Energi/hari</span>
+                </span>
+              ) : actedToday ? (
+                'Aksi hari ini tercatat · lanjutkan besok'
+              ) : (
+                'Lakukan min. 1 aksi hari ini'
+              )}
+            </span>
+          </div>
+          <div
+            className="h-1.5 rounded-full bg-[#1a1a24] overflow-hidden"
+            role="progressbar"
+            aria-label="Progres runtun harian"
+            aria-valuenow={Math.min(player.dailyStreak, GameConfig.STREAK_THRESHOLD_DAYS)}
+            aria-valuemin={0}
+            aria-valuemax={GameConfig.STREAK_THRESHOLD_DAYS}
+          >
+            <div
+              className="h-full rounded-full bg-[#f59e0b] transition-[width] duration-200"
+              style={{ width: `${streakPct}%` }}
+            />
+          </div>
+        </div>
       </section>
 
       {/* Jobs */}
@@ -71,14 +113,19 @@ export function RealWorldView({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {JOBS.map((job) => {
+            const isUnlocked = player.day >= job.unlockDay;
             const canAffordEnergy = player.energy >= job.energyCost;
+            const enabled = isUnlocked && canAffordEnergy;
             return (
               <div
                 key={job.id}
                 className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-1.5">
-                  <h3 className="text-base font-semibold text-[#f3f1ec]">{job.name}</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-semibold text-[#f3f1ec]">{job.name}</h3>
+                    {!isUnlocked && <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />}
+                  </div>
                   <p className="text-sm text-[#a8a49c]">{job.subtitle}</p>
                   <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
                     +{formatRupiah(job.pay)} · -{job.energyCost} Energi
@@ -87,11 +134,15 @@ export function RealWorldView({
 
                 <button
                   type="button"
-                  disabled={!canAffordEnergy}
+                  disabled={!enabled}
                   onClick={() => onJob(job.id)}
-                  className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
+                  className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
                 >
-                  {canAffordEnergy ? 'Kerjakan' : 'Energi Kurang'}
+                  {!isUnlocked
+                    ? `Buka Hari ke-${job.unlockDay}`
+                    : canAffordEnergy
+                      ? 'Kerjakan'
+                      : 'Energi Kurang'}
                 </button>
               </div>
             );

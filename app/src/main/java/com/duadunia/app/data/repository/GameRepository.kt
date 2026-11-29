@@ -2,6 +2,7 @@ package com.duadunia.app.data.repository
 
 import androidx.room.withTransaction
 import com.duadunia.app.data.local.DuaDuniaDatabase
+import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
 import com.duadunia.app.data.model.ItemEntity
@@ -17,10 +18,12 @@ class GameRepository(private val db: DuaDuniaDatabase) {
     val itemsFlow: Flow<List<ItemEntity>> = dao.observeItems()
     val inventoryFlow: Flow<List<InventoryEntity>> = dao.observeInventory()
     val logsFlow: Flow<List<GameLogEntity>> = dao.observeLogs()
+    val battleHistoryFlow: Flow<List<BattleHistoryEntity>> = dao.observeRecentBattles()
 
     suspend fun ensureInitialized() {
         db.withTransaction {
-            if (dao.getAllItems().isEmpty()) {
+            val existingItems = dao.getAllItems()
+            if (existingItems.size < SeedItems.all.size) {
                 dao.upsertItems(SeedItems.all)
             }
             if (dao.getPlayer() == null) {
@@ -65,6 +68,10 @@ class GameRepository(private val db: DuaDuniaDatabase) {
                     )
                 )
             }
+
+            mutation.battleRecord?.let { record ->
+                dao.insertBattle(record)
+            }
         }
     }
 
@@ -72,6 +79,7 @@ class GameRepository(private val db: DuaDuniaDatabase) {
         db.withTransaction {
             dao.clearInventory()
             dao.clearLogs()
+            dao.clearBattles()
             dao.upsertItems(SeedItems.all)
             dao.upsertPlayer(PlayerEntity())
             dao.upsertInventory(InventoryEntity("pot_healing", 1))

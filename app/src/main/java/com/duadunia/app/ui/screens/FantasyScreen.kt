@@ -7,25 +7,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,11 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.GameConfig
+import com.duadunia.app.config.QuestDefinition
 import com.duadunia.app.config.QuestDifficulty
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.viewmodel.GameUiState
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Composable
@@ -57,6 +70,53 @@ fun FantasyScreen(
     val healCount = remember(uiState.inventory) {
         uiState.inventory.find { it.itemId == "pot_healing" }?.quantity ?: 0
     }
+    var selectedInfoQuest by remember { mutableStateOf<QuestDefinition?>(null) }
+
+    selectedInfoQuest?.let { infoQuest ->
+        val targetDiff = engine.getQuestTargetDifficulty(infoQuest, player)
+        val minSuggested = engine.getQuestSuggestedMinPower(infoQuest, player)
+        val deficit = max(0, minSuggested - heroPower)
+        AlertDialog(
+            onDismissRequest = { selectedInfoQuest = null },
+            containerColor = DuaDuniaColors.Surface,
+            title = {
+                Text(
+                    text = "Info Misi: ${infoQuest.name}",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Musuh: ${infoQuest.enemies}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DuaDuniaColors.TextSecondary
+                    )
+                    Text(
+                        text = "Kekuatan minimum disarankan: $minSuggested (peluang menang >= 50%; ideal $targetDiff untuk 75%).",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = if (deficit > 0) {
+                            "Kekuatanmu saat ini $heroPower (butuh +$deficit lagi untuk batas minimum)."
+                        } else {
+                            "Kekuatanmu saat ini $heroPower (memenuhi syarat minimum)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (deficit > 0) DuaDuniaColors.RealWorldAccent else DuaDuniaColors.FantasyAccent
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { selectedInfoQuest = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Tutup", color = DuaDuniaColors.FantasyAccent)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -68,7 +128,14 @@ fun FantasyScreen(
             Surface(
                 color = DuaDuniaColors.Surface,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, DuaDuniaColors.FantasyAccent.copy(alpha = 0.3f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (player.streakCosmeticUnlocked) {
+                        DuaDuniaColors.RealWorldAccent.copy(alpha = 0.55f)
+                    } else {
+                        DuaDuniaColors.FantasyAccent.copy(alpha = 0.3f)
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -77,12 +144,30 @@ fun FantasyScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "Dunia Pedang & Sihir • Level ${player.heroLevel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DuaDuniaColors.FantasyAccent
-                            )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Dunia Pedang & Sihir • Level ${player.heroLevel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.FantasyAccent
+                                )
+                                if (player.streakCosmeticUnlocked) {
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEvents,
+                                        contentDescription = GameConfig.STREAK_COSMETIC_TITLE,
+                                        tint = DuaDuniaColors.RealWorldAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = GameConfig.STREAK_COSMETIC_TITLE,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.RealWorldAccent
+                                    )
+                                }
+                            }
                             Text(text = "Ekspedisi Pahlawan", style = MaterialTheme.typography.titleMedium)
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -211,7 +296,7 @@ fun FantasyScreen(
                                 )
                             }
                             Text(
-                                text = "Kerusakan -${report.damageTaken} HP • +${report.xpGained} XP • Jarahan: ${report.lootDropped?.name ?: "Tidak ada"}",
+                                text = "Kerusakan -${report.damageTaken} HP • +${report.xpGained} XP • Jarahan: ${report.lootSummary}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DuaDuniaColors.TextSecondary
                             )
@@ -242,11 +327,12 @@ fun FantasyScreen(
         items(GameCatalog.quests, key = { it.id }) { quest ->
             val isBoss = quest.difficulty == QuestDifficulty.BOSS
             val bossUnlocked = !isBoss || bossTier > 0
+            val levelUnlocked = if (isBoss) bossUnlocked else player.heroLevel >= quest.unlockLevel
             val targetDiff = engine.getQuestTargetDifficulty(quest, player)
             val hasPotionBonus = player.activePotionAttackBonus > 0
             val winChance = (engine.calculateWinChance(heroPower, targetDiff, hasPotionBonus) * 100).roundToInt()
             val hasEnergy = player.energy >= quest.energyCost
-            val enabled = bossUnlocked && hasEnergy && !isInjured
+            val enabled = levelUnlocked && hasEnergy && !isInjured
 
             Surface(
                 color = DuaDuniaColors.Surface,
@@ -257,18 +343,48 @@ fun FantasyScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isBoss && bossTier > 0) "${quest.name} (Tier $bossTier)" else quest.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Peluang $winChance%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DuaDuniaColors.FantasyAccent
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!levelUnlocked && !isBoss) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Terkunci",
+                                    tint = DuaDuniaColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isBoss && bossTier > 0) "${quest.name} (Tier $bossTier)" else quest.name,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Peluang $winChance%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            IconButton(
+                                onClick = { selectedInfoQuest = quest },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Info kekuatan minimum ${quest.name}",
+                                    tint = DuaDuniaColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                     Text(text = quest.subtitle, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
                     Text(
@@ -290,7 +406,8 @@ fun FantasyScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             when {
-                                !bossUnlocked -> "Buka di Level ${(player.lastBossClearedTier + 1) * 5}"
+                                isBoss && !bossUnlocked -> "Buka di Level ${(player.lastBossClearedTier + 1) * 5}"
+                                !levelUnlocked -> "Buka di Level ${quest.unlockLevel}"
                                 isInjured -> "Butuh Istirahat"
                                 !hasEnergy -> "Energi Kurang"
                                 else -> "Mulai Misi"

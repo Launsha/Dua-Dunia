@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -33,6 +36,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
+import com.duadunia.app.config.RandomEventDefinition
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -305,6 +311,207 @@ fun NewGameConfirmationDialog(
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
                 Text("Batal", color = DuaDuniaColors.TextPrimary)
+            }
+        }
+    )
+}
+
+@Composable
+fun RandomEventDialog(
+    event: RandomEventDefinition,
+    playerMoney: Int,
+    formatRupiah: (Int) -> String,
+    onSelectChoice: (String) -> Unit
+) {
+    val isFantasy = event.world == "FANTASY"
+    val accent = if (isFantasy) DuaDuniaColors.FantasyAccent else DuaDuniaColors.RealWorldAccent
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        containerColor = DuaDuniaColors.Surface,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFantasy) Icons.Default.AutoAwesome else Icons.Default.WbSunny,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isFantasy) "Kejadian Acak • Fantasi" else "Kejadian Acak • Dunia Nyata",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent
+                    )
+                }
+                Text(
+                    text = event.title,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = event.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DuaDuniaColors.TextSecondary
+                )
+                event.choices.forEach { choice ->
+                    val lacksMoney = choice.minMoneyCost != null && playerMoney < choice.minMoneyCost
+                    val chancePct = choice.chance?.takeIf { it < 1.0 }?.let { (it * 100).roundToInt() }
+
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (lacksMoney) DuaDuniaColors.BorderSubtle else accent.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            onClick = { onSelectChoice(choice.id) },
+                            enabled = !lacksMoney,
+                            contentPadding = PaddingValues(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = choice.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (lacksMoney) DuaDuniaColors.TextSecondary else DuaDuniaColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (chancePct != null) {
+                                        Text(
+                                            text = "Peluang $chancePct%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accent
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (lacksMoney && choice.minMoneyCost != null) {
+                                        "Butuh ${formatRupiah(choice.minMoneyCost)} (uang tidak cukup)"
+                                    } else {
+                                        choice.tradeoffHint
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+fun EndingDialog(
+    totalDays: Int,
+    questsWon: Int,
+    totalMoneyEarnedFormatted: String,
+    onPlayAgain: () -> Unit,
+    onContinueExploring: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onContinueExploring,
+        containerColor = DuaDuniaColors.Surface,
+        title = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EmojiEvents,
+                    contentDescription = null,
+                    tint = DuaDuniaColors.RealWorldAccent,
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    text = "Tujuan Akhir Tercapai",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DuaDuniaColors.FantasyAccent
+                )
+                Text(
+                    text = "Penjaga Dua Dunia",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Raja Bayangan telah tumbang! Keseimbangan antara kehidupan sehari-hari dan alam pedang & sihir kini terjaga.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DuaDuniaColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Surface(
+                    color = DuaDuniaColors.Background,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Hari", style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                            Text("$totalDays Hari", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Misi Dimenangkan", style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                            Text("$questsWon Misi", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Penghasilan", style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                            Text(totalMoneyEarnedFormatted, style = MaterialTheme.typography.titleMedium, color = DuaDuniaColors.RealWorldAccent)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onPlayAgain,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DuaDuniaColors.RealWorldAccent,
+                    contentColor = DuaDuniaColors.Background
+                ),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Main Lagi")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onContinueExploring,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Lanjut Jelajahi", color = DuaDuniaColors.TextPrimary)
             }
         }
     )
