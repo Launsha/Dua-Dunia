@@ -1,0 +1,288 @@
+import { useState } from 'react';
+import { Briefcase, Coffee, Moon, ShoppingBag, Sparkles, Sun, Tag } from 'lucide-react';
+import { ITEMS, ITEM_MAP, JOBS, RECOVERY_ACTIONS } from '../game/config';
+import { formatRupiah } from '../game/engine';
+import type { GameSaveData, ItemType } from '../game/types';
+
+interface RealWorldViewProps {
+  save: GameSaveData;
+  onJob: (jobId: string) => void;
+  onRecovery: (actionId: 'EAT' | 'REST') => void;
+  onAdvanceDay: () => void;
+  onBuyItem: (itemId: string) => void;
+  onSellItem: (itemId: string, sellAll: boolean) => void;
+}
+
+type ShopCategory = 'weapon' | 'armor' | 'potion';
+
+export function RealWorldView({
+  save,
+  onJob,
+  onRecovery,
+  onAdvanceDay,
+  onBuyItem,
+  onSellItem,
+}: RealWorldViewProps) {
+  const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
+  const { player, inventory } = save;
+
+  const shopItems = ITEMS.filter((item) => item.type === shopCategory);
+  const lootEntries = inventory
+    .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
+    .filter((pair) => pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0);
+
+  const ownedCount = (id: string) => inventory.find((e) => e.itemId === id)?.quantity ?? 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Section Header + Next Day Primary CTA */}
+      <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-[#f59e0b] tracking-wide">
+            Dunia Nyata · Hari ke-{player.day}
+          </p>
+          <h1 className="font-['Fraunces',Georgia,serif] text-xl sm:text-2xl font-semibold text-[#f3f1ec]">
+            Kehidupan Sehari-hari
+          </h1>
+          <p className="text-sm text-[#a8a49c]">
+            Cari penghasilan, jaga energi, dan beli perlengkapan untuk pahlawanmu.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onAdvanceDay}
+          className="press-scale min-h-[48px] px-5 py-3 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] font-semibold text-sm flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+        >
+          <Sun className="w-4 h-4" aria-hidden="true" />
+          <span>Hari Berikutnya</span>
+        </button>
+      </section>
+
+      {/* Jobs */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+            <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+            <span>Pekerjaan Harian</span>
+          </h2>
+          <span className="text-xs text-[#9e9a91] tabular-nums">Energi tersisa: {player.energy}</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {JOBS.map((job) => {
+            const canAffordEnergy = player.energy >= job.energyCost;
+            return (
+              <div
+                key={job.id}
+                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-semibold text-[#f3f1ec]">{job.name}</h3>
+                  <p className="text-sm text-[#a8a49c]">{job.subtitle}</p>
+                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
+                    +{formatRupiah(job.pay)} · -{job.energyCost} Energi
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canAffordEnergy}
+                  onClick={() => onJob(job.id)}
+                  className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  {canAffordEnergy ? 'Kerjakan' : 'Energi Kurang'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Recovery Actions */}
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+          <Coffee className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+          <span>Pemulihan Tenaga &amp; Luka</span>
+        </h2>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {RECOVERY_ACTIONS.map((action) => {
+            const canAfford = player.money >= action.moneyCost;
+            const Icon = action.id === 'EAT' ? Coffee : Moon;
+            return (
+              <div
+                key={action.id}
+                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/12 text-[#f59e0b] flex items-center justify-center shrink-0 mt-0.5">
+                    <Icon className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <h3 className="text-base font-semibold text-[#f3f1ec]">{action.name}</h3>
+                    <p className="text-sm text-[#a8a49c]">{action.subtitle}</p>
+                    <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                      +{action.energyRestore} Energi · +{action.hpRestore} HP ·{' '}
+                      <span className="whitespace-nowrap">
+                        {action.moneyCost > 0 ? formatRupiah(action.moneyCost) : 'Gratis'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canAfford}
+                  onClick={() => onRecovery(action.id)}
+                  className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 text-sm font-semibold text-[#f3f1ec] shrink-0 whitespace-nowrap"
+                >
+                  {action.id === 'EAT' ? 'Makan' : 'Istirahat'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Sell Loot Bridge (Fantasy -> Real World Money) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+            <Tag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+            <span>Jual Jarahan Fantasi</span>
+          </h2>
+          <span className="text-xs text-[#9e9a91]">Tukar hasil misi menjadi uang</span>
+        </div>
+
+        {lootEntries.length === 0 ? (
+          <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-6 text-center space-y-2">
+            <Sparkles className="w-6 h-6 text-[#8e8a82] mx-auto" aria-hidden="true" />
+            <p className="text-sm text-[#a8a49c]">
+              Belum ada jarahan untuk dijual. Selesaikan misi di tab Fantasi untuk mendapat barang berharga.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {lootEntries.map(({ entry, item }) => (
+              <div
+                key={item.id}
+                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <h3 className="text-base font-semibold text-[#f3f1ec]">
+                    {item.name}{' '}
+                    <span className="text-sm font-mono text-[#f59e0b] tabular-nums">×{entry.quantity}</span>
+                  </h3>
+                  <p className="text-sm text-[#a8a49c]">{item.description}</p>
+                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                    Nilai jual: {formatRupiah(item.sellValue)} / buah
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onSellItem(item.id, false)}
+                    className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold text-[#f3f1ec] whitespace-nowrap"
+                  >
+                    Jual 1
+                  </button>
+                  {entry.quantity > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onSellItem(item.id, true)}
+                      className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#f59e0b]/15 hover:bg-[#f59e0b] text-[#f59e0b] hover:text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+                    >
+                      Jual Semua
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Shop */}
+      <section className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+            <span>Toko Perlengkapan Pahlawan</span>
+          </h2>
+
+          {/* Interactive category filter buttons */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
+            {(
+              [
+                { id: 'weapon', label: 'Senjata' },
+                { id: 'armor', label: 'Zirah' },
+                { id: 'potion', label: 'Ramuan' },
+              ] as Array<{ id: ShopCategory; label: string }>
+            ).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setShopCategory(cat.id)}
+                className={`press-scale min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  shopCategory === cat.id
+                    ? 'bg-[#f59e0b] text-[#0f0f14]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {shopItems.map((item) => {
+            const canBuy = player.money >= item.price;
+            const owned = ownedCount(item.id);
+            const statLabel = formatItemPower(item.type, item.power);
+
+            return (
+              <div
+                key={item.id}
+                className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{item.name}</h3>
+                    {owned > 0 && (
+                      <span className="text-xs text-[#9e9a91] tabular-nums shrink-0">
+                        Dimiliki: {owned}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-[#a8a49c]">{item.description}</p>
+                  <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
+                    {statLabel} · {formatRupiah(item.price)}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canBuy}
+                  onClick={() => onBuyItem(item.id)}
+                  className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold shrink-0 whitespace-nowrap"
+                >
+                  Beli
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function formatItemPower(type: ItemType, power: number): string {
+  if (type === 'weapon') return `+${power} Serangan`;
+  if (type === 'armor') return `+${power} Pertahanan`;
+  if (type === 'potion') return `Efek +${power}`;
+  return '';
+}

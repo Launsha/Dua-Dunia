@@ -1,0 +1,111 @@
+import { Heart, Shield, Sword } from 'lucide-react';
+import { getEquippedArmor, getEquippedWeapon, getHeroPower, getMaxHp } from '../game/engine';
+import type { GameSaveData } from '../game/types';
+
+interface HeroSidebarProps {
+  save: GameSaveData;
+}
+
+export function HeroSidebar({ save }: HeroSidebarProps) {
+  const { player, logs } = save;
+  const maxHp = getMaxHp(player.heroLevel);
+  const heroPower = getHeroPower(player);
+  const weapon = getEquippedWeapon(player);
+  const armor = getEquippedArmor(player);
+  const recentLogs = logs.slice(0, 5);
+
+  return (
+    <aside className="hidden lg:flex flex-col gap-4 sticky top-20 self-start">
+      {/* Cozy Hero Ledger Card */}
+      <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] overflow-hidden">
+        <div className="relative h-44 bg-[#0f0f14]">
+          <img
+            src="/src/assets/images/hero_diary_portrait_1795957504381.jpg"
+            alt="Potret pengelana Dua Dunia"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-top"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: 'linear-gradient(180deg, transparent 40%, rgba(26,26,36,0.98) 100%)',
+            }}
+          />
+          <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between">
+            <div>
+              <p className="text-[11px] font-medium text-[#f59e0b]">Pengelana Dua Alam</p>
+              <h2 className="font-['Fraunces',Georgia,serif] text-lg font-semibold text-[#f3f1ec]">
+                Pahlawan Lv {player.heroLevel}
+              </h2>
+            </div>
+            <span className="text-xs font-mono tabular-nums text-[#a78bfa]">
+              Kekuatan {heroPower}
+            </span>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-3 text-sm">
+          <div className="grid grid-cols-3 gap-2 text-center font-mono tabular-nums">
+            <div className="rounded-xl bg-[#0f0f14] p-2">
+              <div className="text-[11px] text-[#8e8a82] flex items-center justify-center gap-1">
+                <Heart className="w-3 h-3 text-[#ef4444]" aria-hidden="true" />
+                <span>HP</span>
+              </div>
+              <div className="text-sm font-semibold text-[#f3f1ec]">
+                {player.hp}/{maxHp}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#0f0f14] p-2">
+              <div className="text-[11px] text-[#8e8a82] flex items-center justify-center gap-1">
+                <Sword className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />
+                <span>ATK</span>
+              </div>
+              <div className="text-sm font-semibold text-[#f3f1ec]">
+                {player.attack + (weapon?.power ?? 0)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#0f0f14] p-2">
+              <div className="text-[11px] text-[#8e8a82] flex items-center justify-center gap-1">
+                <Shield className="w-3 h-3 text-[#8b5cf6]" aria-hidden="true" />
+                <span>DEF</span>
+              </div>
+              <div className="text-sm font-semibold text-[#f3f1ec]">
+                {player.defense + (armor?.power ?? 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1 text-xs text-[#a8a49c] pt-1 border-t border-white/[0.06]">
+            <div className="flex justify-between gap-2">
+              <span>Senjata</span>
+              <span className="text-[#f3f1ec] font-medium truncate">
+                {weapon ? weapon.name : 'Kosong'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Zirah</span>
+              <span className="text-[#f3f1ec] font-medium truncate">
+                {armor ? armor.name : 'Kosong'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Diary Feed */}
+      <div className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 space-y-3">
+        <h3 className="text-sm font-semibold text-[#f3f1ec]">Catatan Terbaru</h3>
+        <ul className="space-y-2.5">
+          {recentLogs.map((log) => (
+            <li key={log.id} className="text-xs leading-relaxed border-b border-white/[0.05] pb-2 last:border-b-0 last:pb-0">
+              <div className="text-[11px] font-medium tabular-nums mb-0.5" style={{ color: log.world === 'FANTASY' ? '#a78bfa' : '#f59e0b' }}>
+                {log.world === 'FANTASY' ? 'Fantasi' : 'Dunia Nyata'} · Hari {log.day}
+              </div>
+              <p className="text-[#cbc6bc]">{log.text}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}

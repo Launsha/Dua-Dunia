@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { BottomNav } from './components/BottomNav';
+import { ConfirmNewGameModal } from './components/ConfirmNewGameModal';
+import { FantasyView } from './components/FantasyView';
+import { HeroSidebar } from './components/HeroSidebar';
+import { InventoryView } from './components/InventoryView';
+import { LogView } from './components/LogView';
+import { RealWorldView } from './components/RealWorldView';
+import { TitleScreen } from './components/TitleScreen';
+import { TopStatusBar } from './components/TopStatusBar';
+import { soundFx } from './game/audio';
+import { createInitialSaveData, GameEngine } from './game/engine';
+import type { ActionResult, GameSaveData, GameTab } from './game/types';
+
+const STORAGE_KEY = 'duadunia_save_v1';
+
+function loadSavedGame(): { save: GameSaveData; hasExisting: boolean } {
+  if (typeof window === 'undefined') {
+    return { save: createInitialSaveData(), hasExisting: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return { save: createInitialSaveData(), hasExisting: false };
+    }
+    const parsed = JSON.parse(raw) as GameSaveData;
+    if (parsed && parsed.player && Array.isArray(parsed.inventory) && Array.isArray(parsed.logs)) {
+      return { save: parsed, hasExisting: true };
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return { save: createInitialSaveData(), hasExisting: false };
+}
+
+export default function App() {
+  const [initial] = useState(() => loadSavedGame());
+  const [save, setSave] = useState<GameSaveData>(initial.save);
+  const [hasSavedProgress, setHasSavedProgress] = useState<boolean>(initial.hasExisting);
+  const [screen, setScreen] = useState<'title' | 'playing'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') {
+        return 'playing';
+      }
+    }
+    return 'title';
+  });
+  const [activeTab, setActiveTab] = useState<GameTab>('REAL');
+  const [muted, setMuted] = useState(false);
+  const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+
+  // Sync body state attribute
+  useEffect(() => {
+    document.body.dataset.state = screen;
+  }, [screen]);
+
+  // Auto-save whenever state updates in playing mode
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+      setHasSavedProgress(true);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [save, screen]);
+
+  // Clear feedback toast after 3.5s
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  const applyAction = useCallback((result: ActionResult, soundType: 'coin' | 'rest' | 'day' | 'battle' | 'click') => {
+    if (result.ok) {
+      setSave(result.state);
+      setFeedback({ text: result.message, isError: false });
+      if (soundType === 'coin') soundFx.playCoin();
+      else if (soundType === 'rest') soundFx.playRest();
+      else if (soundType === 'day') soundFx.playDayAdvance();
+      else if (soundType === 'battle') {
+        if (result.battleReport?.won) soundFx.playBattleWin();
+        else soundFx.playBattleLose();
+      } else {
+        soundFx.playClick();
+      }
+    } else {
+      setFeedback({ text: result.message, isError: true });
+      soundFx.playBattleLose();
+    }
+  }, []);
+
+  const handleStart = useCallback((reset: boolean) => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    if (reset) {
+      const fresh = createInitialSaveData();
+      setSave(fresh);
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      setHasSavedProgress(true);
+    }
+    soundFx.playClick();
+    setScreen('playing');
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      soundFx.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleAdvanceDay = useCallback(() => {
+    applyAction(GameEngine.advanceDay(save), 'day');
+  }, [applyAction, save]);
+
+  // Keyboard shortcuts during gameplay
+  useEffect(() => {
+    if (screen !== 'playing' || confirmNewGameOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === '1') setActiveTab('REAL');
+      else if (e.key === '2') setActiveTab('FANTASY');
+      else if (e.key === '3') setActiveTab('INVENTORY');
+      else if (e.key === '4') setActiveTab('LOG');
+      else if (e.key === 'n' || e.key === 'N') handleAdvanceDay();
+      else if (e.key === 'm' || e.key === 'M') handleToggleMute();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, confirmNewGameOpen, handleAdvanceDay, handleToggleMute]);
+
+  const handleConfirmNewGame = () => {
+    const fresh = createInitialSaveData();
+    setSave(fresh);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+    setConfirmNewGameOpen(false);
+    setActiveTab('REAL');
+    setFeedback({ text: 'Permainan baru dimulai dari Hari ke-1.', isError: false });
+    soundFx.playDayAdvance();
+  };
+
+  if (screen === 'title') {
+    return (
+      <TitleScreen
+        hasSavedProgress={hasSavedProgress}
+        savedDay={save.player.day}
+        savedLevel={save.player.heroLevel}
+        onStart={handleStart}
+      />
+    );
+  }
+
+  const totalInventoryItems = save.inventory.reduce((sum, entry) => sum + entry.quantity, 0);
+
+  return (
+    <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] flex flex-col">
+      <TopStatusBar
+        day={save.player.day}
+        energy={save.player.energy}
+        money={save.player.money}
+        activeTab={activeTab}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onRequestNewGame={() => setConfirmNewGameOpen(true)}
+      />
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-5 pb-24">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
+          <div className="min-w-0 space-y-4">
+            {/* Inline Action Feedback Banner */}
+            <AnimatePresence mode="wait">
+              {feedback && (
+                <motion.div
+                  key={feedback.text}
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16 }}
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded-xl px-4 py-2.5 text-sm border ${
+                    feedback.isError
+                      ? 'bg-[#ef4444]/12 border-[#ef4444]/40 text-[#fecaca]'
+                      : activeTab === 'FANTASY'
+                        ? 'bg-[#8b5cf6]/12 border-[#8b5cf6]/35 text-[#e9d5ff]'
+                        : 'bg-[#f59e0b]/12 border-[#f59e0b]/35 text-[#fef3c7]'
+                  }`}
+                >
+                  {feedback.text}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Tab Views */}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15 }}
+              >
+                {activeTab === 'REAL' && (
+                  <RealWorldView
+                    save={save}
+                    onJob={(jobId) => applyAction(GameEngine.performJob(save, jobId), 'coin')}
+                    onRecovery={(actionId) => applyAction(GameEngine.performRecovery(save, actionId), 'rest')}
+                    onAdvanceDay={handleAdvanceDay}
+                    onBuyItem={(itemId) => applyAction(GameEngine.buyItem(save, itemId), 'coin')}
+                    onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
+                  />
+                )}
+
+                {activeTab === 'FANTASY' && (
+                  <FantasyView
+                    save={save}
+                    onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
+                    onGoToRest={() => {
+                      soundFx.playClick();
+                      setActiveTab('REAL');
+                    }}
+                    onQuickHeal={() => applyAction(GameEngine.usePotion(save, 'pot_healing'), 'rest')}
+                  />
+                )}
+
+                {activeTab === 'INVENTORY' && (
+                  <InventoryView
+                    save={save}
+                    onEquipItem={(itemId) => applyAction(GameEngine.equipItem(save, itemId), 'click')}
+                    onUsePotion={(itemId) => applyAction(GameEngine.usePotion(save, itemId), 'rest')}
+                    onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
+                  />
+                )}
+
+                {activeTab === 'LOG' && (
+                  <LogView
+                    logs={save.logs}
+                    onRequestNewGame={() => setConfirmNewGameOpen(true)}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          <HeroSidebar save={save} />
+        </div>
+      </main>
+
+      <BottomNav
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          soundFx.playClick();
+          setActiveTab(tab);
+        }}
+        inventoryCount={totalInventoryItems}
+      />
+
+      <ConfirmNewGameModal
+        open={confirmNewGameOpen}
+        onConfirm={handleConfirmNewGame}
+        onCancel={() => setConfirmNewGameOpen(false)}
+      />
+    </div>
+  );
+}

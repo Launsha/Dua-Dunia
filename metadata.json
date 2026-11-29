@@ -1,0 +1,6 @@
+{
+  "name": "Dua Dunia",
+  "description": "Game simulasi kehidupan offline yang menghubungkan Dunia Nyata dan Dunia Pedang & Sihir.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
