@@ -1,5 +1,7 @@
 export type WorldType = 'REAL' | 'FANTASY';
 
+export type ItemRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC';
+
 export type ItemType =
   | 'weapon'
   | 'armor'
@@ -24,7 +26,13 @@ export type ItemEffectType =
   | 'FOCUS_WIN'
   | 'SHIELD_SURVIVE'
   | 'TREASURE_LOOT'
-  | 'FOOD_ENERGY';
+  | 'FOOD_ENERGY'
+  | 'ANTIDOTE_CURE'
+  | 'STRENGTH_TONIC'
+  | 'LUCKY_CHARM'
+  | 'REPAIR_KIT'
+  | 'TELEPORT_SCROLL'
+  | 'MAP_FRAGMENT';
 
 export type QuestDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'ELITE' | 'BOSS';
 
@@ -33,6 +41,20 @@ export type EnemyType = 'GOBLIN' | 'BEAST' | 'UNDEAD' | 'GOLEM' | 'DRAGON';
 export type SkillId = 'fitness' | 'cooking' | 'crafting' | 'negotiation';
 
 export type GameTab = 'REAL' | 'FANTASY' | 'INVENTORY' | 'LOG';
+
+export type HomeTierId = 'tent' | 'cottage' | 'house' | 'manor';
+
+export type RoomId = 'bedroom' | 'kitchen' | 'study' | 'storage' | 'garden';
+
+export type WallThemeId = 'warm_wood' | 'twilight_stone' | 'aether_violet' | 'royal_gold';
+
+export type BusinessId = 'tavern' | 'blacksmith' | 'herb_shop' | 'caravan' | 'farm';
+
+export type WeatherType = 'CLEAR' | 'RAIN' | 'FOG';
+
+export type TimeOfDay = 'DAY' | 'NIGHT';
+
+export type LocationEventType = 'SHRINE' | 'CAVE' | 'VILLAGE' | 'CAMP' | 'RUIN' | 'HIDDEN';
 
 export interface SkillProgress {
   level: number;
@@ -64,6 +86,151 @@ export interface DungeonRunState {
   lastFloorText: string;
 }
 
+export interface HomeState {
+  tier: HomeTierId | null;
+  customName: string;
+  wallTheme: WallThemeId;
+  favoriteDecorId: string | null;
+  rooms: Record<RoomId, number>;
+  placedFurnitureIds: string[];
+  upkeepPaidDay: number;
+  upkeepUnpaid: boolean;
+}
+
+export interface OwnedBusinessState {
+  id: BusinessId;
+  level: number;
+  customName: string;
+  specialtyId: string;
+  hasManager: boolean;
+}
+
+export interface DailyIncomeSummary {
+  day: number;
+  grossBusinessIncome: number;
+  businessUpkeep: number;
+  netBusinessIncome: number;
+  bankInterest: number;
+  homeUpkeepCharged: number;
+  gardenHerbsGained: number;
+  businessBreakdown: Array<{
+    id: BusinessId;
+    name: string;
+    gross: number;
+    upkeep: number;
+    net: number;
+  }>;
+}
+
+export interface QuickTaskState {
+  id: string;
+  title: string;
+  description: string;
+  type: 'COOK_MEAL' | 'WORK_JOB' | 'TRAIN_SKILL' | 'CHAT_FRIEND';
+  targetCount: number;
+  currentCount: number;
+  rewardMoney: number;
+  rewardEnergy: number;
+  rewardSkillXp: number;
+  claimed: boolean;
+}
+
+export interface HomeTierDefinition {
+  id: HomeTierId;
+  name: string;
+  subtitle: string;
+  price: number;
+  weeklyUpkeep: number;
+  unlockLevel: number;
+  maxRoomLevel: number;
+  furnitureSlots: number;
+}
+
+export interface RoomDefinition {
+  id: RoomId;
+  name: string;
+  subtitle: string;
+  bonusPerLevelLabel: string;
+  baseCost: number;
+  maxLevel: number;
+}
+
+export interface FurnitureDefinition {
+  id: string;
+  name: string;
+  roomId: RoomId;
+  price: number;
+  comfortPoints: number;
+  description: string;
+}
+
+export interface WallThemeDefinition {
+  id: WallThemeId;
+  name: string;
+  accentHex: string;
+  surfaceTintHex: string;
+}
+
+export interface BusinessSpecialtyDefinition {
+  id: string;
+  name: string;
+  description: string;
+  incomeMultiplier: number;
+  bonusText: string;
+}
+
+export interface BusinessDefinition {
+  id: BusinessId;
+  name: string;
+  subtitle: string;
+  buildCost: number;
+  baseDailyIncome: number;
+  baseDailyUpkeep: number;
+  managerCost: number;
+  perkLabel: string;
+  specialties: [BusinessSpecialtyDefinition, BusinessSpecialtyDefinition];
+}
+
+export interface ItemSetDefinition {
+  id: string;
+  name: string;
+  pieceIds: string[];
+  twoPieceLabel: string;
+  threePieceLabel: string;
+  twoPieceBonus: { attack?: number; defense?: number; maxHp?: number; winPct?: number; lootPct?: number };
+  threePieceBonus: { attack?: number; defense?: number; maxHp?: number; winPct?: number; lootPct?: number };
+}
+
+export interface FriendDefinition {
+  id: 'cook' | 'smith' | 'merchant';
+  name: string;
+  role: string;
+  chatEnergyCost: number;
+  perkSummary: string;
+}
+
+export interface RegionLocationDefinition {
+  id: string;
+  name: string;
+  type: LocationEventType;
+  description: string;
+  energyCost: number;
+  isHidden?: boolean;
+}
+
+export interface CompanionDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  price: number;
+  bonusLabel: string;
+  attackBonus: number;
+  winPctBonus: number;
+  xpPctBonus: number;
+  lootPctBonus: number;
+  damageReduction: number;
+}
+
 export interface PlayerState {
   day: number;
   energy: number;
@@ -80,10 +247,14 @@ export interface PlayerState {
   armorUpgrade: number;
   mustRest: boolean;
   activePotionAttackBonus: number;
+  strengthTonicBonus: number;
+  luckyCharmActive: boolean;
+  teleportScrollActive: boolean;
   shieldScrollActive: boolean;
   treasureScrollActive: boolean;
   mealWinBonusPct: number;
   mealHpBuff: number;
+  mealBuffQuestsRemaining: number;
   libraryXpBonusPct: number;
   lastBossClearedTier: number;
   lastCompletedQuestId: string | null;
@@ -100,17 +271,41 @@ export interface PlayerState {
   skills: Record<SkillId, SkillProgress>;
   regionProgress: Record<string, number>;
   regionBossCleared: Record<string, boolean>;
+  regionReputation: Record<string, number>;
+  regionRepMilestonesClaimed: Record<string, boolean>;
+  revealedHiddenRegions: Record<string, boolean>;
+  visitedLocations: Record<string, boolean>;
   bestiary: Record<EnemyType, number>;
   bestiaryMilestones: Record<string, boolean>;
   bountyDay: number;
   bounties: DailyBountyState[];
   dungeon: DungeonRunState;
+  // Fantasy Life & Expansions
+  home: HomeState;
+  businesses: OwnedBusinessState[];
+  lastDailyIncomeSummary: DailyIncomeSummary | null;
+  bankBalance: number;
+  weekendActionClaimedDay: number;
+  friends: Record<'cook' | 'smith' | 'merchant', number>;
+  friendLastChatDay: Record<'cook' | 'smith' | 'merchant', number>;
+  quickTaskDay: number;
+  quickTasks: QuickTaskState[];
+  weather: WeatherType;
+  timeOfDay: TimeOfDay;
+  ownedCompanionIds: string[];
+  activeCompanionId: string | null;
+  trainerBoostCount: number;
+  completedQuestIds: Record<string, boolean>;
+  dailyQuestsCompletedDay: number;
+  dailyQuestsCompletedIds: string[];
 }
 
 export interface Item {
   id: string;
   name: string;
   type: ItemType;
+  rarity?: ItemRarity;
+  setId?: string;
   price: number;
   power: number;
   sellValue: number;
@@ -142,6 +337,8 @@ export interface JobDefinition {
   energyCost: number;
   pay: number;
   unlockDay: number;
+  requiredSkillId?: SkillId;
+  requiredSkillLevel?: number;
 }
 
 export interface RecoveryActionDefinition {
@@ -158,6 +355,7 @@ export interface SkillDefinition {
   name: string;
   subtitle: string;
   benefitLabel: string;
+  perksLabel: string;
   maxLevel: number;
 }
 
@@ -196,6 +394,7 @@ export interface RegionDefinition {
   enemyTypes: EnemyType[];
   materialIds: string[];
   questIds: string[];
+  locations: RegionLocationDefinition[];
   bossName: string;
   bossEnemyType: EnemyType;
   bossDifficulty: number;
@@ -219,13 +418,23 @@ export interface QuestDefinition {
   xpReward: number;
   unlockLevel: number;
   bossTier?: number;
-  minLossDamage: number;
-  maxLossDamage: number;
   minWinDamage: number;
   maxWinDamage: number;
+  minLossDamage: number;
+  maxLossDamage: number;
   lootPool: string[];
   rareDropId?: string;
   rareDropChance?: number;
+  // Quest expansion properties
+  chainId?: string;
+  chainStep?: number;
+  prereqQuestId?: string;
+  chainFinalRewardMoney?: number;
+  chainFinalRewardItemId?: string;
+  isDaily?: boolean;
+  dailyBonusMoney?: number;
+  isHidden?: boolean;
+  hiddenUnlockProgress?: number;
 }
 
 export interface RandomEventEffect {

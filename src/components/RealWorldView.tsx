@@ -23,6 +23,7 @@ import {
   GameConfig,
   ITEMS,
   ITEM_MAP,
+  ITEM_RARITY_META,
   JOBS,
   REAL_ACTIVITIES,
   RECOVERY_ACTIONS,
@@ -33,16 +34,22 @@ import {
   formatRupiah,
   getDailyMarketDeals,
   getEffectiveLootSellValue,
+  getEffectiveMarketDealPrice,
   getEquippedArmor,
   getEquippedWeapon,
+  getGearUpgradePowerPerTier,
   getGearUpgradeSpec,
   getMealFocusWinBonusPct,
   getMealVitalityHpBuff,
   getNegotiationBonusPct,
   getOnlinePriceInfo,
+  getOwnedBusinessPerks,
+  getSkillLevel,
+  getSkillMilestoneBonuses,
   getSkillXpToNextLevel,
 } from '../game/engine';
 import type { GameSaveData, Item } from '../game/types';
+import { RealWorldExtrasSection } from './RealWorldExtrasSection';
 
 interface RealWorldViewProps {
   save: GameSaveData;
@@ -56,9 +63,14 @@ interface RealWorldViewProps {
   onUpgradeGear: (slot: 'weapon' | 'armor') => void;
   onBuyMarketDeal: (itemId: string) => void;
   onSellOnline: (itemId: string, sellAll: boolean) => void;
+  onDepositBank: (amount: number) => void;
+  onWithdrawBank: (amount: number) => void;
+  onChatFriend: (friendId: 'cook' | 'smith' | 'merchant') => void;
+  onClaimWeekend: (mode: 'REST_BONUS' | 'MARKET_FESTIVAL') => void;
+  onClaimQuickTask: (taskId: string) => void;
 }
 
-type RealSubTab = 'DAILY' | 'SKILLS' | 'MARKET';
+type RealSubTab = 'DAILY' | 'SKILLS' | 'MARKET' | 'SOCIAL';
 type ShopCategory = 'weapon' | 'armor' | 'accessory' | 'consumable' | 'food';
 
 export function RealWorldView({
@@ -73,6 +85,11 @@ export function RealWorldView({
   onUpgradeGear,
   onBuyMarketDeal,
   onSellOnline,
+  onDepositBank,
+  onWithdrawBank,
+  onChatFriend,
+  onClaimWeekend,
+  onClaimQuickTask,
 }: RealWorldViewProps) {
   const [subTab, setSubTab] = useState<RealSubTab>('DAILY');
   const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
@@ -105,6 +122,10 @@ export function RealWorldView({
   const weaponUpgradeSpec = getGearUpgradeSpec(player, 'weapon');
   const armorUpgradeSpec = getGearUpgradeSpec(player, 'armor');
 
+  const skillPerks = getSkillMilestoneBonuses(player);
+  const bizPerks = getOwnedBusinessPerks(player);
+  const unclaimedTaskCount = (player.quickTasks ?? []).filter((t) => !t.claimed).length;
+
   return (
     <div className="space-y-5">
       {/* Section Header + Next Day Primary CTA + Sub-tabs */}
@@ -118,7 +139,7 @@ export function RealWorldView({
               Kehidupan Sehari-hari
             </h1>
             <p className="text-sm text-[#a8a49c]">
-              Cari penghasilan, latih keahlian nyata, dan tempa bekal untuk pahlawanmu.
+              Cari penghasilan, latih keahlian nyata, kelola bank, dan tempa bekal untuk pahlawanmu.
             </p>
           </div>
 
@@ -175,7 +196,8 @@ export function RealWorldView({
             [
               { id: 'DAILY', label: 'Harian & Toko' },
               { id: 'SKILLS', label: 'Keahlian & Bengkel' },
-              { id: 'MARKET', label: 'Pasar & Jual Online' },
+              { id: 'MARKET', label: 'Pasar & Bank' },
+              { id: 'SOCIAL', label: `Teman & Tugas (${unclaimedTaskCount})` },
             ] as Array<{ id: RealSubTab; label: string }>
           ).map((t) => (
             <button
@@ -194,6 +216,8 @@ export function RealWorldView({
         </div>
       </section>
 
+      <RealWorldExtrasSection save={save} mode="WEEKEND" onClaimWeekend={onClaimWeekend} />
+
       {subTab === 'DAILY' && (
         <>
           {/* Jobs */}
@@ -208,7 +232,14 @@ export function RealWorldView({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {JOBS.map((job) => {
-                const isUnlocked = player.day >= job.unlockDay;
+                const dayUnlocked = player.day >= job.unlockDay;
+                const reqSkillLv = job.requiredSkillLevel ?? 0;
+                const curSkillLv = job.requiredSkillId ? getSkillLevel(player, job.requiredSkillId) : 0;
+                const skillUnlocked = !job.requiredSkillId || curSkillLv >= reqSkillLv;
+                const reqSkillName = job.requiredSkillId
+                  ? SKILLS.find((s) => s.id === job.requiredSkillId)?.name ?? job.requiredSkillId
+                  : '';
+                const isUnlocked = dayUnlocked && skillUnlocked;
                 const canAffordEnergy = player.energy >= job.energyCost;
                 const enabled = isUnlocked && canAffordEnergy;
                 return (
@@ -225,6 +256,11 @@ export function RealWorldView({
                       <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
                         +{formatRupiah(job.pay)} · -{job.energyCost} Energi
                       </p>
+                      {job.requiredSkillId && (
+                        <p className={`text-[11px] font-mono ${skillUnlocked ? 'text-[#4ade80]' : 'text-[#a78bfa]'}`}>
+                          Syarat: {reqSkillName} Lv {reqSkillLv}+
+                        </p>
+                      )}
                     </div>
 
                     <button
@@ -233,11 +269,13 @@ export function RealWorldView({
                       onClick={() => onJob(job.id)}
                       className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 disabled:hover:bg-[#242433] disabled:hover:text-[#f3f1ec] text-[#f3f1ec] text-sm font-semibold transition-colors whitespace-nowrap"
                     >
-                      {!isUnlocked
+                      {!dayUnlocked
                         ? `Buka Hari ke-${job.unlockDay}`
-                        : canAffordEnergy
-                          ? 'Kerjakan'
-                          : 'Energi Kurang'}
+                        : !skillUnlocked
+                          ? `${reqSkillName} Lv ${reqSkillLv}`
+                          : canAffordEnergy
+                            ? 'Kerjakan'
+                            : 'Energi Kurang'}
                     </button>
                   </div>
                 );
@@ -393,9 +431,16 @@ export function RealWorldView({
               {shopItems.map((item) => {
                 const reqLv = item.requiredLevel ?? 1;
                 const meetsLevel = player.heroLevel >= reqLv;
-                const canBuy = meetsLevel && player.money >= item.price;
+                const herbDiscount =
+                  (item.type === 'potion' || item.type === 'scroll') ? bizPerks.potionScrollDiscountPct : 0;
+                const displayPrice =
+                  herbDiscount > 0
+                    ? Math.max(1_000, Math.round((item.price * (100 - herbDiscount)) / 100 / 500) * 500)
+                    : item.price;
+                const canBuy = meetsLevel && player.money >= displayPrice;
                 const owned = ownedCount(item.id);
                 const statLabel = formatItemEffect(item);
+                const rarity = ITEM_RARITY_META[item.rarity ?? 'COMMON'];
 
                 return (
                   <div
@@ -405,6 +450,9 @@ export function RealWorldView({
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-baseline gap-2">
                         <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{item.name}</h3>
+                        <span className="text-[11px] font-semibold" style={{ color: rarity.colorHex }}>
+                          {rarity.label}
+                        </span>
                         {reqLv > 1 && (
                           <span className={`text-[11px] font-mono tabular-nums ${meetsLevel ? 'text-[#a78bfa]' : 'text-[#ef4444]'}`}>
                             Lv {reqLv}+
@@ -418,7 +466,10 @@ export function RealWorldView({
                       </div>
                       <p className="text-sm text-[#a8a49c]">{item.description}</p>
                       <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
-                        {statLabel} · {formatRupiah(item.price)}
+                        {statLabel} · {formatRupiah(displayPrice)}
+                        {herbDiscount > 0 && (
+                          <span className="text-[#4ade80] ml-1.5">(-{herbDiscount}% Toko Herba)</span>
+                        )}
                       </p>
                     </div>
 
@@ -440,11 +491,11 @@ export function RealWorldView({
 
       {subTab === 'SKILLS' && (
         <>
-          {/* 4 Real World Skills (1-10) */}
+          {/* 4 Real World Skills (1-15) */}
           <section className="space-y-3">
             <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-              <span>Keahlian Dunia Nyata (Lv 1–10)</span>
+              <span>Keahlian Dunia Nyata (Lv 1–{GameConfig.MAX_SKILL_LEVEL})</span>
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {SKILLS.map((skill) => {
@@ -453,11 +504,11 @@ export function RealWorldView({
                 const pct = progress.level >= skill.maxLevel ? 100 : Math.min(100, Math.round((progress.xp / needed) * 100));
                 const activeBonus =
                   skill.id === 'fitness'
-                    ? `+${(progress.level - 1) * GameConfig.FITNESS_HP_PER_LEVEL} Max HP`
+                    ? `+${(progress.level - 1) * GameConfig.FITNESS_HP_PER_LEVEL + skillPerks.fitnessHpBonus} Max HP`
                     : skill.id === 'cooking'
-                      ? `+${getMealFocusWinBonusPct(progress.level)}% Menang / ${getMealVitalityHpBuff(progress.level)} HP`
+                      ? `+${getMealFocusWinBonusPct(progress.level) + skillPerks.cookingExtraWinPct}% (${skillPerks.cookingDurationQuests} misi)`
                       : skill.id === 'crafting'
-                        ? `+${GameConfig.GEAR_UPGRADE_BASE_POWER + Math.floor((progress.level - 1) / 3)}/tingkat tempa`
+                        ? `+${getGearUpgradePowerPerTier(progress.level)}/tempa`
                         : `+${negotiationPct}% harga jual`;
 
                 return (
@@ -472,6 +523,7 @@ export function RealWorldView({
                       </span>
                     </div>
                     <p className="text-xs text-[#a8a49c]">{skill.subtitle}</p>
+                    <p className="text-[11px] text-[#a78bfa]">Perk: {skill.perksLabel}</p>
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px] font-mono text-[#9e9a91]">
                         <span>{skill.benefitLabel}</span>
@@ -670,6 +722,13 @@ export function RealWorldView({
 
       {subTab === 'MARKET' && (
         <>
+          <RealWorldExtrasSection
+            save={save}
+            mode="BANK"
+            onDepositBank={onDepositBank}
+            onWithdrawBank={onWithdrawBank}
+          />
+
           {/* Daily Rotating Discount Market */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
@@ -681,10 +740,12 @@ export function RealWorldView({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {dailyDeals.map(({ item, discountPct, discountedPrice }) => {
+              {dailyDeals.map((deal) => {
+                const { item, discountPct } = deal;
+                const finalDealPrice = getEffectiveMarketDealPrice(deal, player);
                 const reqLv = item.requiredLevel ?? 1;
                 const meetsLv = player.heroLevel >= reqLv;
-                const canBuy = meetsLv && player.money >= discountedPrice;
+                const canBuy = meetsLv && player.money >= finalDealPrice;
 
                 return (
                   <div
@@ -702,7 +763,7 @@ export function RealWorldView({
                       <p className="text-xs text-[#a8a49c]">{item.description}</p>
                       <p className="text-xs font-mono tabular-nums pt-1">
                         <span className="line-through text-[#8e8a82] mr-2">{formatRupiah(item.price)}</span>
-                        <span className="text-[#f59e0b] font-semibold">{formatRupiah(discountedPrice)}</span>
+                        <span className="text-[#f59e0b] font-semibold">{formatRupiah(finalDealPrice)}</span>
                       </p>
                     </div>
 
@@ -799,6 +860,15 @@ export function RealWorldView({
             )}
           </section>
         </>
+      )}
+
+      {subTab === 'SOCIAL' && (
+        <RealWorldExtrasSection
+          save={save}
+          mode="SOCIAL_TASKS"
+          onChatFriend={onChatFriend}
+          onClaimQuickTask={onClaimQuickTask}
+        />
       )}
     </div>
   );

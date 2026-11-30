@@ -15,12 +15,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,8 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.duadunia.app.config.ExpansionCatalog
+import com.duadunia.app.config.GameCatalog
+import com.duadunia.app.config.ItemRarity
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
+import com.duadunia.app.engine.getEquippedSetBonuses
+import com.duadunia.app.engine.getInventoryCapacity
+import com.duadunia.app.engine.getStringBoolMap
 import com.duadunia.app.ui.components.EmptyStateCard
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors
@@ -50,10 +62,11 @@ fun InventoryScreen(
     uiState: GameUiState,
     engine: GameEngine,
     onEquipItem: (String) -> Unit,
-    onUseItem: (String) -> Unit,
+    onUseItem: (String, String?) -> Unit,
     onSellItem: (String, Boolean) -> Unit
 ) {
     var activeTab by remember { mutableStateOf(InventoryTab.ALL) }
+    var showMapRegionDialog by remember { mutableStateOf(false) }
 
     val allEntries = remember(uiState.inventory, uiState.itemsById) {
         uiState.inventory.mapNotNull { entry ->
@@ -74,6 +87,56 @@ fun InventoryScreen(
         }
     }
 
+    val invCapacity = remember(uiState.player.homeJson) { engine.getInventoryCapacity(uiState.player) }
+    val setSummary = remember(uiState.player.weaponId, uiState.player.armorId, uiState.player.accessoryId, uiState.itemsById) {
+        engine.getEquippedSetBonuses(uiState.player, uiState.itemsById)
+    }
+
+    if (showMapRegionDialog) {
+        val unlockedRegions = GameCatalog.regions.filter { uiState.player.heroLevel >= it.unlockLevel }
+        val progMap = engine.getRegionProgressMap(uiState.player)
+        val revealedMap = engine.getStringBoolMap(uiState.player.revealedHiddenRegionsJson)
+        AlertDialog(
+            onDismissRequest = { showMapRegionDialog = false },
+            containerColor = DuaDuniaColors.Surface,
+            title = { Text("Gunakan Fragmen Peta Rahasia", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pilih wilayah yang ingin disingkap (+20% jelajah & buka lokasi/misi tersembunyi):",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DuaDuniaColors.TextSecondary
+                    )
+                    unlockedRegions.forEach { region ->
+                        val prog = progMap[region.id] ?: 0
+                        val rev = revealedMap[region.id] == true
+                        PressScaleButton(
+                            onClick = {
+                                onUseItem("item_map_fragment", region.id)
+                                showMapRegionDialog = false
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DuaDuniaColors.Background,
+                                contentColor = DuaDuniaColors.TextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${region.name} ($prog%)${if (rev) " • Tersingkap" else ""}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMapRegionDialog = false }) {
+                    Text("Batal", color = DuaDuniaColors.TextSecondary)
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -81,13 +144,59 @@ fun InventoryScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Tas Pahlawan & Simpanan",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DuaDuniaColors.RealWorldAccent
-                    )
-                    Text(text = "Inventori", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Tas Pahlawan & Simpanan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.RealWorldAccent
+                        )
+                        Text(text = "Inventori", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle)
+                    ) {
+                        Text(
+                            text = "${allEntries.size} / $invCapacity slot",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (allEntries.size >= invCapacity) DuaDuniaColors.Error else DuaDuniaColors.RealWorldAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (setSummary.activeSets.isNotEmpty()) {
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.FantasyAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Bonus Set Perlengkapan Aktif",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            setSummary.activeSets.forEach { entry ->
+                                val bonusDesc = buildList {
+                                    if (entry.count >= 2) add("2pc: ${entry.set.twoPieceLabel}")
+                                    if (entry.count >= 3) add("3pc: ${entry.set.threePieceLabel}")
+                                }.joinToString(" • ")
+                                Text(
+                                    text = "${entry.set.name} (${entry.count}/3) — $bonusDesc",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF4ADE80)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -135,7 +244,13 @@ fun InventoryScreen(
                     uiState = uiState,
                     engine = engine,
                     onEquipItem = onEquipItem,
-                    onUseItem = onUseItem,
+                    onUseItem = { itemId ->
+                        if (item.effectType == "MAP_FRAGMENT") {
+                            showMapRegionDialog = true
+                        } else {
+                            onUseItem(itemId, null)
+                        }
+                    },
                     onSellItem = onSellItem
                 )
             }
@@ -169,13 +284,15 @@ private fun InventoryItemCard(
     val effectText = engine.getItemEffectPreview(item)
     val usable = engine.isUsableItem(item)
     val effectiveSellValue = engine.getEffectiveLootSellValue(item, uiState.player)
+    val rarity = ItemRarity.fromKey(item.rarity)
+    val setDef = item.setId?.let { sid -> ExpansionCatalog.itemSets.find { it.id == sid } }
 
     Surface(
         color = DuaDuniaColors.Surface,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             1.dp,
-            if (isEquipped) DuaDuniaColors.FantasyAccent.copy(alpha = 0.45f) else DuaDuniaColors.BorderSubtle
+            if (isEquipped) DuaDuniaColors.FantasyAccent.copy(alpha = 0.55f) else Color(rarity.borderHex)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -191,11 +308,16 @@ private fun InventoryItemCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(text = "${item.name}$upgradeSuffix x$qty", style = MaterialTheme.typography.titleMedium)
-                    if (item.type == "loot" && equipSlot != null) {
+                    Surface(
+                        color = Color(rarity.bgHex),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, Color(rarity.borderHex))
+                    ) {
                         Text(
-                            text = "Langka",
+                            text = rarity.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = DuaDuniaColors.RealWorldAccent
+                            color = Color(rarity.colorHex),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -206,6 +328,14 @@ private fun InventoryItemCard(
                         color = DuaDuniaColors.FantasyAccent
                     )
                 }
+            }
+
+            if (setDef != null) {
+                Text(
+                    text = "Set: ${setDef.name} (2pc: ${setDef.twoPieceLabel})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DuaDuniaColors.FantasyAccent
+                )
             }
 
             if (item.description.isNotBlank()) {

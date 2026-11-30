@@ -20,7 +20,7 @@ import com.duadunia.app.data.model.PlayerEntity
         GameLogEntity::class,
         BattleHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class DuaDuniaDatabase : RoomDatabase() {
@@ -101,6 +101,39 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player ADD COLUMN homeJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN businessesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN lastDailyIncomeJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player ADD COLUMN bankBalance INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN weekendActionClaimedDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN friendsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN friendLastChatDayJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN quickTaskDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN quickTasksJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN weather TEXT NOT NULL DEFAULT 'CLEAR'")
+                db.execSQL("ALTER TABLE player ADD COLUMN timeOfDay TEXT NOT NULL DEFAULT 'DAY'")
+                db.execSQL("ALTER TABLE player ADD COLUMN ownedCompanionsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN activeCompanionId TEXT")
+                db.execSQL("ALTER TABLE player ADD COLUMN trainerBoostCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN regionReputationJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN regionRepMilestonesJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN revealedHiddenRegionsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN visitedLocationsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN completedQuestsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN dailyQuestsCompletedDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN dailyQuestsCompletedIdsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN mealBuffQuestsRemaining INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN strengthTonicBonus INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN luckyCharmActive INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN teleportScrollActive INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE items ADD COLUMN rarity TEXT NOT NULL DEFAULT 'COMMON'")
+                db.execSQL("ALTER TABLE items ADD COLUMN setId TEXT")
+            }
+        }
+
         fun getInstance(context: Context): DuaDuniaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -108,7 +141,7 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
                     DuaDuniaDatabase::class.java,
                     "dua_dunia.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

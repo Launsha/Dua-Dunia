@@ -1,14 +1,17 @@
 import { Award, Heart, Shield, Sword } from 'lucide-react';
 import { GameConfig, SKILLS } from '../game/config';
 import {
+  getActiveCompanion,
   getBestiaryBonuses,
   getEquippedAccessory,
   getEquippedArmor,
+  getEquippedSetBonuses,
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
   getHeroPower,
   getPlayerMaxHp,
   getSkillLevel,
+  getSkillMilestoneBonuses,
 } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
@@ -24,17 +27,25 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
   const armor = getEquippedArmor(player);
   const accessory = getEquippedAccessory(player);
   const bestiaryBonus = getBestiaryBonuses(player);
+  const setBonuses = getEquippedSetBonuses(player);
+  const companion = getActiveCompanion(player);
+  const skillPerks = getSkillMilestoneBonuses(player);
   const tierPower = getGearUpgradePowerPerTier(getSkillLevel(player, 'crafting'));
   const totalAttack =
     player.attack +
     (weapon?.power ?? 0) +
     (player.weaponId ? (player.weaponUpgrade ?? 0) * tierPower : 0) +
-    bestiaryBonus.attackBonus;
+    bestiaryBonus.attackBonus +
+    setBonuses.attack +
+    (companion?.attackBonus ?? 0) +
+    (player.strengthTonicBonus ?? 0);
   const totalDefense =
     player.defense +
     (armor?.power ?? 0) +
     (player.armorId ? (player.armorUpgrade ?? 0) * tierPower : 0) +
-    bestiaryBonus.defenseBonus;
+    bestiaryBonus.defenseBonus +
+    setBonuses.defense +
+    skillPerks.fitnessDefBonus;
   const recentLogs = logs.slice(0, 5);
 
   return (
@@ -126,6 +137,20 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 {accessory ? accessory.name : 'Kosong'}
               </span>
             </div>
+            {companion && (
+              <div className="flex justify-between gap-2">
+                <span>Rekan</span>
+                <span className="text-[#a78bfa] font-medium truncate">{companion.name}</span>
+              </div>
+            )}
+            {setBonuses.activeSets.length > 0 && (
+              <div className="flex justify-between gap-2">
+                <span>Set Aktif</span>
+                <span className="text-[#c084fc] font-medium truncate">
+                  {setBonuses.activeSets.map((s) => s.set.name).join(', ')}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/[0.06] text-[11px]">

@@ -1,6 +1,24 @@
-import { BookOpen, Calendar, Coins, Flame, RotateCcw, Shield, Sparkles, Utensils, Volume2, VolumeX, Zap } from 'lucide-react';
+import {
+  BookOpen,
+  Calendar,
+  CloudFog,
+  CloudRain,
+  Coins,
+  Flame,
+  Moon,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  Sun,
+  Sword,
+  Utensils,
+  Volume2,
+  VolumeX,
+  Wind,
+  Zap,
+} from 'lucide-react';
 import { GameConfig } from '../game/config';
-import { formatCompactRupiah, formatRupiah } from '../game/engine';
+import { formatCompactRupiah, formatRupiah, getWeatherMeta } from '../game/engine';
 import type { GameTab, PlayerState } from '../game/types';
 
 interface TopStatusBarProps {
@@ -31,6 +49,30 @@ export function TopStatusBar({
       label: `+${player.activePotionAttackBonus}% Fokus`,
       color: '#a78bfa',
       Icon: Flame,
+    });
+  }
+  if ((player.strengthTonicBonus ?? 0) > 0) {
+    activeBuffs.push({
+      id: 'tonic',
+      label: `+${player.strengthTonicBonus} Kuat`,
+      color: '#f59e0b',
+      Icon: Sword,
+    });
+  }
+  if (player.luckyCharmActive) {
+    activeBuffs.push({
+      id: 'lucky_charm',
+      label: '+15% Hoki',
+      color: '#4ade80',
+      Icon: Sparkles,
+    });
+  }
+  if (player.teleportScrollActive) {
+    activeBuffs.push({
+      id: 'teleport',
+      label: '-50% Energi Misi',
+      color: '#38bdf8',
+      Icon: Wind,
     });
   }
   if ((player.mealWinBonusPct ?? 0) > 0) {
@@ -72,6 +114,26 @@ export function TopStatusBar({
       color: '#f59e0b',
       Icon: Sparkles,
     });
+  }
+  if (isFantasy) {
+    const weather = getWeatherMeta(player.weather ?? 'CLEAR');
+    const WeatherIcon = weather.id === 'RAIN' ? CloudRain : weather.id === 'FOG' ? CloudFog : Sun;
+    if (weather.id !== 'CLEAR') {
+      activeBuffs.push({
+        id: 'weather',
+        label: weather.label,
+        color: '#38bdf8',
+        Icon: WeatherIcon,
+      });
+    }
+    if (player.timeOfDay === 'NIGHT') {
+      activeBuffs.push({
+        id: 'night_mode',
+        label: 'Malam (+25% XP)',
+        color: '#c084fc',
+        Icon: Moon,
+      });
+    }
   }
 
   return (

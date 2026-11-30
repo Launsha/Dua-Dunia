@@ -21,6 +21,7 @@ object GameConfig {
     const val NEXT_DAY_HP_RESTORE = 25
     const val REAL_EVENT_CHANCE = 0.35
     const val FANTASY_EVENT_CHANCE = 0.25
+    const val BUSINESS_EVENT_CHANCE = 0.20
     const val MIN_HP_TO_QUEST = 15
 
     // Daily login streak balance
@@ -41,7 +42,7 @@ object GameConfig {
     const val SUGGESTED_MIN_POWER_OFFSET = 10
 
     // Real World skills & upgrades
-    const val MAX_SKILL_LEVEL = 10
+    const val MAX_SKILL_LEVEL = 15
     const val SKILL_BASE_XP = 20
     const val SKILL_XP_STEP = 15
     const val FITNESS_HP_PER_LEVEL = 8
@@ -50,6 +51,22 @@ object GameConfig {
     const val GEAR_UPGRADE_BASE_POWER = 3
     const val DUNGEON_START_ENERGY = 20
     const val DUNGEON_STEP_ENERGY = 10
+
+    // Fantasy Life & Bank & Village constants
+    const val HOME_UPKEEP_INTERVAL_DAYS = 7
+    const val MAX_COMFORT_BONUS_PCT = 10
+    const val BASE_INVENTORY_CAPACITY = 30
+    const val STORAGE_SLOTS_PER_LEVEL = 8
+    const val MAX_BUSINESSES = 5
+    const val MAX_BUSINESS_LEVEL = 5
+    const val BUSINESS_MANAGER_UPKEEP_DISCOUNT = 0.25
+    const val BANK_DAILY_INTEREST_RATE = 0.02
+    const val BANK_DAILY_INTEREST_CAP = 15_000
+    const val MAX_FRIENDSHIP_LEVEL = 5
+    const val FRIEND_PERK_LEVEL = 3
+    const val MAX_TRAINER_BOOSTS = 5
+    const val VILLAGE_HEALER_COST = 18_000
+    const val REGION_REP_MILESTONE = 50
 
     // History caps
     const val MAX_LOG_ENTRIES = 120
@@ -68,6 +85,7 @@ data class SkillDefinition(
     val name: String,
     val subtitle: String,
     val benefitLabel: String,
+    val perksLabel: String = "",
     val maxLevel: Int = GameConfig.MAX_SKILL_LEVEL
 )
 
@@ -115,6 +133,7 @@ data class RegionDefinition(
     val enemyTypes: List<EnemyType>,
     val materialIds: List<String>,
     val questIds: List<String>,
+    val locations: List<RegionLocationDefinition> = emptyList(),
     val bossName: String,
     val bossEnemyType: EnemyType,
     val bossDifficulty: Int,
@@ -171,7 +190,9 @@ data class JobDefinition(
     val subtitle: String,
     val energyCost: Int,
     val pay: Int,
-    val unlockDay: Int = 1
+    val unlockDay: Int = 1,
+    val requiredSkillId: SkillId? = null,
+    val requiredSkillLevel: Int? = null
 )
 
 data class RecoveryActionDefinition(
@@ -216,7 +237,16 @@ data class QuestDefinition(
     val maxLossDamage: Int,
     val lootPool: List<String>,
     val rareDropId: String? = null,
-    val rareDropChance: Double = GameConfig.DEFAULT_RARE_DROP_CHANCE
+    val rareDropChance: Double = GameConfig.DEFAULT_RARE_DROP_CHANCE,
+    val chainId: String? = null,
+    val chainStep: Int? = null,
+    val prereqQuestId: String? = null,
+    val chainFinalRewardMoney: Int = 0,
+    val chainFinalRewardItemId: String? = null,
+    val isDaily: Boolean = false,
+    val dailyBonusMoney: Int = 0,
+    val isHidden: Boolean = false,
+    val hiddenUnlockProgress: Int = 60
 )
 
 data class RandomEventEffect(
@@ -276,7 +306,7 @@ object GameCatalog {
         JobDefinition("job_overtime", "Lembur Kantor", "Selesaikan target proyek malam", 50, 115_000, unlockDay = 1),
         JobDefinition("job_courier", "Kurir Ekspres", "Antar paket cepat keliling kota", 55, 145_000, unlockDay = 5),
         JobDefinition("job_tutor", "Mentor & Tutor Privat", "Bimbing siswa persiapan ujian", 65, 210_000, unlockDay = 10)
-    )
+    ) + ExpansionCatalog.newJobs
 
     val recoveryActions = listOf(
         RecoveryActionDefinition("EAT", "Makan Hangat", "Nasi goreng & teh hangat", 15_000, 30, 15),
@@ -284,10 +314,34 @@ object GameCatalog {
     )
 
     val skills = listOf(
-        SkillDefinition(SkillId.FITNESS, "Kebugaran", "Olahraga rutin memperkuat fisik pahlawan", "+8 Max HP per level di atas Lv 1"),
-        SkillDefinition(SkillId.COOKING, "Memasak", "Bekal masakan memberi buff tempur lebih kuat", "Buff misi +5% s/d +15% menang atau +HP serap luka"),
-        SkillDefinition(SkillId.CRAFTING, "Kerajinan", "Meracik ramuan & menempa gear +1 s/d +5", "Bonus tempa lebih tinggi & bonus racikan di Lv 5+"),
-        SkillDefinition(SkillId.NEGOTIATION, "Negosiasi", "Tawar-menawar cerdas di jual beli online", "+4% harga jual jarahan per level di atas Lv 1")
+        SkillDefinition(
+            SkillId.FITNESS,
+            "Kebugaran",
+            "Olahraga rutin memperkuat fisik pahlawan",
+            "+8 Max HP per level di atas Lv 1",
+            "Lv 5: +15 HP • Lv 10: +30 HP • Lv 15: +50 HP & +5 DEF"
+        ),
+        SkillDefinition(
+            SkillId.COOKING,
+            "Memasak",
+            "Bekal masakan memberi buff tempur lebih kuat",
+            "Buff misi +5% s/d +15% menang atau +HP serap luka",
+            "Lv 5: Buff bertahan 2 misi • Lv 10: +3% Menang • Lv 15: +20 Serap Luka"
+        ),
+        SkillDefinition(
+            SkillId.CRAFTING,
+            "Kerajinan",
+            "Meracik ramuan & menempa gear +1 s/d +5",
+            "Bonus tempa lebih tinggi & bonus hasil racikan",
+            "Lv 5: +1 Bonus Ramuan • Lv 10: -15% Biaya Bengkel • Lv 15: +4 Power Tempa"
+        ),
+        SkillDefinition(
+            SkillId.NEGOTIATION,
+            "Negosiasi",
+            "Tawar-menawar cerdas di jual beli online & bank",
+            "+4% harga jual jarahan per level di atas Lv 1",
+            "Lv 5: -10% Harga Pasar • Lv 10: +50% Batas Bunga Bank • Lv 15: +10% Harga Jual"
+        )
     )
 
     val realActivities = listOf(
@@ -404,7 +458,7 @@ object GameCatalog {
         )
     )
 
-    val regions = listOf(
+    private val baseRegions = listOf(
         RegionDefinition(
             id = "reg_foggy_forest",
             name = "Hutan Kabut",
@@ -413,7 +467,8 @@ object GameCatalog {
             exploreEnergyCost = 10,
             enemyTypes = listOf(EnemyType.GOBLIN, EnemyType.BEAST),
             materialIds = listOf("mat_forest_herb", "mat_beast_hide"),
-            questIds = listOf("quest_easy", "quest_beast_meadow", "quest_goblin_camp"),
+            questIds = listOf("quest_easy", "quest_beast_meadow", "quest_goblin_camp", "q_chain1_step1", "q_daily_forest", "q_hidden_forest_hollow"),
+            locations = ExpansionCatalog.existingRegionLocations["reg_foggy_forest"].orEmpty(),
             bossName = "Raja Goblin Kabut",
             bossEnemyType = EnemyType.GOBLIN,
             bossDifficulty = 30,
@@ -430,7 +485,8 @@ object GameCatalog {
             exploreEnergyCost = 14,
             enemyTypes = listOf(EnemyType.GOLEM, EnemyType.UNDEAD),
             materialIds = listOf("mat_ancient_ore", "mat_rune_shard"),
-            questIds = listOf("quest_normal", "quest_crypt"),
+            questIds = listOf("quest_normal", "quest_crypt", "q_chain1_step2", "q_daily_ruins"),
+            locations = ExpansionCatalog.existingRegionLocations["reg_old_ruins"].orEmpty(),
             bossName = "Penjaga Kuil Runtuh",
             bossEnemyType = EnemyType.UNDEAD,
             bossDifficulty = 42,
@@ -447,7 +503,8 @@ object GameCatalog {
             exploreEnergyCost = 16,
             enemyTypes = listOf(EnemyType.BEAST, EnemyType.UNDEAD),
             materialIds = listOf("mat_swamp_resin", "mat_forest_herb"),
-            questIds = listOf("quest_swamp_beasts", "quest_hard", "quest_undead_fort", "quest_boss"),
+            questIds = listOf("quest_swamp_beasts", "quest_hard", "quest_undead_fort", "quest_boss", "q_chain1_step3"),
+            locations = ExpansionCatalog.existingRegionLocations["reg_misty_swamp"].orEmpty(),
             bossName = "Hydra Rawa Beracun",
             bossEnemyType = EnemyType.BEAST,
             bossDifficulty = 54,
@@ -465,6 +522,7 @@ object GameCatalog {
             enemyTypes = listOf(EnemyType.GOLEM, EnemyType.DRAGON),
             materialIds = listOf("mat_frost_crystal", "mat_ancient_ore"),
             questIds = listOf("quest_citadel", "quest_obsidian_golems", "quest_boss_colossus"),
+            locations = ExpansionCatalog.existingRegionLocations["reg_frost_mountain"].orEmpty(),
             bossName = "Titan Es Purba",
             bossEnemyType = EnemyType.GOLEM,
             bossDifficulty = 68,
@@ -482,6 +540,7 @@ object GameCatalog {
             enemyTypes = listOf(EnemyType.DRAGON, EnemyType.UNDEAD),
             materialIds = listOf("mat_shadow_dust", "mat_rune_shard"),
             questIds = listOf("quest_abyssal_wyrm", "quest_boss_emperor"),
+            locations = ExpansionCatalog.existingRegionLocations["reg_shadow_castle"].orEmpty(),
             bossName = "Adipati Naga Bayangan",
             bossEnemyType = EnemyType.DRAGON,
             bossDifficulty = 84,
@@ -492,6 +551,7 @@ object GameCatalog {
         )
     )
 
+    val regions = baseRegions + ExpansionCatalog.newRegions
     val regionsById = regions.associateBy { it.id }
 
     val bestiaryMilestones = listOf(
@@ -840,7 +900,7 @@ object GameCatalog {
             rareDropId = "loot_rare_dragon_fang_blade",
             rareDropChance = 0.10
         )
-    )
+    ) + ExpansionCatalog.newQuests
 
     val questsById = quests.associateBy { it.id }
 
@@ -1186,7 +1246,7 @@ object GameCatalog {
         )
     )
 
-    val randomEventsById = randomEvents.associateBy { it.id }
+    val randomEventsById = (randomEvents + ExpansionCatalog.businessEvents).associateBy { it.id }
 
     val goals = listOf(
         GoalDefinition(

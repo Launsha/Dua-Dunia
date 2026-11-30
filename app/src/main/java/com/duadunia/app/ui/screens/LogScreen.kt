@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.GoalType
 import com.duadunia.app.engine.GameEngine
+import com.duadunia.app.engine.getLastDailyIncomeSummary
 import com.duadunia.app.ui.components.EmptyStateCard
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors
@@ -285,6 +286,78 @@ fun LogScreen(
                 }
             }
         } else {
+            val dailyIncome = remember(uiState.player.lastDailyIncomeJson) {
+                engine.getLastDailyIncomeSummary(uiState.player)
+            }
+            if (dailyIncome != null) {
+                item {
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Ringkasan Pendapatan Hari ke-${dailyIncome.day}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = DuaDuniaColors.RealWorldAccent
+                                )
+                                Text(
+                                    text = "+${engine.formatRupiah(dailyIncome.netBusinessIncome + dailyIncome.bankInterest)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF4ADE80)
+                                )
+                            }
+                            if (dailyIncome.businessBreakdown.isNotEmpty()) {
+                                dailyIncome.businessBreakdown.forEach { b ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(b.name, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                                        Text(
+                                            text = "${if (b.net >= 0) "+" else ""}${engine.formatRupiah(b.net)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (b.net >= 0) Color(0xFF4ADE80) else DuaDuniaColors.Error
+                                        )
+                                    }
+                                }
+                            }
+                            if (dailyIncome.bankInterest > 0) {
+                                Text(
+                                    text = "Bunga Bank Kota: +${engine.formatRupiah(dailyIncome.bankInterest)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.RealWorldAccent
+                                )
+                            }
+                            if (dailyIncome.gardenHerbsGained > 0) {
+                                Text(
+                                    text = "Panen Kebun & Peternakan: +${dailyIncome.gardenHerbsGained} Herba",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF4ADE80)
+                                )
+                            }
+                            if (dailyIncome.homeUpkeepCharged > 0) {
+                                Text(
+                                    text = "Perawatan Rumah Mingguan: -${engine.formatRupiah(dailyIncome.homeUpkeepCharged)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.Error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Fantasy Quests History (Last 10 Battles)
             item {
                 Row(

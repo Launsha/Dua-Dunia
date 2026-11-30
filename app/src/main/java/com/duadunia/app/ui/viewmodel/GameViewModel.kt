@@ -3,6 +3,11 @@ package com.duadunia.app.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.duadunia.app.config.BusinessId
+import com.duadunia.app.config.FriendId
+import com.duadunia.app.config.HomeTierId
+import com.duadunia.app.config.RoomId
+import com.duadunia.app.config.WallThemeId
 import com.duadunia.app.data.local.DuaDuniaDatabase
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
@@ -14,6 +19,29 @@ import com.duadunia.app.engine.BattleReport
 import com.duadunia.app.engine.EngineMutation
 import com.duadunia.app.engine.ExploreOutcome
 import com.duadunia.app.engine.GameEngine
+import com.duadunia.app.engine.buildBusiness
+import com.duadunia.app.engine.buyAndPlaceFurniture
+import com.duadunia.app.engine.buyCompanion
+import com.duadunia.app.engine.buyHome
+import com.duadunia.app.engine.buyVillageMerchantItem
+import com.duadunia.app.engine.chatWithFriend
+import com.duadunia.app.engine.claimQuickTask
+import com.duadunia.app.engine.claimReputationMilestone
+import com.duadunia.app.engine.claimWeekendActivity
+import com.duadunia.app.engine.customizeBusiness
+import com.duadunia.app.engine.customizeHome
+import com.duadunia.app.engine.depositBank
+import com.duadunia.app.engine.hireBusinessManager
+import com.duadunia.app.engine.payHomeUpkeep
+import com.duadunia.app.engine.setActiveCompanion
+import com.duadunia.app.engine.toggleTimeOfDay
+import com.duadunia.app.engine.upgradeBusiness
+import com.duadunia.app.engine.upgradeHomeRoom
+import com.duadunia.app.engine.useMapFragment
+import com.duadunia.app.engine.useVillageHealer
+import com.duadunia.app.engine.useVillageTrainer
+import com.duadunia.app.engine.visitRegionLocation
+import com.duadunia.app.engine.withdrawBank
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -178,8 +206,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.equipItem(state.player, state.inventoryMap(), state.itemsById, itemId)
     }
 
-    fun useItem(itemId: String) = executeMutation { state ->
-        engine.useItem(state.player, state.inventoryMap(), state.itemsById, itemId)
+    fun useItem(itemId: String, targetRegionId: String? = null) = executeMutation { state ->
+        engine.useItem(state.player, state.inventoryMap(), state.itemsById, itemId, targetRegionId)
     }
 
     fun usePotion(itemId: String) = useItem(itemId)
@@ -222,6 +250,113 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveRandomEvent(choiceId: String) = executeMutation { state ->
         engine.resolveRandomEvent(state.player, state.inventoryMap(), state.itemsById, choiceId)
+    }
+
+    // ---- Fantasy Life: Home & Businesses ----
+
+    fun buyHome(tierId: HomeTierId) = executeMutation { state ->
+        engine.buyHome(state.player, state.inventoryMap(), state.itemsById, tierId)
+    }
+
+    fun upgradeHomeRoom(roomId: RoomId) = executeMutation { state ->
+        engine.upgradeHomeRoom(state.player, state.inventoryMap(), roomId)
+    }
+
+    fun buyAndPlaceFurniture(furnitureId: String) = executeMutation { state ->
+        engine.buyAndPlaceFurniture(state.player, state.inventoryMap(), furnitureId)
+    }
+
+    fun customizeHome(
+        customName: String? = null,
+        wallTheme: WallThemeId? = null,
+        favoriteDecorId: String? = null,
+        updateFavoriteDecor: Boolean = false
+    ) = executeMutation { state ->
+        engine.customizeHome(state.player, state.inventoryMap(), customName, wallTheme, favoriteDecorId, updateFavoriteDecor)
+    }
+
+    fun payHomeUpkeep() = executeMutation { state ->
+        engine.payHomeUpkeep(state.player, state.inventoryMap())
+    }
+
+    fun buildBusiness(businessId: BusinessId) = executeMutation { state ->
+        engine.buildBusiness(state.player, state.inventoryMap(), businessId)
+    }
+
+    fun upgradeBusiness(businessId: BusinessId) = executeMutation { state ->
+        engine.upgradeBusiness(state.player, state.inventoryMap(), businessId)
+    }
+
+    fun hireBusinessManager(businessId: BusinessId) = executeMutation { state ->
+        engine.hireBusinessManager(state.player, state.inventoryMap(), businessId)
+    }
+
+    fun customizeBusiness(
+        businessId: BusinessId,
+        customName: String? = null,
+        specialtyId: String? = null
+    ) = executeMutation { state ->
+        engine.customizeBusiness(state.player, state.inventoryMap(), businessId, customName, specialtyId)
+    }
+
+    // ---- Real World: Bank, Friends, Weekend, Quick Tasks ----
+
+    fun depositBank(amount: Int) = executeMutation { state ->
+        engine.depositBank(state.player, state.inventoryMap(), amount)
+    }
+
+    fun withdrawBank(amount: Int) = executeMutation { state ->
+        engine.withdrawBank(state.player, state.inventoryMap(), state.itemsById, amount)
+    }
+
+    fun chatWithFriend(friendId: FriendId) = executeMutation { state ->
+        engine.chatWithFriend(state.player, state.inventoryMap(), friendId)
+    }
+
+    fun claimWeekendActivity(mode: String) = executeMutation { state ->
+        engine.claimWeekendActivity(state.player, state.inventoryMap(), state.itemsById, mode)
+    }
+
+    fun claimQuickTask(taskId: String) = executeMutation { state ->
+        engine.claimQuickTask(state.player, state.inventoryMap(), state.itemsById, taskId)
+    }
+
+    // ---- Fantasy: Time of Day, Region Locations, Map Fragment, Reputation, Village NPCs & Companions ----
+
+    fun toggleTimeOfDay() = executeMutation { state ->
+        engine.toggleTimeOfDay(state.player, state.inventoryMap())
+    }
+
+    fun visitRegionLocation(regionId: String, locationId: String) = executeMutation { state ->
+        engine.visitRegionLocation(state.player, state.inventoryMap(), state.itemsById, regionId, locationId)
+    }
+
+    fun useMapFragment(regionId: String) = executeMutation { state ->
+        engine.useMapFragment(state.player, state.inventoryMap(), state.itemsById, regionId)
+    }
+
+    fun claimReputationMilestone(regionId: String) = executeMutation { state ->
+        engine.claimReputationMilestone(state.player, state.inventoryMap(), state.itemsById, regionId)
+    }
+
+    fun buyCompanion(companionId: String) = executeMutation { state ->
+        engine.buyCompanion(state.player, state.inventoryMap(), companionId)
+    }
+
+    fun setActiveCompanion(companionId: String?) = executeMutation { state ->
+        engine.setActiveCompanion(state.player, state.inventoryMap(), companionId)
+    }
+
+    fun useVillageHealer() = executeMutation { state ->
+        engine.useVillageHealer(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun useVillageTrainer(stat: String) = executeMutation { state ->
+        engine.useVillageTrainer(state.player, state.inventoryMap(), stat)
+    }
+
+    fun buyVillageMerchantItem(itemId: String) = executeMutation { state ->
+        engine.buyVillageMerchantItem(state.player, state.inventoryMap(), state.itemsById, itemId)
     }
 
     private fun executeMutation(block: (GameUiState) -> EngineMutation) {

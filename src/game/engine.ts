@@ -1,13 +1,21 @@
 import {
   BESTIARY_MILESTONES,
+  BUSINESS_CATALOG,
+  BUSINESS_EVENTS,
+  COMPANIONS,
   ENEMY_FLAVOR_TEXT,
   ENEMY_LABELS,
+  FRIENDS,
   GameConfig,
   GOALS,
+  HOME_FURNITURE,
+  HOME_ROOMS,
+  HOME_TIERS,
   INITIAL_BESTIARY,
   INITIAL_PLAYER,
   INITIAL_REGION_BOSS_CLEARED,
   INITIAL_REGION_PROGRESS,
+  INITIAL_REGION_REPUTATION,
   INITIAL_SKILLS,
   ITEM_MAP,
   ITEMS,
@@ -20,28 +28,75 @@ import {
   REGION_MAP,
   REGIONS,
   SKILLS,
+  WALL_THEMES,
   WORKSHOP_RECIPES,
 } from './config';
+import {
+  generateQuickTasks,
+  getActiveCompanion,
+  getBusinessDailyFinance,
+  getBusinessDef,
+  getBusinessUpgradeCost,
+  getEffectiveBankInterestCap,
+  getEquippedSetBonuses,
+  getHomeBonuses,
+  getHomeComfortScore,
+  getHomeTierDef,
+  getInventoryCapacity,
+  getOwnedBusinessPerks,
+  getQuestAccessStatus,
+  getRoomUpgradeCost,
+  getSkillMilestoneBonuses,
+  getTrainerBoostCost,
+  getVillageMerchantStock,
+  getWeatherMeta,
+} from './fantasyLife';
 import type {
   ActionResult,
   BattleReport,
+  BusinessId,
   DailyBountyState,
-  DungeonRunState,
+  DailyIncomeSummary,
   EnemyType,
   EquipSlot,
   ExploreOutcome,
   GameLog,
   GameSaveData,
   GoalDefinition,
+  HomeTierId,
   InventoryEntry,
   Item,
   PlayerState,
   QuestDefinition,
   RandomEventDefinition,
   RandomEventEffect,
+  RoomId,
   SkillId,
+  WallThemeId,
+  WeatherType,
   WorldType,
 } from './types';
+
+export {
+  generateQuickTasks,
+  getActiveCompanion,
+  getBusinessDailyFinance,
+  getBusinessDef,
+  getBusinessUpgradeCost,
+  getEffectiveBankInterestCap,
+  getEquippedSetBonuses,
+  getHomeBonuses,
+  getHomeComfortScore,
+  getHomeTierDef,
+  getInventoryCapacity,
+  getOwnedBusinessPerks,
+  getQuestAccessStatus,
+  getRoomUpgradeCost,
+  getSkillMilestoneBonuses,
+  getTrainerBoostCost,
+  getVillageMerchantStock,
+  getWeatherMeta,
+};
 
 export type RandomFn = () => number;
 
@@ -143,11 +198,12 @@ export function getAccessoryLootBonus(player: PlayerState): number {
 }
 
 export function getGearUpgradePowerPerTier(craftingLevel: number): number {
-  return GameConfig.GEAR_UPGRADE_BASE_POWER + Math.floor(Math.max(0, craftingLevel - 1) / 3);
+  const extraLv15 = craftingLevel >= 15 ? 4 : 0;
+  return GameConfig.GEAR_UPGRADE_BASE_POWER + Math.floor(Math.max(0, craftingLevel - 1) / 3) + extraLv15;
 }
 
 export function getMealFocusWinBonusPct(cookingLevel: number): number {
-  return Math.min(15, 5 + Math.floor(((Math.max(1, cookingLevel) - 1) * 10) / 9));
+  return Math.min(15, 5 + Math.floor(((Math.max(1, cookingLevel) - 1) * 10) / 14));
 }
 
 export function getMealVitalityHpBuff(cookingLevel: number): number {
@@ -156,7 +212,8 @@ export function getMealVitalityHpBuff(cookingLevel: number): number {
 
 export function getNegotiationBonusPct(player: PlayerState): number {
   const level = getSkillLevel(player, 'negotiation');
-  return Math.round((level - 1) * GameConfig.NEGOTIATION_BONUS_PER_LEVEL * 100);
+  const extraLv15 = getSkillMilestoneBonuses(player).negotiationExtraSellPct;
+  return Math.round((level - 1) * GameConfig.NEGOTIATION_BONUS_PER_LEVEL * 100) + extraLv15;
 }
 
 export function getMaxHp(heroLevel: number, accessoryHpBonus: number = 0): number {
@@ -165,8 +222,10 @@ export function getMaxHp(heroLevel: number, accessoryHpBonus: number = 0): numbe
 
 export function getPlayerMaxHp(player: PlayerState): number {
   const fitnessBonus = Math.max(0, getSkillLevel(player, 'fitness') - 1) * GameConfig.FITNESS_HP_PER_LEVEL;
+  const skillPerkHp = getSkillMilestoneBonuses(player).fitnessHpBonus;
   const bestiaryBonus = getBestiaryBonuses(player).maxHpBonus;
-  return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player)) + fitnessBonus + bestiaryBonus;
+  const setHpBonus = getEquippedSetBonuses(player).maxHp;
+  return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player)) + fitnessBonus + skillPerkHp + bestiaryBonus + setHpBonus;
 }
 
 export function getXpToNextLevel(heroLevel: number): number {
@@ -183,7 +242,23 @@ export function getHeroPower(player: PlayerState): number {
     (getEquippedArmor(player)?.power ?? 0) +
     (player.armorId ? (player.armorUpgrade ?? 0) * powerPerTier : 0);
   const bestiary = getBestiaryBonuses(player);
-  return player.attack + player.defense + weaponPower + armorPower + bestiary.attackBonus + bestiary.defenseBonus;
+  const setBonuses = getEquippedSetBonuses(player);
+  const companion = getActiveCompanion(player);
+  const skillDef = getSkillMilestoneBonuses(player).fitnessDefBonus;
+  const tonicBonus = player.strengthTonicBonus ?? 0;
+  return (
+    player.attack +
+    player.defense +
+    weaponPower +
+    armorPower +
+    bestiary.attackBonus +
+    bestiary.defenseBonus +
+    setBonuses.attack +
+    setBonuses.defense +
+    (companion?.attackBonus ?? 0) +
+    skillDef +
+    tonicBonus
+  );
 }
 
 export function getAvailableBossTier(player: PlayerState): number {
@@ -192,11 +267,12 @@ export function getAvailableBossTier(player: PlayerState): number {
 }
 
 export function getQuestTargetDifficulty(quest: QuestDefinition, player: PlayerState): number {
+  const nightDelta = player.timeOfDay === 'NIGHT' ? 6 : 0;
   if (quest.difficulty !== 'BOSS') {
-    return quest.baseDifficulty;
+    return quest.baseDifficulty + nightDelta;
   }
   const tier = quest.bossTier ?? Math.max(1, getAvailableBossTier(player) || Math.floor(player.heroLevel / 5) || 1);
-  return quest.baseDifficulty + tier * GameConfig.BOSS_DIFFICULTY_PER_TIER;
+  return quest.baseDifficulty + tier * GameConfig.BOSS_DIFFICULTY_PER_TIER + nightDelta;
 }
 
 export function getQuestSuggestedMinPower(quest: QuestDefinition, player: PlayerState): number {
@@ -220,6 +296,25 @@ export function calculateWinChance(
     potionBonus +
     luckBonus;
   return Math.max(GameConfig.MIN_WIN_CHANCE, Math.min(GameConfig.MAX_WIN_CHANCE, raw));
+}
+
+export function getPlayerQuestExtraWinBonusPct(player: PlayerState): number {
+  const mealWinBonus = player.mealWinBonusPct ?? 0;
+  const bestiaryWinBonus = getBestiaryBonuses(player).winPctBonus;
+  const setWinBonus = getEquippedSetBonuses(player).winPct;
+  const companionWinBonus = getActiveCompanion(player)?.winPctBonus ?? 0;
+  const homeComfortBonus = getHomeBonuses(player).comfortBonusPct;
+  const weatherWinBonus = getWeatherMeta(player.weather ?? 'CLEAR').winPctBonus;
+  const luckyCharmBonus = player.luckyCharmActive ? 15 : 0;
+  return (
+    mealWinBonus +
+    bestiaryWinBonus +
+    setWinBonus +
+    companionWinBonus +
+    homeComfortBonus +
+    weatherWinBonus +
+    luckyCharmBonus
+  );
 }
 
 export function getItemEquipSlot(item: Item): EquipSlot | null {
@@ -251,11 +346,18 @@ export function getGearUpgradeSpec(player: PlayerState, slot: 'weapon' | 'armor'
     ingredients.push({ itemId: 'mat_shadow_dust', quantity: 1 });
   }
 
+  const baseMoneyCost = nextTier * 20_000;
+  const craftDiscount = getSkillMilestoneBonuses(player).craftingCostDiscountPct;
+  const smithDiscount = (player.friends?.smith ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 15 : 0;
+  const bizDiscount = getOwnedBusinessPerks(player).gearUpgradeDiscountPct;
+  const totalDiscountPct = Math.min(50, craftDiscount + smithDiscount + bizDiscount);
+  const finalMoneyCost = Math.max(4_000, Math.round((baseMoneyCost * (100 - totalDiscountPct)) / 100 / 500) * 500);
+
   return {
     slot,
     currentTier,
     nextTier,
-    moneyCost: nextTier * 20_000,
+    moneyCost: finalMoneyCost,
     energyCost: 12 + nextTier * 2,
     ingredients,
     powerGain: getGearUpgradePowerPerTier(craftingLv),
@@ -291,12 +393,21 @@ export function getDailyMarketDeals(day: number): MarketDeal[] {
   return chosen;
 }
 
+export function getEffectiveMarketDealPrice(deal: MarketDeal, player: PlayerState): number {
+  const negExtra = getSkillMilestoneBonuses(player).negotiationMarketExtraDiscountPct;
+  const merchantFriendExtra = (player.friends?.merchant ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 10 : 0;
+  const extraPct = Math.min(25, negExtra + merchantFriendExtra);
+  if (extraPct <= 0) return deal.discountedPrice;
+  return Math.max(1_000, Math.round((deal.discountedPrice * (100 - extraPct)) / 100 / 500) * 500);
+}
+
 export function getOnlinePriceInfo(item: Item, player: PlayerState): OnlinePriceInfo {
   const hash = deterministicHash(`online_${player.day}_${item.id}`);
-  const step = hash % 14; // 0..13 -> 0.80..1.45
+  const step = hash % 14;
   const multiplier = Number((0.8 + step * 0.05).toFixed(2));
   const negotiationBonusPct = getNegotiationBonusPct(player);
-  const negotiationMult = 1 + negotiationBonusPct / 100;
+  const caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct;
+  const negotiationMult = 1 + (negotiationBonusPct + caravanBonusPct) / 100;
   const rawPrice = item.sellValue * multiplier * negotiationMult;
   const unitPrice = Math.max(500, Math.round(rawPrice / 500) * 500);
   const trend: 'UP' | 'DOWN' | 'NORMAL' =
@@ -306,7 +417,8 @@ export function getOnlinePriceInfo(item: Item, player: PlayerState): OnlinePrice
 
 export function getEffectiveLootSellValue(item: Item, player: PlayerState): number {
   if (item.type === 'loot' || item.type === 'material') {
-    const negotiationMult = 1 + getNegotiationBonusPct(player) / 100;
+    const caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct;
+    const negotiationMult = 1 + (getNegotiationBonusPct(player) + caravanBonusPct) / 100;
     return Math.max(500, Math.round((item.sellValue * negotiationMult) / 500) * 500);
   }
   return item.sellValue;
@@ -413,11 +525,29 @@ export function createInitialSaveData(now: number = Date.now()): GameSaveData {
       },
       regionProgress: { ...INITIAL_REGION_PROGRESS },
       regionBossCleared: { ...INITIAL_REGION_BOSS_CLEARED },
+      regionReputation: { ...INITIAL_REGION_REPUTATION },
+      regionRepMilestonesClaimed: {},
+      revealedHiddenRegions: {},
+      visitedLocations: {},
       bestiary: { ...INITIAL_BESTIARY },
       bestiaryMilestones: {},
       bountyDay: 1,
       bounties: generateDailyBounties(1),
       dungeon: { ...INITIAL_PLAYER.dungeon, accumulatedLootIds: [] },
+      home: {
+        ...INITIAL_PLAYER.home,
+        rooms: { ...INITIAL_PLAYER.home.rooms },
+        placedFurnitureIds: [],
+      },
+      businesses: [],
+      lastDailyIncomeSummary: null,
+      friends: { ...INITIAL_PLAYER.friends },
+      friendLastChatDay: { ...INITIAL_PLAYER.friendLastChatDay },
+      quickTaskDay: 1,
+      quickTasks: generateQuickTasks(1),
+      ownedCompanionIds: [],
+      completedQuestIds: {},
+      dailyQuestsCompletedIds: [],
     },
     inventory: [{ itemId: 'pot_healing', quantity: 1 }],
     logs: [
@@ -438,9 +568,14 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
   const base = createInitialSaveData();
   const parsedPlayer = parsed.player ?? ({} as Partial<PlayerState>);
   const day = parsedPlayer.day ?? base.player.day;
-  const parsedBounties = Array.isArray(parsedPlayer.bounties) && parsedPlayer.bounties.length > 0 && parsedPlayer.bountyDay === day
-    ? parsedPlayer.bounties
-    : generateDailyBounties(day);
+  const parsedBounties =
+    Array.isArray(parsedPlayer.bounties) && parsedPlayer.bounties.length > 0 && parsedPlayer.bountyDay === day
+      ? parsedPlayer.bounties
+      : generateDailyBounties(day);
+  const parsedQuickTasks =
+    Array.isArray(parsedPlayer.quickTasks) && parsedPlayer.quickTasks.length > 0 && parsedPlayer.quickTaskDay === day
+      ? parsedPlayer.quickTasks
+      : generateQuickTasks(day);
 
   return {
     player: {
@@ -452,21 +587,14 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
         crafting: { ...INITIAL_SKILLS.crafting, ...(parsedPlayer.skills?.crafting ?? {}) },
         negotiation: { ...INITIAL_SKILLS.negotiation, ...(parsedPlayer.skills?.negotiation ?? {}) },
       },
-      regionProgress: {
-        ...INITIAL_REGION_PROGRESS,
-        ...(parsedPlayer.regionProgress ?? {}),
-      },
-      regionBossCleared: {
-        ...INITIAL_REGION_BOSS_CLEARED,
-        ...(parsedPlayer.regionBossCleared ?? {}),
-      },
-      bestiary: {
-        ...INITIAL_BESTIARY,
-        ...(parsedPlayer.bestiary ?? {}),
-      },
-      bestiaryMilestones: {
-        ...(parsedPlayer.bestiaryMilestones ?? {}),
-      },
+      regionProgress: { ...INITIAL_REGION_PROGRESS, ...(parsedPlayer.regionProgress ?? {}) },
+      regionBossCleared: { ...INITIAL_REGION_BOSS_CLEARED, ...(parsedPlayer.regionBossCleared ?? {}) },
+      regionReputation: { ...INITIAL_REGION_REPUTATION, ...(parsedPlayer.regionReputation ?? {}) },
+      regionRepMilestonesClaimed: { ...(parsedPlayer.regionRepMilestonesClaimed ?? {}) },
+      revealedHiddenRegions: { ...(parsedPlayer.revealedHiddenRegions ?? {}) },
+      visitedLocations: { ...(parsedPlayer.visitedLocations ?? {}) },
+      bestiary: { ...INITIAL_BESTIARY, ...(parsedPlayer.bestiary ?? {}) },
+      bestiaryMilestones: { ...(parsedPlayer.bestiaryMilestones ?? {}) },
       bountyDay: day,
       bounties: parsedBounties,
       dungeon: {
@@ -476,6 +604,27 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
           ? parsedPlayer.dungeon.accumulatedLootIds
           : [],
       },
+      home: {
+        ...base.player.home,
+        ...(parsedPlayer.home ?? {}),
+        rooms: { ...base.player.home.rooms, ...(parsedPlayer.home?.rooms ?? {}) },
+        placedFurnitureIds: Array.isArray(parsedPlayer.home?.placedFurnitureIds)
+          ? parsedPlayer.home.placedFurnitureIds
+          : [],
+      },
+      businesses: Array.isArray(parsedPlayer.businesses) ? parsedPlayer.businesses : [],
+      lastDailyIncomeSummary: parsedPlayer.lastDailyIncomeSummary ?? null,
+      friends: { ...base.player.friends, ...(parsedPlayer.friends ?? {}) },
+      friendLastChatDay: { ...base.player.friendLastChatDay, ...(parsedPlayer.friendLastChatDay ?? {}) },
+      quickTaskDay: day,
+      quickTasks: parsedQuickTasks,
+      ownedCompanionIds: Array.isArray(parsedPlayer.ownedCompanionIds) ? parsedPlayer.ownedCompanionIds : [],
+      completedQuestIds: { ...(parsedPlayer.completedQuestIds ?? {}) },
+      dailyQuestsCompletedDay: parsedPlayer.dailyQuestsCompletedDay ?? day,
+      dailyQuestsCompletedIds:
+        parsedPlayer.dailyQuestsCompletedDay === day && Array.isArray(parsedPlayer.dailyQuestsCompletedIds)
+          ? parsedPlayer.dailyQuestsCompletedIds
+          : [],
     },
     inventory: Array.isArray(parsed.inventory) ? parsed.inventory : base.inventory,
     logs: Array.isArray(parsed.logs) ? parsed.logs : base.logs,
@@ -510,6 +659,12 @@ function addInventoryItem(inventory: InventoryEntry[], itemId: string, delta: nu
 
 function getItemQuantity(inventory: InventoryEntry[], itemId: string): number {
   return inventory.find((entry) => entry.itemId === itemId)?.quantity ?? 0;
+}
+
+function hasInventoryRoomForNewStack(inventory: InventoryEntry[], player: PlayerState, itemId: string): boolean {
+  if (getItemQuantity(inventory, itemId) > 0) return true;
+  const activeStacks = inventory.filter((e) => e.quantity > 0).length;
+  return activeStacks < getInventoryCapacity(player);
 }
 
 function applySkillXp(
@@ -548,6 +703,26 @@ function applySkillXp(
     };
   }
   return { player: nextPlayer, leveledUp, newLevel: level };
+}
+
+function incrementQuickTask(
+  player: PlayerState,
+  type: 'COOK_MEAL' | 'WORK_JOB' | 'TRAIN_SKILL' | 'CHAT_FRIEND'
+): PlayerState {
+  const activeTasks =
+    player.quickTaskDay === player.day && player.quickTasks?.length
+      ? player.quickTasks
+      : generateQuickTasks(player.day);
+  const nextTasks = activeTasks.map((qt) =>
+    qt.type === type && !qt.claimed && qt.currentCount < qt.targetCount
+      ? { ...qt, currentCount: Math.min(qt.targetCount, qt.currentCount + 1) }
+      : qt
+  );
+  return {
+    ...player,
+    quickTaskDay: player.day,
+    quickTasks: nextTasks,
+  };
 }
 
 function recordEnemyDefeatAndBounties(
@@ -647,13 +822,19 @@ function applyXpAndLevelUp(
       unlockToasts.push('Terbuka: Wilayah "Pegunungan Beku" & Misi Elit "Kawah Golem Obsidian" (Level 8)!');
     }
     if (prevLevel < 10 && nextLevel >= 10) {
-      unlockToasts.push('Terbuka: Bos "Kubah Titan Golem" (Level 10)!');
+      unlockToasts.push('Terbuka: Bos "Kubah Titan Golem" & Wilayah "Kuil Bawah Laut" (Level 10)!');
     }
     if (prevLevel < 11 && nextLevel >= 11) {
       unlockToasts.push('Terbuka: Wilayah "Kastil Bayangan" & Misi Elit "Sarang Wyrm Purba" (Level 11)!');
     }
+    if (prevLevel < 13 && nextLevel >= 13) {
+      unlockToasts.push('Terbuka: Wilayah "Gurun Bara Abadi" (Level 13)!');
+    }
     if (prevLevel < 15 && nextLevel >= 15) {
       unlockToasts.push('Terbuka: Bos Tertinggi "Puncak Kaisar Naga" (Level 15)!');
+    }
+    if (prevLevel < 16 && nextLevel >= 16) {
+      unlockToasts.push('Terbuka: Wilayah Puncak "Kepulauan Langit" (Level 16)!');
     }
   }
 
@@ -805,6 +986,20 @@ function pickRandomEvent(
   return filtered[index] ?? null;
 }
 
+function pickBusinessEvent(lastEventId: string | null, rng: RandomFn): RandomEventDefinition | null {
+  if (BUSINESS_EVENTS.length === 0) return null;
+  const filtered = BUSINESS_EVENTS.length > 1 ? BUSINESS_EVENTS.filter((ev) => ev.id !== lastEventId) : BUSINESS_EVENTS;
+  const index = Math.min(filtered.length - 1, Math.floor(rng() * filtered.length));
+  return filtered[index] ?? null;
+}
+
+function rollWeather(day: number, rng: RandomFn): WeatherType {
+  const r = rng();
+  if (r < 0.55) return 'CLEAR';
+  if (r < 0.8) return 'RAIN';
+  return day % 2 === 0 ? 'FOG' : 'FOG';
+}
+
 export const GameEngine = {
   performJob(state: GameSaveData, jobId: string, now: number = Date.now()): ActionResult {
     const job = JOBS.find((item) => item.id === jobId);
@@ -817,6 +1012,17 @@ export const GameEngine = {
         ok: false,
         message: `Pekerjaan ${job.name} baru terbuka di Hari ke-${job.unlockDay}.`,
       };
+    }
+    if (job.requiredSkillId && job.requiredSkillLevel) {
+      const curLv = getSkillLevel(state.player, job.requiredSkillId);
+      if (curLv < job.requiredSkillLevel) {
+        const sName = SKILLS.find((s) => s.id === job.requiredSkillId)?.name ?? job.requiredSkillId;
+        return {
+          state,
+          ok: false,
+          message: `Butuh Keahlian ${sName} Level ${job.requiredSkillLevel} untuk bekerja sebagai ${job.name}.`,
+        };
+      }
     }
     if (state.player.energy < job.energyCost) {
       return {
@@ -832,6 +1038,7 @@ export const GameEngine = {
       money: state.player.money + job.pay,
       totalMoneyEarned: state.player.totalMoneyEarned + job.pay,
     };
+    nextPlayer = incrementQuickTask(nextPlayer, 'WORK_JOB');
 
     const msg = `Menyelesaikan ${job.name}: +${formatRupiah(job.pay)} (-${job.energyCost} Energi).`;
     let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
@@ -870,9 +1077,14 @@ export const GameEngine = {
       };
     }
 
+    const homeBonus = getHomeBonuses(state.player);
+    const bizPerks = getOwnedBusinessPerks(state.player);
+    const extraEnergy = actionId === 'REST' ? homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy : 0;
+    const extraHp = actionId === 'REST' ? homeBonus.bedroomHpBonus + bizPerks.restExtraHp : 0;
+
     const maxHp = getPlayerMaxHp(state.player);
-    const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + action.energyRestore);
-    const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore);
+    const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + action.energyRestore + extraEnergy);
+    const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore + extraHp);
     const energyGain = nextEnergy - state.player.energy;
     const hpGain = nextHp - state.player.hp;
     const clearedRest = actionId === 'REST' || nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest;
@@ -917,21 +1129,29 @@ export const GameEngine = {
     if (!act) {
       return { state, ok: false, message: 'Aktivitas tidak ditemukan.' };
     }
+    const cookFriendDiscount =
+      act.category === 'COOKING' && (state.player.friends?.cook ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 0.3 : 0;
+    const actualCost = Math.round((act.moneyCost * (1 - cookFriendDiscount)) / 500) * 500;
+
     if (state.player.energy < act.energyCost) {
       return { state, ok: false, message: `Energi tidak cukup! Butuh ${act.energyCost} energi.` };
     }
-    if (state.player.money < act.moneyCost) {
-      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(act.moneyCost)}).` };
+    if (state.player.money < actualCost) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(actualCost)}).` };
     }
 
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - act.energyCost),
-      money: state.player.money - act.moneyCost,
+      money: state.player.money - actualCost,
     };
 
     const skillRes = applySkillXp(nextPlayer, act.skillId, act.skillXpReward);
     nextPlayer = skillRes.player;
+
+    const homeBonuses = getHomeBonuses(nextPlayer);
+    const skillPerks = getSkillMilestoneBonuses(nextPlayer);
+    const cookFriendWinBonus = (nextPlayer.friends?.cook ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 2 : 0;
 
     let effectDesc = '';
     if (act.id === 'act_gym') {
@@ -941,14 +1161,25 @@ export const GameEngine = {
       effectDesc = '+6 HP pulih';
     } else if (act.id === 'act_cook_focus') {
       const cookingLv = getSkillLevel(nextPlayer, 'cooking');
-      const bonus = getMealFocusWinBonusPct(cookingLv);
+      const bonus =
+        getMealFocusWinBonusPct(cookingLv) +
+        homeBonuses.kitchenWinBonus +
+        skillPerks.cookingExtraWinPct +
+        cookFriendWinBonus;
       nextPlayer.mealWinBonusPct = bonus;
-      effectDesc = `Buff +${bonus}% Peluang Menang (1 misi)`;
+      nextPlayer.mealBuffQuestsRemaining = skillPerks.cookingDurationQuests;
+      nextPlayer = incrementQuickTask(nextPlayer, 'COOK_MEAL');
+      effectDesc = `Buff +${bonus}% Peluang Menang (${skillPerks.cookingDurationQuests} misi)`;
     } else if (act.id === 'act_cook_hearty') {
       const cookingLv = getSkillLevel(nextPlayer, 'cooking');
-      const hpBuff = getMealVitalityHpBuff(cookingLv);
+      const hpBuff =
+        getMealVitalityHpBuff(cookingLv) +
+        homeBonuses.kitchenHpBuffBonus +
+        skillPerks.cookingExtraHpBuff;
       nextPlayer.mealHpBuff = hpBuff;
-      effectDesc = `Buff Serap ${hpBuff} luka di misi berikutnya`;
+      nextPlayer.mealBuffQuestsRemaining = skillPerks.cookingDurationQuests;
+      nextPlayer = incrementQuickTask(nextPlayer, 'COOK_MEAL');
+      effectDesc = `Buff Serap ${hpBuff} luka (${skillPerks.cookingDurationQuests} misi)`;
     } else if (act.id === 'act_study_library') {
       nextPlayer.libraryXpBonusPct = 35;
       effectDesc = 'Buff +35% XP pada misi berikutnya';
@@ -957,9 +1188,8 @@ export const GameEngine = {
     }
 
     const skillDef = SKILLS.find((s) => s.id === act.skillId);
-    const skillToast = skillRes.leveledUp && skillDef
-      ? `Keahlian ${skillDef.name} naik ke Level ${skillRes.newLevel}!`
-      : null;
+    const skillToast =
+      skillRes.leveledUp && skillDef ? `Keahlian ${skillDef.name} naik ke Level ${skillRes.newLevel}!` : null;
 
     const msg = `${act.name}: ${effectDesc} (+${act.skillXpReward} XP ${skillDef?.name ?? ''}).`;
     let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
@@ -1004,11 +1234,18 @@ export const GameEngine = {
         message: `Butuh Keahlian Kerajinan Level ${recipe.minCraftingLevel} untuk meracik ${recipe.name}.`,
       };
     }
+    const craftDiscount = getSkillMilestoneBonuses(state.player).craftingCostDiscountPct;
+    const smithDiscount = (state.player.friends?.smith ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 15 : 0;
+    const finalMoneyCost = Math.max(
+      1_000,
+      Math.round((recipe.moneyCost * (100 - Math.min(40, craftDiscount + smithDiscount))) / 100 / 500) * 500
+    );
+
     if (state.player.energy < recipe.energyCost) {
       return { state, ok: false, message: `Energi tidak cukup! Butuh ${recipe.energyCost} energi.` };
     }
-    if (state.player.money < recipe.moneyCost) {
-      return { state, ok: false, message: `Biaya bengkel tidak cukup (${formatRupiah(recipe.moneyCost)}).` };
+    if (state.player.money < finalMoneyCost) {
+      return { state, ok: false, message: `Biaya bengkel tidak cukup (${formatRupiah(finalMoneyCost)}).` };
     }
     for (const ing of recipe.ingredients) {
       if (getItemQuantity(state.inventory, ing.itemId) < ing.quantity) {
@@ -1026,7 +1263,6 @@ export const GameEngine = {
       nextInventory = addInventoryItem(nextInventory, ing.itemId, -ing.quantity);
     }
 
-    // Crafting level 5+ gives +1 bonus potion yield!
     const bonusYield = craftingLv >= 5 ? 1 : 0;
     const totalYield = recipe.resultQty + bonusYield;
     nextInventory = addInventoryItem(nextInventory, recipe.resultItemId, totalYield);
@@ -1034,7 +1270,7 @@ export const GameEngine = {
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - recipe.energyCost),
-      money: state.player.money - recipe.moneyCost,
+      money: state.player.money - finalMoneyCost,
     };
 
     const skillRes = applySkillXp(nextPlayer, 'crafting', recipe.skillXpReward);
@@ -1157,48 +1393,160 @@ export const GameEngine = {
   advanceDay(state: GameSaveData, rng: RandomFn = Math.random, now: number = Date.now()): ActionResult {
     const prevDay = state.player.day;
     const nextDay = prevDay + 1;
+    const homeBonus = getHomeBonuses(state.player);
     const maxHp = getPlayerMaxHp(state.player);
-    const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE);
-    const nextHp = Math.min(maxHp, state.player.hp + GameConfig.NEXT_DAY_HP_RESTORE);
+    const nextEnergy = Math.min(
+      GameConfig.MAX_ENERGY,
+      state.player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE + homeBonus.bedroomEnergyBonus
+    );
+    const nextHp = Math.min(
+      maxHp,
+      state.player.hp + GameConfig.NEXT_DAY_HP_RESTORE + homeBonus.bedroomHpBonus
+    );
 
     const missedYesterday = state.player.lastActionDay < prevDay;
     const nextStreak = missedYesterday ? 0 : state.player.dailyStreak;
 
     const unlockToasts: string[] = [];
     let nextLogs = state.logs;
+    let nextInventory = state.inventory.map((e) => ({ ...e }));
+    let nextMoney = state.player.money;
+    let totalEarned = state.player.totalMoneyEarned;
+    let nextBankBalance = state.player.bankBalance ?? 0;
+    let nextHome = {
+      ...state.player.home,
+      rooms: { ...(state.player.home?.rooms ?? { bedroom: 0, kitchen: 0, study: 0, storage: 0, garden: 0 }) },
+      placedFurnitureIds: [...(state.player.home?.placedFurnitureIds ?? [])],
+    };
+
+    // 1. Process Businesses Passive Income & Upkeep
+    let grossBusinessIncome = 0;
+    let businessUpkeep = 0;
+    const businessBreakdown: DailyIncomeSummary['businessBreakdown'] = [];
+    for (const biz of state.player.businesses ?? []) {
+      const def = getBusinessDef(biz.id);
+      const finance = getBusinessDailyFinance(biz);
+      grossBusinessIncome += finance.gross;
+      businessUpkeep += finance.upkeep;
+      businessBreakdown.push({
+        id: biz.id,
+        name: biz.customName || def?.name || biz.id,
+        gross: finance.gross,
+        upkeep: finance.upkeep,
+        net: finance.net,
+      });
+    }
+    const netBusinessIncome = grossBusinessIncome - businessUpkeep;
+    nextMoney = Math.max(0, nextMoney + netBusinessIncome);
+    if (netBusinessIncome > 0) {
+      totalEarned += netBusinessIncome;
+    }
+
+    // 2. Bank Daily Interest (capped)
+    const bankCap = getEffectiveBankInterestCap(state.player);
+    const bankInterest =
+      nextBankBalance > 0
+        ? Math.min(bankCap, Math.floor(nextBankBalance * GameConfig.BANK_DAILY_INTEREST_RATE))
+        : 0;
+    nextBankBalance += bankInterest;
+    if (bankInterest > 0) {
+      totalEarned += bankInterest;
+    }
+
+    // 3. Home 7-day Upkeep & Garden Herbs + Farm Herbs
+    let homeUpkeepCharged = 0;
+    const tierDef = getHomeTierDef(nextHome.tier);
+    if (tierDef && nextDay % GameConfig.HOME_UPKEEP_INTERVAL_DAYS === 0) {
+      if (nextMoney >= tierDef.weeklyUpkeep) {
+        nextMoney -= tierDef.weeklyUpkeep;
+        homeUpkeepCharged = tierDef.weeklyUpkeep;
+        nextHome.upkeepPaidDay = nextDay;
+        nextHome.upkeepUnpaid = false;
+      } else {
+        nextHome.upkeepUnpaid = true;
+        unlockToasts.push(`Biaya perawatan rumah (${formatRupiah(tierDef.weeklyUpkeep)}) tertunggak! Bonus rumah nonaktif sementara.`);
+      }
+    }
+
+    const activeGardenHerbs = !nextHome.upkeepUnpaid && nextHome.tier ? nextHome.rooms.garden : 0;
+    const farmHerbs = getOwnedBusinessPerks(state.player).farmHerbsDaily;
+    const gardenHerbsGained = activeGardenHerbs + farmHerbs;
+    if (gardenHerbsGained > 0) {
+      nextInventory = addInventoryItem(nextInventory, 'mat_forest_herb', gardenHerbsGained);
+    }
+
+    const summary: DailyIncomeSummary | null =
+      businessBreakdown.length > 0 || bankInterest > 0 || homeUpkeepCharged > 0 || gardenHerbsGained > 0
+        ? {
+            day: nextDay,
+            grossBusinessIncome,
+            businessUpkeep,
+            netBusinessIncome,
+            bankInterest,
+            homeUpkeepCharged,
+            gardenHerbsGained,
+            businessBreakdown,
+          }
+        : null;
+
     const baseMsg = `Memasuki Hari ke-${nextDay}. Energi pulih menjadi ${nextEnergy}/100.`;
     nextLogs = appendLog(nextLogs, 'REAL', baseMsg, nextDay, now);
+
+    if (summary) {
+      const parts: string[] = [];
+      if (businessBreakdown.length > 0) parts.push(`Usaha ${formatRupiah(netBusinessIncome)} bersih`);
+      if (bankInterest > 0) parts.push(`Bunga Bank +${formatRupiah(bankInterest)}`);
+      if (gardenHerbsGained > 0) parts.push(`+${gardenHerbsGained} Herba`);
+      if (homeUpkeepCharged > 0) parts.push(`Perawatan Rumah -${formatRupiah(homeUpkeepCharged)}`);
+      if (parts.length > 0) {
+        nextLogs = appendLog(nextLogs, 'REAL', `Ringkasan Hari ke-${nextDay}: ${parts.join(' · ')}.`, nextDay, now + 1);
+      }
+    }
 
     if (prevDay < 5 && nextDay >= 5) {
       const unlockMsg = 'Terbuka: Pekerjaan baru "Kurir Ekspres" di Dunia Nyata!';
       unlockToasts.push(unlockMsg);
-      nextLogs = appendLog(nextLogs, 'REAL', unlockMsg, nextDay, now + 1);
+      nextLogs = appendLog(nextLogs, 'REAL', unlockMsg, nextDay, now + 2);
     }
     if (prevDay < 10 && nextDay >= 10) {
       const unlockMsg = 'Terbuka: Pekerjaan baru "Mentor & Tutor Privat" di Dunia Nyata!';
       unlockToasts.push(unlockMsg);
-      nextLogs = appendLog(nextLogs, 'REAL', unlockMsg, nextDay, now + 2);
+      nextLogs = appendLog(nextLogs, 'REAL', unlockMsg, nextDay, now + 3);
     }
 
     let pendingEvent: RandomEventDefinition | null = null;
     if (rng() < GameConfig.REAL_EVENT_CHANCE) {
       pendingEvent = pickRandomEvent('REAL', state.player.lastRealEventId, rng);
+    } else if ((state.player.businesses?.length ?? 0) > 0 && rng() < GameConfig.BUSINESS_EVENT_CHANCE) {
+      pendingEvent = pickBusinessEvent(state.player.lastRealEventId, rng);
     }
+
+    const nextWeather = rollWeather(nextDay, rng);
 
     const nextPlayer: PlayerState = {
       ...state.player,
       day: nextDay,
       energy: nextEnergy,
       hp: nextHp,
+      money: nextMoney,
+      totalMoneyEarned: totalEarned,
+      bankBalance: nextBankBalance,
+      home: nextHome,
+      lastDailyIncomeSummary: summary,
       mustRest: false,
       dailyStreak: nextStreak,
       pendingEventId: pendingEvent ? pendingEvent.id : state.player.pendingEventId,
       lastRealEventId: pendingEvent ? pendingEvent.id : state.player.lastRealEventId,
       bountyDay: nextDay,
       bounties: generateDailyBounties(nextDay),
+      quickTaskDay: nextDay,
+      quickTasks: generateQuickTasks(nextDay),
+      dailyQuestsCompletedDay: nextDay,
+      dailyQuestsCompletedIds: [],
+      weather: nextWeather,
     };
 
-    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
 
     return {
       ok: true,
@@ -1229,7 +1577,23 @@ export const GameEngine = {
         message: `Butuh Pahlawan Level ${reqLv} untuk membeli ${item.name}.`,
       };
     }
-    const finalPrice = customPrice ?? item.price;
+    if (!hasInventoryRoomForNewStack(state.inventory, state.player, item.id)) {
+      return {
+        state,
+        ok: false,
+        message: `Gudang inventori penuh (${getInventoryCapacity(state.player)} slot)! Jual barang atau perluas Ruang Gudang di Rumah.`,
+      };
+    }
+
+    let computedPrice = item.price;
+    if (customPrice == null && (item.type === 'potion' || item.type === 'scroll')) {
+      const herbDiscount = getOwnedBusinessPerks(state.player).potionScrollDiscountPct;
+      if (herbDiscount > 0) {
+        computedPrice = Math.max(1_000, Math.round((item.price * (100 - herbDiscount)) / 100 / 500) * 500);
+      }
+    }
+    const finalPrice = customPrice ?? computedPrice;
+
     if (state.player.money < finalPrice) {
       return {
         state,
@@ -1285,7 +1649,8 @@ export const GameEngine = {
     if (!deal) {
       return { state, ok: false, message: 'Promo pasar hari ini tidak tersedia untuk item tersebut.' };
     }
-    const res = GameEngine.buyItem(state, itemId, now, deal.discountedPrice);
+    const effectivePrice = getEffectiveMarketDealPrice(deal, state.player);
+    const res = GameEngine.buyItem(state, itemId, now, effectivePrice);
     if (!res.ok) return res;
 
     const skillRes = applySkillXp(res.state.player, 'negotiation', 8);
@@ -1364,13 +1729,20 @@ export const GameEngine = {
     };
   },
 
-  useItem(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
+  useItem(state: GameSaveData, itemId: string, now: number = Date.now(), targetRegionId?: string): ActionResult {
     const item = ITEM_MAP[itemId];
     if (!item || !isUsableItem(item)) {
       return { state, ok: false, message: 'Item ini tidak dapat digunakan.' };
     }
     if (getItemQuantity(state.inventory, itemId) <= 0) {
       return { state, ok: false, message: `Stok ${item.name} habis.` };
+    }
+    if (item.effectType === 'MAP_FRAGMENT') {
+      const regionId =
+        targetRegionId ??
+        REGIONS.find((r) => state.player.heroLevel >= r.unlockLevel && !state.player.revealedHiddenRegions?.[r.id])?.id ??
+        'reg_foggy_forest';
+      return GameEngine.useMapFragment(state, regionId, now);
     }
 
     const nextInventory = addInventoryItem(state.inventory, itemId, -1);
@@ -1392,6 +1764,17 @@ export const GameEngine = {
         msg = `Menggunakan ${item.name}: memulihkan +${healed} HP (HP ${nextHp}/${maxHp}).`;
         break;
       }
+      case 'ANTIDOTE_CURE': {
+        const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
+        const healed = nextHp - nextPlayer.hp;
+        nextPlayer = {
+          ...nextPlayer,
+          hp: nextHp,
+          mustRest: false,
+        };
+        msg = `Menggunakan ${item.name}: memulihkan +${healed} HP & menyembuhkan kelelahan tempur!`;
+        break;
+      }
       case 'RESTORE_ENERGY': {
         const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
         const gained = nextEnergy - nextPlayer.energy;
@@ -1402,7 +1785,7 @@ export const GameEngine = {
       case 'FOOD_ENERGY': {
         const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
         const energyGain = nextEnergy - nextPlayer.energy;
-        const hpBonus = item.id === 'food_bento' ? 10 : 0;
+        const hpBonus = item.id === 'food_bento' ? 10 : item.id === 'food_artisan_pie' ? 15 : 0;
         const nextHp = Math.min(maxHp, nextPlayer.hp + hpBonus);
         const hpGain = nextHp - nextPlayer.hp;
         nextPlayer = {
@@ -1421,6 +1804,33 @@ export const GameEngine = {
         const bonusPct = Math.round(GameConfig.POTION_WIN_CHANCE_BONUS * 100);
         nextPlayer = { ...nextPlayer, activePotionAttackBonus: bonusPct };
         msg = `Menggunakan ${item.name}: +${bonusPct}% Peluang menang untuk 1 misi berikutnya!`;
+        break;
+      }
+      case 'STRENGTH_TONIC': {
+        nextPlayer = { ...nextPlayer, strengthTonicBonus: effVal };
+        msg = `Menggunakan ${item.name}: +${effVal} Kekuatan Serangan untuk 1 misi berikutnya!`;
+        break;
+      }
+      case 'LUCKY_CHARM': {
+        nextPlayer = { ...nextPlayer, luckyCharmActive: true };
+        msg = `Menggunakan ${item.name}: +15% Peluang Menang & +15% Jarahan pada misi berikutnya!`;
+        break;
+      }
+      case 'REPAIR_KIT': {
+        const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
+        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 20);
+        nextPlayer = {
+          ...nextPlayer,
+          hp: nextHp,
+          energy: nextEnergy,
+          mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
+        };
+        msg = `Menggunakan ${item.name}: +${nextHp - state.player.hp} HP & +${nextEnergy - state.player.energy} Energi!`;
+        break;
+      }
+      case 'TELEPORT_SCROLL': {
+        nextPlayer = { ...nextPlayer, teleportScrollActive: true };
+        msg = `Menggunakan ${item.name}: Biaya energi misi berikutnya dipotong 50%!`;
         break;
       }
       case 'SHIELD_SURVIVE': {
@@ -1582,18 +1992,20 @@ export const GameEngine = {
         message: 'Pahlawan terluka! Istirahat di Dunia Nyata atau gunakan Ramuan Penyembuh terlebih dahulu.',
       };
     }
-    if (state.player.heroLevel < quest.unlockLevel) {
+    const access = getQuestAccessStatus(quest, state.player);
+    if (!access.unlocked) {
       return {
         state,
         ok: false,
-        message: `Misi ${quest.name} terbuka pada Level Pahlawan ${quest.unlockLevel}.`,
+        message: access.reason ?? `Misi ${quest.name} belum terbuka.`,
       };
     }
-    if (state.player.energy < quest.energyCost) {
+    const energyCost = state.player.teleportScrollActive ? Math.max(5, Math.ceil(quest.energyCost * 0.5)) : quest.energyCost;
+    if (state.player.energy < energyCost) {
       return {
         state,
         ok: false,
-        message: `Energi tidak cukup! Butuh ${quest.energyCost} energi untuk ${quest.name}.`,
+        message: `Energi tidak cukup! Butuh ${energyCost} energi untuk ${quest.name}.`,
       };
     }
 
@@ -1601,83 +2013,137 @@ export const GameEngine = {
     const questTarget = getQuestTargetDifficulty(quest, state.player);
     const hasPotionBonus = state.player.activePotionAttackBonus > 0;
     const accLuckPct = getAccessoryLuckBonus(state.player);
-    const mealWinBonus = state.player.mealWinBonusPct ?? 0;
-    const bestiaryWinBonus = getBestiaryBonuses(state.player).winPctBonus;
+    const extraWinPct = getPlayerQuestExtraWinBonusPct(state.player);
     const winChance = calculateWinChance(
       heroPower,
       questTarget,
       hasPotionBonus,
       accLuckPct,
-      mealWinBonus + bestiaryWinBonus
+      extraWinPct
     );
     const won = rng() <= winChance;
 
     const shieldWasActive = state.player.shieldScrollActive;
     const treasureWasActive = state.player.treasureScrollActive;
+    const luckyCharmWasActive = state.player.luckyCharmActive;
     const mealHpBuff = state.player.mealHpBuff ?? 0;
     const libraryXpBonusPct = state.player.libraryXpBonusPct ?? 0;
     const shieldTriggered = !won && shieldWasActive;
 
+    const prevMealRem = state.player.mealBuffQuestsRemaining ?? (state.player.mealWinBonusPct > 0 || state.player.mealHpBuff > 0 ? 1 : 0);
+    const nextMealRem = Math.max(0, prevMealRem - 1);
+
     let nextInventory = [...state.inventory.map((e) => ({ ...e }))];
     let nextPlayer: PlayerState = {
       ...state.player,
-      energy: Math.max(0, state.player.energy - quest.energyCost),
+      energy: Math.max(0, state.player.energy - energyCost),
       activePotionAttackBonus: 0,
+      strengthTonicBonus: 0,
+      luckyCharmActive: false,
+      teleportScrollActive: false,
       shieldScrollActive: shieldTriggered ? false : state.player.shieldScrollActive,
       treasureScrollActive: false,
-      mealWinBonusPct: 0,
-      mealHpBuff: 0,
+      mealBuffQuestsRemaining: nextMealRem,
+      mealWinBonusPct: nextMealRem > 0 ? state.player.mealWinBonusPct : 0,
+      mealHpBuff: nextMealRem > 0 ? state.player.mealHpBuff : 0,
       libraryXpBonusPct: 0,
       questsWon: state.player.questsWon + (won ? 1 : 0),
       lastCompletedQuestId: quest.id,
     };
 
     const armorReduction = Math.floor((getEquippedArmor(state.player)?.power ?? 0) * 0.2);
+    const companionDr = getActiveCompanion(state.player)?.damageReduction ?? 0;
     const rawDamage = won
       ? quest.minWinDamage + Math.floor(rng() * (quest.maxWinDamage - quest.minWinDamage + 1))
       : quest.minLossDamage + Math.floor(rng() * (quest.maxLossDamage - quest.minLossDamage + 1));
-    const afterArmorDamage = Math.max(2, rawDamage - armorReduction);
+    const afterArmorDamage = Math.max(2, rawDamage - armorReduction - companionDr);
     const damageTaken = shieldTriggered ? 0 : Math.max(0, afterArmorDamage - mealHpBuff);
 
     const bossTier = quest.difficulty === 'BOSS' ? (quest.bossTier ?? 1) : 0;
     const baseXp = won ? quest.xpReward : Math.floor(quest.xpReward * 0.25);
-    const xpGained = libraryXpBonusPct > 0 ? Math.round(baseXp * (1 + libraryXpBonusPct / 100)) : baseXp;
+    const companionXpPct = getActiveCompanion(state.player)?.xpPctBonus ?? 0;
+    const studyXpPct = getHomeBonuses(state.player).studyXpPct;
+    const nightXpPct = state.player.timeOfDay === 'NIGHT' ? 25 : 0;
+    const homeComfortXp = getHomeBonuses(state.player).comfortBonusPct;
+    const totalXpMult = 1 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp) / 100;
+    const xpGained = Math.round(baseXp * totalXpMult);
 
     let lootDropped: Item | null = null;
     let bonusLoot: Item | null = null;
     let rareLootDropped: Item | null = null;
     const gainedNames: string[] = [];
+    const unlockToasts: string[] = [];
 
-    if (won && quest.lootPool.length > 0) {
-      const lootId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
-      lootDropped = ITEM_MAP[lootId] ?? null;
-      if (lootDropped) {
-        nextInventory = addInventoryItem(nextInventory, lootDropped.id, 1);
-        gainedNames.push(lootDropped.name);
+    if (won) {
+      nextPlayer.completedQuestIds = { ...(nextPlayer.completedQuestIds ?? {}), [quest.id]: true };
+
+      if (quest.regionId) {
+        nextPlayer.regionReputation = {
+          ...(nextPlayer.regionReputation ?? {}),
+          [quest.regionId]: (nextPlayer.regionReputation?.[quest.regionId] ?? 0) + 12,
+        };
       }
 
-      const accLootChance = getAccessoryLootBonus(state.player) / 100;
-      const scrollLootChance = treasureWasActive ? GameConfig.TREASURE_SCROLL_LOOT_BONUS : 0;
-      const extraDropChance = accLootChance + scrollLootChance;
-      if (extraDropChance > 0 && rng() < extraDropChance) {
-        const extraId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
-        const extraItem = ITEM_MAP[extraId] ?? null;
-        if (extraItem) {
-          nextInventory = addInventoryItem(nextInventory, extraItem.id, 1);
-          bonusLoot = extraItem;
-          gainedNames.push(extraItem.name);
+      if (quest.isDaily && !(nextPlayer.dailyQuestsCompletedIds ?? []).includes(quest.id)) {
+        nextPlayer.dailyQuestsCompletedDay = nextPlayer.day;
+        nextPlayer.dailyQuestsCompletedIds = [...(nextPlayer.dailyQuestsCompletedIds ?? []), quest.id];
+        if (quest.dailyBonusMoney) {
+          nextPlayer.money += quest.dailyBonusMoney;
+          nextPlayer.totalMoneyEarned += quest.dailyBonusMoney;
+          unlockToasts.push(`Bonus Misi Harian: +${formatRupiah(quest.dailyBonusMoney)}!`);
         }
       }
 
-      if (quest.rareDropId) {
-        const baseRareChance = quest.rareDropChance ?? GameConfig.DEFAULT_RARE_DROP_CHANCE;
-        const effectiveRareChance = baseRareChance * (1 + extraDropChance);
-        if (rng() < effectiveRareChance) {
-          const rareItem = ITEM_MAP[quest.rareDropId] ?? null;
-          if (rareItem) {
-            nextInventory = addInventoryItem(nextInventory, rareItem.id, 1);
-            rareLootDropped = rareItem;
-            gainedNames.push(`${rareItem.name} [LANGKA]`);
+      if (quest.chainFinalRewardMoney || quest.chainFinalRewardItemId) {
+        if (quest.chainFinalRewardMoney) {
+          nextPlayer.money += quest.chainFinalRewardMoney;
+          nextPlayer.totalMoneyEarned += quest.chainFinalRewardMoney;
+        }
+        if (quest.chainFinalRewardItemId) {
+          nextInventory = addInventoryItem(nextInventory, quest.chainFinalRewardItemId, 1);
+          const cItem = ITEM_MAP[quest.chainFinalRewardItemId];
+          if (cItem) gainedNames.push(`${cItem.name} [RANTAI]`);
+        }
+        unlockToasts.push(`Rantai Misi Selesai! Hadiah akhir diterima.`);
+      }
+
+      if (quest.lootPool.length > 0) {
+        const lootId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
+        lootDropped = ITEM_MAP[lootId] ?? null;
+        if (lootDropped) {
+          nextInventory = addInventoryItem(nextInventory, lootDropped.id, 1);
+          gainedNames.push(lootDropped.name);
+        }
+
+        const accLootChance = getAccessoryLootBonus(state.player) / 100;
+        const scrollLootChance = treasureWasActive ? GameConfig.TREASURE_SCROLL_LOOT_BONUS : 0;
+        const setLootChance = getEquippedSetBonuses(state.player).lootPct / 100;
+        const compLootChance = (getActiveCompanion(state.player)?.lootPctBonus ?? 0) / 100;
+        const charmLootChance = luckyCharmWasActive ? 0.15 : 0;
+        const extraDropChance = accLootChance + scrollLootChance + setLootChance + compLootChance + charmLootChance;
+
+        if (extraDropChance > 0 && rng() < extraDropChance) {
+          const extraId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
+          const extraItem = ITEM_MAP[extraId] ?? null;
+          if (extraItem) {
+            nextInventory = addInventoryItem(nextInventory, extraItem.id, 1);
+            bonusLoot = extraItem;
+            gainedNames.push(extraItem.name);
+          }
+        }
+
+        if (quest.rareDropId) {
+          const baseRareChance = quest.rareDropChance ?? GameConfig.DEFAULT_RARE_DROP_CHANCE;
+          const nightRareMult = state.player.timeOfDay === 'NIGHT' ? 1.5 : 1;
+          const fogRareBonus = getWeatherMeta(state.player.weather ?? 'CLEAR').rareBonusPct / 100;
+          const effectiveRareChance = baseRareChance * (1 + extraDropChance + fogRareBonus) * nightRareMult;
+          if (rng() < effectiveRareChance) {
+            const rareItem = ITEM_MAP[quest.rareDropId] ?? null;
+            if (rareItem) {
+              nextInventory = addInventoryItem(nextInventory, rareItem.id, 1);
+              rareLootDropped = rareItem;
+              gainedNames.push(`${rareItem.name} [LANGKA]`);
+            }
           }
         }
       }
@@ -1717,7 +2183,6 @@ export const GameEngine = {
     }
 
     const lootSummary = gainedNames.length > 0 ? gainedNames.join(', ') : 'Tidak ada';
-    const enemiesText = quest.enemies;
     const baseFlavor = ENEMY_FLAVOR_TEXT[quest.enemyType][won ? 'win' : 'lose'];
     const flavorText = shieldTriggered
       ? `${baseFlavor} Namun Gulungan Perisai Ajaib menyelamatkanmu tanpa goresan sedikit pun!`
@@ -1728,7 +2193,7 @@ export const GameEngine = {
       day: nextPlayer.day,
       questId: quest.id,
       questName: quest.name,
-      enemies: enemiesText,
+      enemies: quest.enemies,
       enemyType: quest.enemyType,
       flavorText,
       difficulty: quest.difficulty,
@@ -1756,7 +2221,7 @@ export const GameEngine = {
         : `Kalah di ${quest.name}! Terima ${damageTaken} kerusakan, +${xpGained} XP. Pahlawan perlu istirahat.`;
 
     let nextLogs = appendLog(state.logs, 'FANTASY', resultSummary, nextPlayer.day, now);
-    const unlockToasts = [...leveled.unlockToasts];
+    unlockToasts.push(...leveled.unlockToasts);
 
     if (leveled.leveledUp) {
       nextLogs = appendLog(
@@ -1838,6 +2303,7 @@ export const GameEngine = {
     let nextLogs = state.logs;
     const unlockToasts: string[] = [];
 
+    const weatherMeta = getWeatherMeta(state.player.weather ?? 'CLEAR');
     const roll = rng();
     let outcomeType: ExploreOutcome['type'];
     let progressGain = 15;
@@ -1850,11 +2316,11 @@ export const GameEngine = {
       outcomeType = 'MATERIAL';
       progressGain = 20;
       const matId = region.materialIds[Math.floor(rng() * region.materialIds.length)] ?? region.materialIds[0];
-      const qty = rng() < 0.35 ? 2 : 1;
-      nextInventory = addInventoryItem(nextInventory, matId, qty);
+      const bonusRoll = rng() < 0.35 + weatherMeta.materialBonusChance ? 2 : 1;
+      nextInventory = addInventoryItem(nextInventory, matId, bonusRoll);
       const matName = ITEM_MAP[matId]?.name ?? matId;
       title = 'Menemukan Bahan Alkimia & Tempa';
-      description = `Kamu mengumpulkan ${qty}× ${matName} di ${region.name}.`;
+      description = `Kamu mengumpulkan ${bonusRoll}× ${matName} di ${region.name}.`;
     } else if (roll < 0.63) {
       outcomeType = 'ENEMY';
       progressGain = 25;
@@ -1890,11 +2356,12 @@ export const GameEngine = {
       const xpGain = 22 + region.unlockLevel * 3;
       nextPlayer.money += foundMoney;
       nextPlayer.totalMoneyEarned += foundMoney;
+      nextPlayer.revealedHiddenRegions = { ...(nextPlayer.revealedHiddenRegions ?? {}), [regionId]: true };
       const leveled = applyXpAndLevelUp(nextPlayer, xpGain);
       nextPlayer = leveled.player;
       unlockToasts.push(...leveled.unlockToasts);
       title = 'Jalur Rahasia Terbuka!';
-      description = `Menemukan jalan pintas kuno & peti kecil (+${formatRupiah(foundMoney)}, +${xpGain} XP, +35% peta).`;
+      description = `Menemukan jalan pintas kuno & lokasi tersembunyi (+${formatRupiah(foundMoney)}, +${xpGain} XP, +35% peta).`;
     } else {
       outcomeType = 'NOTHING';
       progressGain = 15;
@@ -1903,10 +2370,15 @@ export const GameEngine = {
     }
 
     const prevProg = nextPlayer.regionProgress?.[regionId] ?? 0;
-    const nextProg = Math.min(100, prevProg + progressGain);
+    const totalProgressGain = progressGain + weatherMeta.exploreProgressBonus;
+    const nextProg = Math.min(100, prevProg + totalProgressGain);
     nextPlayer.regionProgress = {
       ...nextPlayer.regionProgress,
       [regionId]: nextProg,
+    };
+    nextPlayer.regionReputation = {
+      ...(nextPlayer.regionReputation ?? {}),
+      [regionId]: (nextPlayer.regionReputation?.[regionId] ?? 0) + 8,
     };
 
     const regionCompletedNow = prevProg < 100 && nextProg >= 100;
@@ -1964,6 +2436,212 @@ export const GameEngine = {
     };
   },
 
+  visitRegionLocation(
+    state: GameSaveData,
+    regionId: string,
+    locationId: string,
+    rng: RandomFn = Math.random,
+    now: number = Date.now()
+  ): ActionResult {
+    const region = REGION_MAP[regionId];
+    const location = region?.locations?.find((l) => l.id === locationId);
+    if (!region || !location) {
+      return { state, ok: false, message: 'Lokasi tidak ditemukan.' };
+    }
+    if (state.player.heroLevel < region.unlockLevel) {
+      return { state, ok: false, message: `Wilayah ${region.name} terbuka pada Level ${region.unlockLevel}.` };
+    }
+    const progress = state.player.regionProgress?.[regionId] ?? 0;
+    const revealed = Boolean(state.player.revealedHiddenRegions?.[regionId]);
+    if (location.isHidden && !revealed && progress < 60) {
+      return {
+        state,
+        ok: false,
+        message: 'Lokasi tersembunyi! Capai 60% eksplorasi wilayah atau gunakan Fragmen Peta Rahasia.',
+      };
+    }
+    if (state.player.energy < location.energyCost) {
+      return { state, ok: false, message: `Butuh ${location.energyCost} energi mengunjungi ${location.name}.` };
+    }
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      energy: state.player.energy - location.energyCost,
+      visitedLocations: { ...(state.player.visitedLocations ?? {}), [location.id]: true },
+      regionProgress: {
+        ...state.player.regionProgress,
+        [regionId]: Math.min(100, progress + 12),
+      },
+      regionReputation: {
+        ...(state.player.regionReputation ?? {}),
+        [regionId]: (state.player.regionReputation?.[regionId] ?? 0) + 15,
+      },
+    };
+    let nextInventory = state.inventory.map((e) => ({ ...e }));
+    const maxHp = getPlayerMaxHp(nextPlayer);
+    const unlockToasts: string[] = [];
+    let outcomeDesc = '';
+
+    switch (location.type) {
+      case 'SHRINE': {
+        const xp = 20 + region.unlockLevel * 4;
+        nextPlayer.hp = Math.min(maxHp, nextPlayer.hp + 15);
+        const leveled = applyXpAndLevelUp(nextPlayer, xp);
+        nextPlayer = leveled.player;
+        unlockToasts.push(...leveled.unlockToasts);
+        outcomeDesc = `Kuil ${location.name}: +15 HP pulih & +${xp} XP (+15 Reputasi)!`;
+        break;
+      }
+      case 'CAVE': {
+        const matId = region.materialIds[Math.floor(rng() * region.materialIds.length)] ?? region.materialIds[0];
+        nextInventory = addInventoryItem(nextInventory, matId, 2);
+        const matName = ITEM_MAP[matId]?.name ?? matId;
+        outcomeDesc = `Gua ${location.name}: Menemukan 2× ${matName} (+15 Reputasi)!`;
+        break;
+      }
+      case 'VILLAGE': {
+        const money = 22_000 + region.unlockLevel * 3_500;
+        nextPlayer.money += money;
+        nextPlayer.totalMoneyEarned += money;
+        outcomeDesc = `Desa ${location.name}: Jasa bantu warga +${formatRupiah(money)} (+15 Reputasi)!`;
+        break;
+      }
+      case 'CAMP': {
+        const xp = 18 + region.unlockLevel * 3;
+        nextPlayer.energy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 6);
+        const leveled = applyXpAndLevelUp(nextPlayer, xp);
+        nextPlayer = leveled.player;
+        unlockToasts.push(...leveled.unlockToasts);
+        outcomeDesc = `Kemah ${location.name}: Latihan ringan +${xp} XP & +6 Energi (+15 Reputasi)!`;
+        break;
+      }
+      case 'RUIN': {
+        const matId = region.materialIds[1] ?? region.materialIds[0];
+        nextInventory = addInventoryItem(nextInventory, matId, 1);
+        const bonusMoney = 16_000 + region.unlockLevel * 2_500;
+        nextPlayer.money += bonusMoney;
+        nextPlayer.totalMoneyEarned += bonusMoney;
+        const matName = ITEM_MAP[matId]?.name ?? matId;
+        outcomeDesc = `Reruntuhan ${location.name}: +1 ${matName} & +${formatRupiah(bonusMoney)} (+15 Reputasi)!`;
+        break;
+      }
+      case 'HIDDEN': {
+        nextPlayer.revealedHiddenRegions = { ...(nextPlayer.revealedHiddenRegions ?? {}), [regionId]: true };
+        const xp = 35 + region.unlockLevel * 5;
+        const money = 35_000 + region.unlockLevel * 5_000;
+        nextPlayer.money += money;
+        nextPlayer.totalMoneyEarned += money;
+        nextInventory = addInventoryItem(nextInventory, 'pot_fury', 1);
+        const leveled = applyXpAndLevelUp(nextPlayer, xp);
+        nextPlayer = leveled.player;
+        unlockToasts.push(...leveled.unlockToasts);
+        outcomeDesc = `Lokasi Rahasia ${location.name}: +${formatRupiah(money)}, +${xp} XP & 1× Eliksir Fokus!`;
+        break;
+      }
+    }
+
+    let nextLogs = appendLog(state.logs, 'FANTASY', outcomeDesc, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+    unlockToasts.push(...streakRes.unlockToasts);
+
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: outcomeDesc,
+      unlockToasts,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: {
+        ...state,
+        player: goalRes.player,
+        inventory: goalRes.inventory,
+        logs: goalRes.logs,
+      },
+    };
+  },
+
+  useMapFragment(state: GameSaveData, regionId: string, now: number = Date.now()): ActionResult {
+    const region = REGION_MAP[regionId];
+    if (!region) {
+      return { state, ok: false, message: 'Wilayah tujuan tidak ditemukan.' };
+    }
+    if (getItemQuantity(state.inventory, 'item_map_fragment') <= 0) {
+      return { state, ok: false, message: 'Kamu tidak memiliki Fragmen Peta Rahasia.' };
+    }
+    if (state.player.heroLevel < region.unlockLevel) {
+      return { state, ok: false, message: `Wilayah ${region.name} belum terbuka.` };
+    }
+
+    const nextInventory = addInventoryItem(state.inventory, 'item_map_fragment', -1);
+    const prevProg = state.player.regionProgress?.[regionId] ?? 0;
+    const nextProg = Math.min(100, prevProg + 20);
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      revealedHiddenRegions: { ...(state.player.revealedHiddenRegions ?? {}), [regionId]: true },
+      regionProgress: { ...state.player.regionProgress, [regionId]: nextProg },
+    };
+
+    const msg = `Fragmen Peta menyingkap lokasi & misi tersembunyi di ${region.name} (+20% progres peta)!`;
+    let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: streakRes.unlockToasts,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: {
+        ...state,
+        player: goalRes.player,
+        inventory: goalRes.inventory,
+        logs: goalRes.logs,
+      },
+    };
+  },
+
+  claimReputationMilestone(state: GameSaveData, regionId: string, now: number = Date.now()): ActionResult {
+    const region = REGION_MAP[regionId];
+    if (!region) return { state, ok: false, message: 'Wilayah tidak ditemukan.' };
+    if (state.player.regionRepMilestonesClaimed?.[regionId]) {
+      return { state, ok: false, message: 'Hadiah reputasi wilayah ini sudah diklaim.' };
+    }
+    const rep = state.player.regionReputation?.[regionId] ?? 0;
+    if (rep < GameConfig.REGION_REP_MILESTONE) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh ${GameConfig.REGION_REP_MILESTONE} Reputasi di ${region.name} (saat ini ${rep}).`,
+      };
+    }
+
+    const rewardMoney = 50_000 + region.unlockLevel * 5_000;
+    const nextInventory = addInventoryItem(state.inventory, 'scr_treasure', 1);
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money + rewardMoney,
+      totalMoneyEarned: state.player.totalMoneyEarned + rewardMoney,
+      regionRepMilestonesClaimed: { ...(state.player.regionRepMilestonesClaimed ?? {}), [regionId]: true },
+    };
+    const msg = `Reputasi ${region.name} dihargai! Menerima ${formatRupiah(rewardMoney)} & 1× Gulungan Pemburu Harta.`;
+    let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: msg,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
   challengeRegionalBoss(state: GameSaveData, regionId: string, rng: RandomFn = Math.random, now: number = Date.now()): ActionResult {
     const region = REGION_MAP[regionId];
     if (!region) {
@@ -1984,14 +2662,13 @@ export const GameEngine = {
     const heroPower = getHeroPower(state.player);
     const hasPotionBonus = state.player.activePotionAttackBonus > 0;
     const accLuckPct = getAccessoryLuckBonus(state.player);
-    const mealWinBonus = state.player.mealWinBonusPct ?? 0;
-    const bestiaryWinBonus = getBestiaryBonuses(state.player).winPctBonus;
+    const extraWinPct = getPlayerQuestExtraWinBonusPct(state.player);
     const winChance = calculateWinChance(
       heroPower,
       region.bossDifficulty,
       hasPotionBonus,
       accLuckPct,
-      mealWinBonus + bestiaryWinBonus
+      extraWinPct
     );
     const won = rng() <= winChance;
 
@@ -2000,15 +2677,22 @@ export const GameEngine = {
     const mealHpBuff = state.player.mealHpBuff ?? 0;
     const libraryXpBonusPct = state.player.libraryXpBonusPct ?? 0;
 
+    const prevMealRem = state.player.mealBuffQuestsRemaining ?? (state.player.mealWinBonusPct > 0 || state.player.mealHpBuff > 0 ? 1 : 0);
+    const nextMealRem = Math.max(0, prevMealRem - 1);
+
     let nextInventory = state.inventory.map((e) => ({ ...e }));
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - energyCost),
       activePotionAttackBonus: 0,
+      strengthTonicBonus: 0,
+      luckyCharmActive: false,
+      teleportScrollActive: false,
       shieldScrollActive: shieldTriggered ? false : state.player.shieldScrollActive,
       treasureScrollActive: false,
-      mealWinBonusPct: 0,
-      mealHpBuff: 0,
+      mealBuffQuestsRemaining: nextMealRem,
+      mealWinBonusPct: nextMealRem > 0 ? state.player.mealWinBonusPct : 0,
+      mealHpBuff: nextMealRem > 0 ? state.player.mealHpBuff : 0,
       libraryXpBonusPct: 0,
       questsWon: state.player.questsWon + (won ? 1 : 0),
     };
@@ -2027,6 +2711,10 @@ export const GameEngine = {
       nextPlayer.regionBossCleared = {
         ...nextPlayer.regionBossCleared,
         [regionId]: true,
+      };
+      nextPlayer.regionReputation = {
+        ...(nextPlayer.regionReputation ?? {}),
+        [regionId]: (nextPlayer.regionReputation?.[regionId] ?? 0) + 40,
       };
     }
 
@@ -2370,6 +3058,515 @@ export const GameEngine = {
       },
     };
   },
+
+  // ==================== FANTASY LIFE: HOME ====================
+  buyHome(state: GameSaveData, tierId: HomeTierId, now: number = Date.now()): ActionResult {
+    const tier = HOME_TIERS.find((t) => t.id === tierId);
+    if (!tier) return { state, ok: false, message: 'Tipe rumah tidak ditemukan.' };
+    if (state.player.heroLevel < tier.unlockLevel) {
+      return { state, ok: false, message: `Butuh Pahlawan Level ${tier.unlockLevel} untuk membeli ${tier.name}.` };
+    }
+    const currentIdx = HOME_TIERS.findIndex((t) => t.id === state.player.home?.tier);
+    const targetIdx = HOME_TIERS.findIndex((t) => t.id === tierId);
+    if (currentIdx >= targetIdx && currentIdx >= 0) {
+      return { state, ok: false, message: `Kamu sudah memiliki ${tier.name} atau tingkat yang lebih tinggi.` };
+    }
+    if (state.player.money < tier.price) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(tier.price)}).` };
+    }
+
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - tier.price,
+      home: {
+        ...state.player.home,
+        tier: tierId,
+        upkeepPaidDay: state.player.day,
+        upkeepUnpaid: false,
+      },
+    };
+    const msg = `Membeli hunian Fantasi: ${tier.name} (-${formatRupiah(tier.price)})!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+    return {
+      ok: true,
+      message: msg,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  upgradeHomeRoom(state: GameSaveData, roomId: RoomId, now: number = Date.now()): ActionResult {
+    const home = state.player.home;
+    const tierDef = getHomeTierDef(home?.tier);
+    if (!tierDef) {
+      return { state, ok: false, message: 'Beli rumah terlebih dahulu sebelum membangun ruangan.' };
+    }
+    const roomDef = HOME_ROOMS.find((r) => r.id === roomId);
+    if (!roomDef) return { state, ok: false, message: 'Ruangan tidak ditemukan.' };
+
+    const curLv = home.rooms?.[roomId] ?? 0;
+    const maxAllowed = Math.min(roomDef.maxLevel, tierDef.maxRoomLevel);
+    if (curLv >= maxAllowed) {
+      return {
+        state,
+        ok: false,
+        message: curLv >= roomDef.maxLevel
+          ? `${roomDef.name} sudah level maksimal.`
+          : `Tingkatkan rumah ke tier lebih tinggi untuk upgrade ${roomDef.name} di atas Lv ${maxAllowed}.`,
+      };
+    }
+
+    const cost = getRoomUpgradeCost(roomId, curLv);
+    if (state.player.money < cost) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(cost)}).` };
+    }
+
+    const nextLv = curLv + 1;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - cost,
+      home: {
+        ...home,
+        rooms: { ...home.rooms, [roomId]: nextLv },
+      },
+    };
+    const msg = `Membangun ${roomDef.name} ke Level ${nextLv} (-${formatRupiah(cost)}).`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return {
+      ok: true,
+      message: msg,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  buyAndPlaceFurniture(state: GameSaveData, furnitureId: string, now: number = Date.now()): ActionResult {
+    const home = state.player.home;
+    const tierDef = getHomeTierDef(home?.tier);
+    if (!tierDef) return { state, ok: false, message: 'Beli rumah terlebih dahulu sebelum membeli perabotan.' };
+
+    const furn = HOME_FURNITURE.find((f) => f.id === furnitureId);
+    if (!furn) return { state, ok: false, message: 'Perabotan tidak ditemukan.' };
+    if (home.placedFurnitureIds.includes(furnitureId)) {
+      return { state, ok: false, message: `${furn.name} sudah terpasang di rumah.` };
+    }
+    if (home.placedFurnitureIds.length >= tierDef.furnitureSlots) {
+      return {
+        state,
+        ok: false,
+        message: `Slot dekorasi penuh (${tierDef.furnitureSlots}). Tingkatkan tier rumah untuk slot ekstra.`,
+      };
+    }
+    if (state.player.money < furn.price) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(furn.price)}).` };
+    }
+
+    const nextPlaced = [...home.placedFurnitureIds, furnitureId];
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - furn.price,
+      home: {
+        ...home,
+        placedFurnitureIds: nextPlaced,
+        favoriteDecorId: home.favoriteDecorId ?? furnitureId,
+      },
+    };
+    const comfort = getHomeComfortScore(nextPlayer);
+    const msg = `Memasang ${furn.name} (-${formatRupiah(furn.price)}). Skor Kenyamanan +${comfort.bonusPct}%!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  customizeHome(
+    state: GameSaveData,
+    updates: { customName?: string; wallTheme?: WallThemeId; favoriteDecorId?: string | null },
+    now: number = Date.now()
+  ): ActionResult {
+    const home = state.player.home;
+    if (!home?.tier) return { state, ok: false, message: 'Beli rumah terlebih dahulu.' };
+    const nextName = updates.customName !== undefined ? updates.customName.trim().slice(0, 28) || home.customName : home.customName;
+    const nextTheme = updates.wallTheme ?? home.wallTheme;
+    const nextFav = updates.favoriteDecorId !== undefined ? updates.favoriteDecorId : home.favoriteDecorId;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      home: {
+        ...home,
+        customName: nextName,
+        wallTheme: nextTheme,
+        favoriteDecorId: nextFav,
+      },
+    };
+    const themeName = WALL_THEMES.find((w) => w.id === nextTheme)?.name ?? nextTheme;
+    const msg = `Rumah diperbarui: "${nextName}" (Tema ${themeName}).`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  payHomeUpkeep(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const home = state.player.home;
+    const tierDef = getHomeTierDef(home?.tier);
+    if (!tierDef || !home.upkeepUnpaid) {
+      return { state, ok: false, message: 'Tidak ada tunggakan biaya perawatan rumah.' };
+    }
+    if (state.player.money < tierDef.weeklyUpkeep) {
+      return { state, ok: false, message: `Butuh ${formatRupiah(tierDef.weeklyUpkeep)} untuk melunasi perawatan rumah.` };
+    }
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - tierDef.weeklyUpkeep,
+      home: { ...home, upkeepUnpaid: false, upkeepPaidDay: state.player.day },
+    };
+    const msg = `Perawatan rumah dilunasi (-${formatRupiah(tierDef.weeklyUpkeep)}). Semua bonus ruangan kembali aktif!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  // ==================== FANTASY LIFE: BUSINESSES ====================
+  buildBusiness(state: GameSaveData, businessId: BusinessId, now: number = Date.now()): ActionResult {
+    const def = getBusinessDef(businessId);
+    if (!def) return { state, ok: false, message: 'Jenis usaha tidak ditemukan.' };
+    const owned = state.player.businesses ?? [];
+    if (owned.some((b) => b.id === businessId)) {
+      return { state, ok: false, message: `${def.name} sudah dibangun.` };
+    }
+    if (owned.length >= GameConfig.MAX_BUSINESSES) {
+      return { state, ok: false, message: `Maksimal ${GameConfig.MAX_BUSINESSES} usaha sudah tercapai.` };
+    }
+    if (state.player.money < def.buildCost) {
+      return { state, ok: false, message: `Uang tidak cukup membangun ${def.name} (${formatRupiah(def.buildCost)}).` };
+    }
+
+    const newBiz = {
+      id: def.id,
+      level: 1,
+      customName: def.name,
+      specialtyId: def.specialties[0].id,
+      hasManager: false,
+    };
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - def.buildCost,
+      businesses: [...owned, newBiz],
+    };
+    const msg = `Membangun usaha baru: ${def.name} (-${formatRupiah(def.buildCost)})! Pendapatan harian masuk tiap Ganti Hari.`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  upgradeBusiness(state: GameSaveData, businessId: BusinessId, now: number = Date.now()): ActionResult {
+    const owned = state.player.businesses ?? [];
+    const biz = owned.find((b) => b.id === businessId);
+    if (!biz) return { state, ok: false, message: 'Usaha belum dibangun.' };
+    if (biz.level >= GameConfig.MAX_BUSINESS_LEVEL) {
+      return { state, ok: false, message: 'Usaha sudah mencapai level maksimal (Lv 5).' };
+    }
+    const cost = getBusinessUpgradeCost(biz);
+    if (state.player.money < cost) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(cost)}).` };
+    }
+
+    const nextLevel = biz.level + 1;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - cost,
+      businesses: owned.map((b) => (b.id === businessId ? { ...b, level: nextLevel } : b)),
+    };
+    const msg = `Mengembangkan ${biz.customName} ke Level ${nextLevel} (-${formatRupiah(cost)}).`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  hireBusinessManager(state: GameSaveData, businessId: BusinessId, now: number = Date.now()): ActionResult {
+    const owned = state.player.businesses ?? [];
+    const biz = owned.find((b) => b.id === businessId);
+    const def = getBusinessDef(businessId);
+    if (!biz || !def) return { state, ok: false, message: 'Usaha tidak ditemukan.' };
+    if (biz.hasManager) return { state, ok: false, message: 'Manajer sudah bekerja di usaha ini.' };
+    if (state.player.money < def.managerCost) {
+      return { state, ok: false, message: `Uang tidak cukup merekrut manajer (${formatRupiah(def.managerCost)}).` };
+    }
+
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - def.managerCost,
+      businesses: owned.map((b) => (b.id === businessId ? { ...b, hasManager: true } : b)),
+    };
+    const msg = `Merekrut Manajer untuk ${biz.customName} (-${formatRupiah(def.managerCost)}). Biaya operasional -25%!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  customizeBusiness(
+    state: GameSaveData,
+    businessId: BusinessId,
+    updates: { customName?: string; specialtyId?: string },
+    now: number = Date.now()
+  ): ActionResult {
+    const owned = state.player.businesses ?? [];
+    const biz = owned.find((b) => b.id === businessId);
+    const def = getBusinessDef(businessId);
+    if (!biz || !def) return { state, ok: false, message: 'Usaha tidak ditemukan.' };
+
+    const nextName = updates.customName !== undefined ? updates.customName.trim().slice(0, 28) || biz.customName : biz.customName;
+    const validSpec = def.specialties.find((s) => s.id === updates.specialtyId)?.id ?? biz.specialtyId;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      businesses: owned.map((b) =>
+        b.id === businessId ? { ...b, customName: nextName, specialtyId: validSpec } : b
+      ),
+    };
+    const msg = `Memperbarui ${nextName}.`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  // ==================== REAL WORLD SUPPORT: BANK, FRIENDS, WEEKEND, TASKS ====================
+  depositBank(state: GameSaveData, amount: number, now: number = Date.now()): ActionResult {
+    const safeAmount = Math.floor(amount);
+    if (safeAmount <= 0) return { state, ok: false, message: 'Masukkan nominal setor yang valid.' };
+    if (state.player.money < safeAmount) {
+      return { state, ok: false, message: `Saldo dompet tidak cukup (${formatRupiah(safeAmount)}).` };
+    }
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - safeAmount,
+      bankBalance: (state.player.bankBalance ?? 0) + safeAmount,
+    };
+    const msg = `Setor ke Bank Kota: ${formatRupiah(safeAmount)} (Total Tabungan: ${formatRupiah(nextPlayer.bankBalance)}).`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  withdrawBank(state: GameSaveData, amount: number, now: number = Date.now()): ActionResult {
+    const safeAmount = Math.floor(amount);
+    const currentBank = state.player.bankBalance ?? 0;
+    if (safeAmount <= 0) return { state, ok: false, message: 'Masukkan nominal tarik yang valid.' };
+    if (currentBank < safeAmount) {
+      return { state, ok: false, message: `Saldo tabungan bank tidak cukup (${formatRupiah(currentBank)}).` };
+    }
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money + safeAmount,
+      bankBalance: currentBank - safeAmount,
+    };
+    const msg = `Tarik dari Bank Kota: ${formatRupiah(safeAmount)}.`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+    return {
+      ok: true,
+      message: msg,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  chatWithFriend(state: GameSaveData, friendId: 'cook' | 'smith' | 'merchant', now: number = Date.now()): ActionResult {
+    const friend = FRIENDS.find((f) => f.id === friendId);
+    if (!friend) return { state, ok: false, message: 'Teman tidak ditemukan.' };
+    if ((state.player.friendLastChatDay?.[friendId] ?? 0) === state.player.day) {
+      return { state, ok: false, message: `Kamu sudah mengobrol dengan ${friend.name} hari ini.` };
+    }
+    if (state.player.energy < friend.chatEnergyCost) {
+      return { state, ok: false, message: `Butuh ${friend.chatEnergyCost} energi untuk mengobrol.` };
+    }
+
+    const curLevel = state.player.friends?.[friendId] ?? 0;
+    const nextLevel = Math.min(GameConfig.MAX_FRIENDSHIP_LEVEL, curLevel + 1);
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      energy: state.player.energy - friend.chatEnergyCost,
+      friends: { ...state.player.friends, [friendId]: nextLevel },
+      friendLastChatDay: { ...state.player.friendLastChatDay, [friendId]: state.player.day },
+    };
+    nextPlayer = incrementQuickTask(nextPlayer, 'CHAT_FRIEND');
+
+    const perkActiveNow = curLevel < GameConfig.FRIEND_PERK_LEVEL && nextLevel >= GameConfig.FRIEND_PERK_LEVEL;
+    const msg = perkActiveNow
+      ? `Berbincang dengan ${friend.name} (Persahabatan ${nextLevel}/5)! Perk terbuka: ${friend.perkSummary}.`
+      : `Berbincang santai dengan ${friend.name} (Persahabatan ${nextLevel}/5).`;
+
+    let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: perkActiveNow ? [`Perk ${friend.name} terbuka!`] : streakRes.unlockToasts,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  claimWeekendActivity(
+    state: GameSaveData,
+    mode: 'REST_BONUS' | 'MARKET_FESTIVAL',
+    now: number = Date.now()
+  ): ActionResult {
+    if (state.player.day % 7 !== 0) {
+      return { state, ok: false, message: 'Aktivitas Akhir Pekan hanya tersedia setiap Hari ke-7 (7, 14, 21...).' };
+    }
+    if (state.player.weekendActionClaimedDay === state.player.day) {
+      return { state, ok: false, message: 'Hadiah Akhir Pekan hari ini sudah diambil.' };
+    }
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      weekendActionClaimedDay: state.player.day,
+    };
+    let msg = '';
+    if (mode === 'REST_BONUS') {
+      const maxHp = getPlayerMaxHp(nextPlayer);
+      nextPlayer.energy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 35);
+      nextPlayer.hp = Math.min(maxHp, nextPlayer.hp + 30);
+      nextPlayer.mustRest = false;
+      msg = 'Libur Akhir Pekan: Tidur siang nyenyak memulihkan +35 Energi & +30 HP gratis!';
+    } else {
+      nextPlayer.money += 35_000;
+      nextPlayer.totalMoneyEarned += 35_000;
+      nextPlayer = applySkillXp(nextPlayer, 'negotiation', 15).player;
+      msg = 'Bazar Akhir Pekan: Dapat bonus +Rp 35.000 & +15 XP Negosiasi gratis!';
+    }
+
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+    return {
+      ok: true,
+      message: msg,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  claimQuickTask(state: GameSaveData, taskId: string, now: number = Date.now()): ActionResult {
+    const tasks = state.player.quickTasks ?? [];
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return { state, ok: false, message: 'Tugas cepat tidak ditemukan.' };
+    if (target.claimed) return { state, ok: false, message: 'Tugas ini sudah diklaim.' };
+    if (target.currentCount < target.targetCount) {
+      return { state, ok: false, message: 'Tugas cepat belum selesai.' };
+    }
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money + target.rewardMoney,
+      totalMoneyEarned: state.player.totalMoneyEarned + target.rewardMoney,
+      energy: Math.min(GameConfig.MAX_ENERGY, state.player.energy + target.rewardEnergy),
+      quickTasks: tasks.map((t) => (t.id === taskId ? { ...t, claimed: true } : t)),
+    };
+    const skillToBoost: SkillId =
+      target.type === 'COOK_MEAL' ? 'cooking' : target.type === 'CHAT_FRIEND' ? 'negotiation' : 'fitness';
+    nextPlayer = applySkillXp(nextPlayer, skillToBoost, target.rewardSkillXp).player;
+
+    const msg = `Tugas Cepat (${target.title}): +${formatRupiah(target.rewardMoney)}, +${target.rewardEnergy} Energi, +${target.rewardSkillXp} XP!`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+    return {
+      ok: true,
+      message: msg,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  // ==================== FANTASY EXPLORATION, TIME, VILLAGE NPCS, COMPANIONS ====================
+  toggleTimeOfDay(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const nextTime = state.player.timeOfDay === 'DAY' ? 'NIGHT' : 'DAY';
+    const nextPlayer: PlayerState = { ...state.player, timeOfDay: nextTime };
+    const msg =
+      nextTime === 'NIGHT'
+        ? 'Mode Malam Aktif: Misi +6 lebih sulit, namun +25% XP & +50% peluang drop langka!'
+        : 'Mode Siang Aktif: Kondisi bertarung standar tanpa bahaya malam.';
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  buyCompanion(state: GameSaveData, companionId: string, now: number = Date.now()): ActionResult {
+    const comp = COMPANIONS.find((c) => c.id === companionId);
+    if (!comp) return { state, ok: false, message: 'Rekan tidak ditemukan.' };
+    if (state.player.ownedCompanionIds?.includes(companionId)) {
+      return { state, ok: false, message: `${comp.name} sudah bergabung bersamamu.` };
+    }
+    if (state.player.money < comp.price) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(comp.price)}).` };
+    }
+
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - comp.price,
+      ownedCompanionIds: [...(state.player.ownedCompanionIds ?? []), companionId],
+      activeCompanionId: state.player.activeCompanionId ?? companionId,
+    };
+    const msg = `Rekrut Rekan baru: ${comp.name} (${comp.bonusLabel})!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  setActiveCompanion(state: GameSaveData, companionId: string | null, now: number = Date.now()): ActionResult {
+    if (companionId && !(state.player.ownedCompanionIds ?? []).includes(companionId)) {
+      return { state, ok: false, message: 'Kamu belum memiliki rekan tersebut.' };
+    }
+    const comp = companionId ? COMPANIONS.find((c) => c.id === companionId) : null;
+    const nextPlayer: PlayerState = { ...state.player, activeCompanionId: companionId };
+    const msg = comp ? `${comp.name} kini menemani pertempuran (${comp.bonusLabel}).` : 'Rekan pendamping diistirahatkan.';
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  useVillageHealer(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const maxHp = getPlayerMaxHp(state.player);
+    if (state.player.hp >= maxHp && !state.player.mustRest) {
+      return { state, ok: false, message: 'HP pahlawan sudah penuh.' };
+    }
+    if (state.player.money < GameConfig.VILLAGE_HEALER_COST) {
+      return { state, ok: false, message: `Biaya tabib desa ${formatRupiah(GameConfig.VILLAGE_HEALER_COST)}.` };
+    }
+
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - GameConfig.VILLAGE_HEALER_COST,
+      hp: maxHp,
+      mustRest: false,
+    };
+    const msg = `Tabib Desa memulihkan HP pahlawan hingga penuh (${maxHp}/${maxHp}) (-${formatRupiah(GameConfig.VILLAGE_HEALER_COST)}).`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  useVillageTrainer(state: GameSaveData, stat: 'ATK' | 'DEF', now: number = Date.now()): ActionResult {
+    const count = state.player.trainerBoostCount ?? 0;
+    if (count >= GameConfig.MAX_TRAINER_BOOSTS) {
+      return { state, ok: false, message: `Latihan Pelatih Veteran sudah mencapai batas (${GameConfig.MAX_TRAINER_BOOSTS}×).` };
+    }
+    const cost = getTrainerBoostCost(count);
+    if (state.player.money < cost) {
+      return { state, ok: false, message: `Biaya latihan butuh ${formatRupiah(cost)}.` };
+    }
+
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - cost,
+      attack: stat === 'ATK' ? state.player.attack + 2 : state.player.attack,
+      defense: stat === 'DEF' ? state.player.defense + 2 : state.player.defense,
+      trainerBoostCount: count + 1,
+    };
+    const msg = `Latihan Veteran (${count + 1}/${GameConfig.MAX_TRAINER_BOOSTS}): +2 ${stat === 'ATK' ? 'Serangan' : 'Pertahanan'} permanen (-${formatRupiah(cost)})!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  buyVillageMerchantItem(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
+    const stock = getVillageMerchantStock(state.player.day);
+    const entry = stock.find((s) => s.item.id === itemId);
+    if (!entry) {
+      return { state, ok: false, message: 'Barang tidak tersedia di stok Pedagang Desa hari ini.' };
+    }
+    return GameEngine.buyItem(state, itemId, now, entry.price);
+  },
 };
 
 function resolveDungeonFloor(
@@ -2388,13 +3585,13 @@ function resolveDungeonFloor(
   const enemyType = floorEnemyTypes[floor - 1] ?? 'GOBLIN';
   const heroPower = getHeroPower(state.player);
   const floorDifficulty = 16 + floor * 11 + Math.max(0, state.player.heroLevel - 1) * 3;
-  const bestiaryBonus = getBestiaryBonuses(state.player).winPctBonus;
+  const extraWinPct = getPlayerQuestExtraWinBonusPct(state.player);
   const winChance = calculateWinChance(
     heroPower,
     floorDifficulty,
     state.player.activePotionAttackBonus > 0,
     getAccessoryLuckBonus(state.player),
-    (state.player.mealWinBonusPct ?? 0) + bestiaryBonus
+    extraWinPct
   );
 
   const won = rng() <= winChance;
@@ -2429,7 +3626,6 @@ function resolveDungeonFloor(
     const dropName = ITEM_MAP[droppedId]?.name ?? droppedId;
 
     if (floor >= 3) {
-      // Completed final Floor 3! Auto bank everything + clear bonus
       const grandBonusMoney = 40_000;
       const finalMoney = totalMoney + grandBonusMoney;
       for (const id of totalLoot) {
@@ -2501,7 +3697,6 @@ function resolveDungeonFloor(
     };
   }
 
-  // Lost in dungeon
   const lossDamage = shieldTriggered ? 0 : 25 + floor * 10;
   nextPlayer.hp = Math.max(0, nextPlayer.hp - lossDamage);
   nextPlayer.mustRest = shieldTriggered ? false : nextPlayer.hp < GameConfig.MIN_HP_TO_QUEST;

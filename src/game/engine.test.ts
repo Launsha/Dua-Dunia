@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { GameSaveData } from './types';
 import {
+  BUSINESS_CATALOG,
+  COMPANIONS,
+  FRIENDS,
   GameConfig,
   GOALS,
+  HOME_FURNITURE,
+  HOME_TIERS,
   ITEM_MAP,
+  ITEM_RARITY_META,
+  ITEM_SETS,
   ITEMS,
   JOBS,
   QUESTS,
@@ -17,13 +25,20 @@ import {
   formatCompactRupiah,
   GameEngine,
   getAvailableBossTier,
+  getBusinessDailyFinance,
   getDailyMarketDeals,
+  getEquippedSetBonuses,
   getGoalProgress,
   getHeroPower,
+  getHomeBonuses,
+  getHomeComfortScore,
+  getInventoryCapacity,
   getOnlinePriceInfo,
   getPlayerMaxHp,
+  getQuestAccessStatus,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
+  hydrateSaveData,
 } from './engine';
 
 test('shared energy pool decreases on real-world job and increases money', () => {
@@ -406,7 +421,8 @@ test('Market daily discounts and Online Selling fluctuation + Negotiation bonus 
 
   const dealBuy = GameEngine.buyMarketDeal(state, deals[0]!.item.id, 2000);
   assert.equal(dealBuy.ok, true);
-  assert.equal(dealBuy.state.player.money, 500_000 - deals[0]!.discountedPrice);
+  const firstWeaponReward = dealBuy.completedGoalTitles?.includes(GOALS[0].title) ? (GOALS[0].reward.money ?? 0) : 0;
+  assert.equal(dealBuy.state.player.money, 500_000 - deals[0]!.discountedPrice + firstWeaponReward);
 
   const lv1Price = getOnlinePriceInfo(ITEM_MAP['loot_wolf_pelt']!, dealBuy.state.player).unitPrice;
   const lv5NegState = {
@@ -424,8 +440,8 @@ test('Market daily discounts and Online Selling fluctuation + Negotiation bonus 
   assert.equal(sold.state.player.money, lv5NegState.player.money + lv5Price);
 });
 
-test('5 Fantasy Regions explore progress 0-100%, material gathering, and regional boss unlock', () => {
-  assert.equal(REGIONS.length, 5);
+test('8 Fantasy Regions explore progress 0-100%, material gathering, and regional boss unlock', () => {
+  assert.equal(REGIONS.length, 8);
   let state = createInitialSaveData(1000);
   state = { ...state, player: { ...state.player, energy: 100, heroLevel: 3, attack: 20, defense: 14 } };
 
@@ -511,3 +527,240 @@ test('Guild 3 daily bounties, Bestiary milestones, and 3-floor Dungeon Continue 
   assert.equal(retreat.state.player.dungeon.active, false);
   assert.equal(retreat.state.player.money, moneyPreRetreat + stashedMoney);
 });
+
+test('Fantasy Life Pt 1: Home tiers, rooms, furniture comfort <=10%, customization, Garden herbs, and 7-day upkeep work', () => {
+  assert.equal(HOME_TIERS.length, 4);
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: { ...state.player, heroLevel: 6, money: 2_500_000, day: 6 },
+  };
+
+  // Buy House tier
+  const bought = GameEngine.buyHome(state, 'house', 2000);
+  assert.equal(bought.ok, true);
+  assert.equal(bought.state.player.home.tier, 'house');
+
+  // Upgrade Garden & Storage
+  const gardenUp = GameEngine.upgradeHomeRoom(bought.state, 'garden', 3000);
+  assert.equal(gardenUp.ok, true);
+  assert.equal(gardenUp.state.player.home.rooms.garden, 1);
+
+  const storageUp = GameEngine.upgradeHomeRoom(gardenUp.state, 'storage', 4000);
+  assert.equal(storageUp.ok, true);
+  assert.equal(getInventoryCapacity(storageUp.state.player), GameConfig.BASE_INVENTORY_CAPACITY + GameConfig.STORAGE_SLOTS_PER_LEVEL);
+
+  // Place furniture up to cap 10%
+  let furnState = storageUp.state;
+  for (const furn of HOME_FURNITURE.slice(0, 5)) {
+    const res = GameEngine.buyAndPlaceFurniture(furnState, furn.id, 4500);
+    if (res.ok) furnState = res.state;
+  }
+  const comfort = getHomeComfortScore(furnState.player);
+  assert.ok(comfort.bonusPct <= GameConfig.MAX_COMFORT_BONUS_PCT);
+  assert.ok(comfort.bonusPct > 0);
+
+  // Customize name & theme
+  const custom = GameEngine.customizeHome(furnState, { customName: 'Vila Senja', wallTheme: 'aether_violet' }, 5000);
+  assert.equal(custom.state.player.home.customName, 'Vila Senja');
+  assert.equal(custom.state.player.home.wallTheme, 'aether_violet');
+
+  // Day 6 -> Day 7 charges upkeep (65k) & grows +1 herb; if broke, upkeepUnpaid disables bonuses
+  const nextPaid = GameEngine.advanceDay(custom.state, () => 0.9, 6000);
+  assert.equal(nextPaid.state.player.home.upkeepUnpaid, false);
+  assert.equal(nextPaid.state.player.lastDailyIncomeSummary?.homeUpkeepCharged, 65_000);
+  assert.ok((nextPaid.state.inventory.find((i) => i.itemId === 'mat_forest_herb')?.quantity ?? 0) >= 1);
+
+  const brokeDay6 = { ...custom.state, player: { ...custom.state.player, day: 6, money: 0 } };
+  const unpaidDay7 = GameEngine.advanceDay(brokeDay6, () => 0.9, 7000);
+  assert.equal(unpaidDay7.state.player.home.upkeepUnpaid, true);
+  assert.equal(getHomeBonuses(unpaidDay7.state.player).active, false);
+  assert.equal(getHomeBonuses(unpaidDay7.state.player).storageExtraSlots, 0);
+});
+
+test('Fantasy Life Pt 2: Businesses have >=8-10 day payback, max 5, manager -25% upkeep, and Daily Income Summary', () => {
+  assert.equal(BUSINESS_CATALOG.length, 5);
+  for (const def of BUSINESS_CATALOG) {
+    const fin = getBusinessDailyFinance({
+      id: def.id,
+      level: 1,
+      customName: def.name,
+      specialtyId: def.specialties[0].id,
+      hasManager: false,
+    });
+    const paybackDays = def.buildCost / fin.net;
+    assert.ok(paybackDays >= 8, `Expected >= 8d payback for ${def.id}, got ${paybackDays.toFixed(2)}`);
+  }
+
+  let state = createInitialSaveData(1000);
+  state = { ...state, player: { ...state.player, money: 2_000_000 } };
+
+  const built = GameEngine.buildBusiness(state, 'herb_shop', 2000);
+  assert.equal(built.ok, true);
+  assert.equal(built.state.player.businesses.length, 1);
+
+  // Herb shop perk gives -15% discount on potions
+  const basePotPrice = ITEM_MAP['pot_healing']!.price;
+  const beforeMoney = built.state.player.money;
+  const potBuy = GameEngine.buyItem(built.state, 'pot_healing', 2500);
+  assert.equal(beforeMoney - potBuy.state.player.money, Math.round((basePotPrice * 0.85) / 500) * 500);
+
+  // Hire manager cuts upkeep 25%
+  const biz = potBuy.state.player.businesses[0]!;
+  const finNoMgr = getBusinessDailyFinance(biz);
+  const mgrRes = GameEngine.hireBusinessManager(potBuy.state, 'herb_shop', 3000);
+  assert.equal(mgrRes.ok, true);
+  const finWithMgr = getBusinessDailyFinance(mgrRes.state.player.businesses[0]!);
+  assert.ok(finWithMgr.upkeep < finNoMgr.upkeep);
+
+  // Next day pays net income & generates DailyIncomeSummary
+  const day2 = GameEngine.advanceDay(mgrRes.state, () => 0.9, 4000);
+  assert.ok(day2.state.player.lastDailyIncomeSummary);
+  assert.equal(day2.state.player.lastDailyIncomeSummary?.netBusinessIncome, finWithMgr.net);
+});
+
+test('More Content: 25+ new items with rarities, 3 item sets, 6 new usables, and 15+ new quests (chains/daily/hidden)', () => {
+  assert.ok(ITEMS.length >= 60, `Expected >=60 total items (35 base + 25+ new), got ${ITEMS.length}`);
+  assert.ok(ITEM_SETS.length >= 3);
+  assert.ok(QUESTS.length >= 29, `Expected >=29 total quests (14 base + 15+ new), got ${QUESTS.length}`);
+  assert.equal(ITEM_RARITY_META.EPIC.colorHex, '#c084fc');
+
+  // Verify 50% sellback still holds across ALL purchasable items including 25+ new ones
+  for (const item of ITEMS.filter((i) => i.price > 0)) {
+    assert.equal(item.sellValue, Math.round(item.price * 0.5), `Sellback mismatch on ${item.id}`);
+  }
+
+  // Test 3-piece Set Bonus (Set Pemburu Kabut)
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: { ...state.player, heroLevel: 6, money: 1_500_000, attack: 30, defense: 20, energy: 100 },
+  };
+  state = GameEngine.buyItem(state, 'wpn_wolf_fang_blade', 2000).state;
+  state = GameEngine.buyItem(state, 'arm_scout_cloak', 2100).state;
+  state = GameEngine.buyItem(state, 'acc_stalker_charm', 2200).state;
+  const setBonus = getEquippedSetBonuses(state.player);
+  assert.equal(setBonus.activeSets.length, 1);
+  assert.equal(setBonus.activeSets[0]?.threePieceActive, true);
+  assert.equal(setBonus.attack, 6);
+  assert.equal(setBonus.winPct, 8);
+
+  // Test Teleport Scroll (-50% energy), Antidote (clears mustRest), Map Fragment (reveals hidden quest)
+  state = GameEngine.buyItem(state, 'scr_teleport', 2300).state;
+  state = GameEngine.useItem(state, 'scr_teleport', 2400).state;
+  assert.equal(state.player.teleportScrollActive, true);
+
+  // Hidden quest locked initially, unlocked after Map Fragment
+  const hiddenQ = QUESTS.find((q) => q.id === 'q_hidden_forest_hollow')!;
+  assert.equal(getQuestAccessStatus(hiddenQ, state.player).unlocked, false);
+  state = GameEngine.buyItem(state, 'item_map_fragment', 2500).state;
+  state = GameEngine.useItem(state, 'item_map_fragment', 2600, 'reg_foggy_forest').state;
+  assert.equal(getQuestAccessStatus(hiddenQ, state.player).unlocked, true);
+
+  const preEnergy = state.player.energy;
+  const runHidden = GameEngine.runQuest(state, hiddenQ.id, () => 0.05, 2700);
+  assert.equal(runHidden.ok, true);
+  assert.equal(preEnergy - runHidden.state.player.energy, Math.ceil(hiddenQ.energyCost * 0.5));
+  assert.equal(runHidden.state.player.teleportScrollActive, false);
+
+  // Chain Quest prereq gating
+  const chainStep2 = QUESTS.find((q) => q.id === 'q_chain1_step2')!;
+  assert.equal(getQuestAccessStatus(chainStep2, runHidden.state.player).unlocked, false);
+});
+
+test('Real World Support: Skill Lv 15 perks (Cooking 2 quests), Bank interest, Friends, Weekend card, Quick Tasks', () => {
+  assert.equal(GameConfig.MAX_SKILL_LEVEL, 15);
+  assert.equal(FRIENDS.length, 3);
+
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: {
+      ...state.player,
+      day: 7,
+      money: 300_000,
+      energy: 100,
+      skills: {
+        ...state.player.skills,
+        cooking: { level: 5, xp: 0 },
+      },
+    },
+  };
+
+  // Cooking Lv 5 meal buff lasts 2 quests
+  const cookRes = GameEngine.performRealActivity(state, 'act_cook_focus', 2000);
+  assert.equal(cookRes.ok, true);
+  assert.equal(cookRes.state.player.mealBuffQuestsRemaining, 2);
+  const q1 = GameEngine.runQuest(cookRes.state, 'quest_easy', () => 0.01, 2100);
+  assert.equal(q1.state.player.mealBuffQuestsRemaining, 1);
+  assert.ok(q1.state.player.mealWinBonusPct > 0);
+  const q2 = GameEngine.runQuest({ ...q1.state, player: { ...q1.state.player, hp: 100, mustRest: false } }, 'quest_easy', () => 0.01, 2200);
+  assert.equal(q2.state.player.mealBuffQuestsRemaining, 0);
+  assert.equal(q2.state.player.mealWinBonusPct, 0);
+
+  // Weekend card on day 7
+  const weekendRes = GameEngine.claimWeekendActivity(q2.state, 'MARKET_FESTIVAL', 2300);
+  assert.equal(weekendRes.ok, true);
+
+  // Bank deposit + capped interest on Next Day
+  const dep = GameEngine.depositBank(weekendRes.state, 200_000, 2400);
+  assert.equal(dep.ok, true);
+  assert.equal(dep.state.player.bankBalance, 200_000);
+  const day8 = GameEngine.advanceDay(dep.state, () => 0.9, 2500);
+  assert.equal(day8.state.player.bankBalance, 204_000);
+
+  // Chat with friend & claim quick task
+  const chatRes = GameEngine.chatWithFriend(day8.state, 'cook', 2600);
+  assert.equal(chatRes.ok, true);
+  assert.equal(chatRes.state.player.friends.cook, 1);
+  const chatTask = chatRes.state.player.quickTasks.find((t) => t.type === 'CHAT_FRIEND')!;
+  assert.equal(chatTask.currentCount, 1);
+  const claimedTask = GameEngine.claimQuickTask(chatRes.state, chatTask.id, 2700);
+  assert.equal(claimedTask.ok, true);
+});
+
+test('Fantasy Exploration: 8 regions, 5+ locations + hidden, Day/Night, Companions, Village NPCs, and legacy save hydration', () => {
+  assert.equal(COMPANIONS.length, 3);
+  for (const reg of REGIONS) {
+    assert.ok(reg.locations.length >= 6, `Expected >=6 locations in ${reg.id}`);
+  }
+
+  let state = createInitialSaveData(1000);
+  state = { ...state, player: { ...state.player, heroLevel: 16, attack: 60, defense: 45, hp: 50, money: 900_000, energy: 100 } };
+
+  // Day/Night toggle increases target difficulty
+  const qEasy = QUESTS.find((q) => q.id === 'quest_easy')!;
+  const dayDiff = getQuestTargetDifficulty(qEasy, state.player);
+  const nightState = GameEngine.toggleTimeOfDay(state, 2000).state;
+  assert.equal(nightState.player.timeOfDay, 'NIGHT');
+  assert.equal(getQuestTargetDifficulty(qEasy, nightState.player), dayDiff + 6);
+
+  // Visit region location grants reputation & progress
+  const locVisit = GameEngine.visitRegionLocation(nightState, 'reg_sky_isles', 'loc_si_shrine', () => 0.1, 2100);
+  assert.equal(locVisit.ok, true);
+  assert.equal(locVisit.state.player.regionReputation.reg_sky_isles, 15);
+  assert.equal(locVisit.state.player.visitedLocations.loc_si_shrine, true);
+
+  // Buy companion & equip
+  const compBuy = GameEngine.buyCompanion(locVisit.state, 'comp_wolf_pup', 2200);
+  assert.equal(compBuy.ok, true);
+  assert.equal(compBuy.state.player.activeCompanionId, 'comp_wolf_pup');
+  assert.equal(getHeroPower(compBuy.state.player), getHeroPower(locVisit.state.player) + 5);
+
+  // Village Healer & Trainer
+  const healed = GameEngine.useVillageHealer(compBuy.state, 2300);
+  assert.equal(healed.ok, true);
+  const trained = GameEngine.useVillageTrainer(healed.state, 'ATK', 2400);
+  assert.equal(trained.ok, true);
+  assert.equal(trained.state.player.attack, healed.state.player.attack + 2);
+
+  // Legacy save hydration preserves progress without crashing
+  const legacyHydrated = hydrateSaveData({
+    player: { day: 12, money: 99_000, heroLevel: 4 } as unknown as GameSaveData['player'],
+  });
+  assert.equal(legacyHydrated.player.day, 12);
+  assert.equal(legacyHydrated.player.home.tier, null);
+  assert.equal(legacyHydrated.player.businesses.length, 0);
+  assert.equal(legacyHydrated.player.quickTasks.length, 3);
+});
+

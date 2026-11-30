@@ -246,6 +246,11 @@ export default function App() {
                     onUpgradeGear={(slot) => applyAction(GameEngine.upgradeGear(save, slot), 'click')}
                     onBuyMarketDeal={(itemId) => applyAction(GameEngine.buyMarketDeal(save, itemId), 'coin')}
                     onSellOnline={(itemId, sellAll) => applyAction(GameEngine.sellLootOnline(save, itemId, sellAll), 'coin')}
+                    onDepositBank={(amount) => applyAction(GameEngine.depositBank(save, amount), 'coin')}
+                    onWithdrawBank={(amount) => applyAction(GameEngine.withdrawBank(save, amount), 'coin')}
+                    onChatFriend={(friendId) => applyAction(GameEngine.chatWithFriend(save, friendId), 'click')}
+                    onClaimWeekend={(mode) => applyAction(GameEngine.claimWeekendActivity(save, mode), 'rest')}
+                    onClaimQuickTask={(taskId) => applyAction(GameEngine.claimQuickTask(save, taskId), 'coin')}
                   />
                 )}
 
@@ -255,7 +260,16 @@ export default function App() {
                     lastExploreOutcome={lastExploreOutcome}
                     onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
                     onExploreRegion={(regionId) => applyAction(GameEngine.exploreRegion(save, regionId), 'click')}
-                    onChallengeRegionalBoss={(regionId) => applyAction(GameEngine.challengeRegionalBoss(save, regionId), 'battle')}
+                    onVisitLocation={(regionId, locationId) =>
+                      applyAction(GameEngine.visitRegionLocation(save, regionId, locationId), 'click')
+                    }
+                    onUseMapFragment={(regionId) => applyAction(GameEngine.useMapFragment(save, regionId), 'click')}
+                    onClaimRepMilestone={(regionId) =>
+                      applyAction(GameEngine.claimReputationMilestone(save, regionId), 'coin')
+                    }
+                    onChallengeRegionalBoss={(regionId) =>
+                      applyAction(GameEngine.challengeRegionalBoss(save, regionId), 'battle')
+                    }
                     onClaimBounty={(bountyId) => applyAction(GameEngine.claimBounty(save, bountyId), 'coin')}
                     onStartDungeon={() => applyAction(GameEngine.startDungeon(save), 'battle')}
                     onContinueDungeon={() => applyAction(GameEngine.continueDungeon(save), 'battle')}
@@ -265,6 +279,25 @@ export default function App() {
                       setActiveTab('REAL');
                     }}
                     onQuickHeal={() => applyAction(GameEngine.usePotion(save, 'pot_healing'), 'rest')}
+                    onBuyHome={(tierId) => applyAction(GameEngine.buyHome(save, tierId), 'coin')}
+                    onUpgradeRoom={(roomId) => applyAction(GameEngine.upgradeHomeRoom(save, roomId), 'coin')}
+                    onBuyFurniture={(furnId) => applyAction(GameEngine.buyAndPlaceFurniture(save, furnId), 'coin')}
+                    onCustomizeHome={(updates) => applyAction(GameEngine.customizeHome(save, updates), 'click')}
+                    onPayHomeUpkeep={() => applyAction(GameEngine.payHomeUpkeep(save), 'coin')}
+                    onBuildBusiness={(bizId) => applyAction(GameEngine.buildBusiness(save, bizId), 'coin')}
+                    onUpgradeBusiness={(bizId) => applyAction(GameEngine.upgradeBusiness(save, bizId), 'coin')}
+                    onHireManager={(bizId) => applyAction(GameEngine.hireBusinessManager(save, bizId), 'coin')}
+                    onCustomizeBusiness={(bizId, updates) =>
+                      applyAction(GameEngine.customizeBusiness(save, bizId, updates), 'click')
+                    }
+                    onToggleTimeOfDay={() => applyAction(GameEngine.toggleTimeOfDay(save), 'click')}
+                    onBuyCompanion={(compId) => applyAction(GameEngine.buyCompanion(save, compId), 'coin')}
+                    onSetActiveCompanion={(compId) => applyAction(GameEngine.setActiveCompanion(save, compId), 'click')}
+                    onUseHealer={() => applyAction(GameEngine.useVillageHealer(save), 'rest')}
+                    onUseTrainer={(stat) => applyAction(GameEngine.useVillageTrainer(save, stat), 'click')}
+                    onBuyMerchantItem={(itemId) =>
+                      applyAction(GameEngine.buyVillageMerchantItem(save, itemId), 'coin')
+                    }
                   />
                 )}
 
@@ -272,7 +305,9 @@ export default function App() {
                   <InventoryView
                     save={save}
                     onEquipItem={(itemId) => applyAction(GameEngine.equipItem(save, itemId), 'click')}
-                    onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
+                    onUseItem={(itemId, targetRegionId) =>
+                      applyAction(GameEngine.useItem(save, itemId, Date.now(), targetRegionId), 'rest')
+                    }
                     onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
                   />
                 )}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, CheckCircle2, Lock, RotateCcw, ScrollText, Swords, Target, Trophy } from 'lucide-react';
+import { BookOpen, CheckCircle2, Coins, Lock, RotateCcw, ScrollText, Swords, Target, Trophy } from 'lucide-react';
 import { GOALS } from '../game/config';
 import { formatRupiah, getGoalProgress } from '../game/engine';
 import type { GameSaveData, WorldType } from '../game/types';
@@ -224,6 +224,67 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
         </div>
       ) : (
         <div className="space-y-6">
+          {/* Daily Income Summary Card */}
+          {player.lastDailyIncomeSummary && (
+            <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/40 p-4 sm:p-5 space-y-3" aria-label="Ringkasan pendapatan harian">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                  <span>Ringkasan Keuangan Hari ke-{player.lastDailyIncomeSummary.day}</span>
+                </h2>
+                <span className="text-xs font-mono font-semibold text-[#4ade80]">
+                  Bersih Usaha: {player.lastDailyIncomeSummary.netBusinessIncome >= 0 ? '+' : ''}
+                  {formatRupiah(player.lastDailyIncomeSummary.netBusinessIncome)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono tabular-nums">
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Laba Usaha</div>
+                  <div className="text-sm font-semibold text-[#f59e0b]">
+                    +{formatRupiah(player.lastDailyIncomeSummary.netBusinessIncome)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Bunga Bank</div>
+                  <div className="text-sm font-semibold text-[#4ade80]">
+                    +{formatRupiah(player.lastDailyIncomeSummary.bankInterest)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Panen Herba</div>
+                  <div className="text-sm font-semibold text-[#a78bfa]">
+                    +{player.lastDailyIncomeSummary.gardenHerbsGained} buah
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0f0f14] p-2.5">
+                  <div className="text-[#8e8a82]">Perawatan Rumah</div>
+                  <div className="text-sm font-semibold text-[#ef4444]">
+                    {player.lastDailyIncomeSummary.homeUpkeepCharged > 0
+                      ? `-${formatRupiah(player.lastDailyIncomeSummary.homeUpkeepCharged)}`
+                      : 'Rp 0'}
+                  </div>
+                </div>
+              </div>
+
+              {player.lastDailyIncomeSummary.businessBreakdown.length > 0 && (
+                <div className="pt-2 border-t border-white/[0.06] space-y-1 text-xs">
+                  {player.lastDailyIncomeSummary.businessBreakdown.map((biz) => (
+                    <div key={biz.id} className="flex items-center justify-between text-[#cbc6bc] font-mono">
+                      <span>{biz.name}</span>
+                      <span>
+                        +{formatRupiah(biz.gross)} − {formatRupiah(biz.upkeep)} ={' '}
+                        <strong className={biz.net >= 0 ? 'text-[#4ade80]' : 'text-[#ef4444]'}>
+                          {formatRupiah(biz.net)}
+                        </strong>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Detailed Fantasy Quests History (Last 10 Battles) */}
           <section className="space-y-3" aria-label="Riwayat pertempuran fantasi">
             <div className="flex items-center justify-between gap-2">

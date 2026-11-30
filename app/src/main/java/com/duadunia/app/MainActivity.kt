@@ -166,7 +166,12 @@ class MainActivity : ComponentActivity() {
                                     onCraftRecipe = viewModel::craftRecipe,
                                     onUpgradeGear = viewModel::upgradeGear,
                                     onBuyMarketDeal = viewModel::buyMarketDeal,
-                                    onSellLootOnline = viewModel::sellLootOnline
+                                    onSellLootOnline = viewModel::sellLootOnline,
+                                    onDepositBank = viewModel::depositBank,
+                                    onWithdrawBank = viewModel::withdrawBank,
+                                    onChatFriend = viewModel::chatWithFriend,
+                                    onClaimWeekend = viewModel::claimWeekendActivity,
+                                    onClaimQuickTask = viewModel::claimQuickTask
                                 )
                                 MainTab.FANTASY -> FantasyScreen(
                                     uiState = uiState,
@@ -179,7 +184,29 @@ class MainActivity : ComponentActivity() {
                                     onClaimBounty = viewModel::claimBounty,
                                     onStartDungeon = viewModel::startDungeon,
                                     onContinueDungeon = viewModel::continueDungeon,
-                                    onRetreatDungeon = viewModel::retreatDungeon
+                                    onRetreatDungeon = viewModel::retreatDungeon,
+                                    onToggleTimeOfDay = viewModel::toggleTimeOfDay,
+                                    onVisitLocation = viewModel::visitRegionLocation,
+                                    onUseMapFragment = viewModel::useMapFragment,
+                                    onClaimRepMilestone = viewModel::claimReputationMilestone,
+                                    onBuyHome = viewModel::buyHome,
+                                    onUpgradeRoom = viewModel::upgradeHomeRoom,
+                                    onBuyFurniture = viewModel::buyAndPlaceFurniture,
+                                    onCustomizeHome = { name, theme, fav, updateFav ->
+                                        viewModel.customizeHome(name, theme, fav, updateFav)
+                                    },
+                                    onPayHomeUpkeep = viewModel::payHomeUpkeep,
+                                    onBuildBusiness = viewModel::buildBusiness,
+                                    onUpgradeBusiness = viewModel::upgradeBusiness,
+                                    onHireManager = viewModel::hireBusinessManager,
+                                    onCustomizeBusiness = { bizId, name, spec ->
+                                        viewModel.customizeBusiness(bizId, name, spec)
+                                    },
+                                    onBuyCompanion = viewModel::buyCompanion,
+                                    onSetActiveCompanion = viewModel::setActiveCompanion,
+                                    onUseHealer = viewModel::useVillageHealer,
+                                    onUseTrainer = viewModel::useVillageTrainer,
+                                    onBuyMerchantItem = viewModel::buyVillageMerchantItem
                                 )
                                 MainTab.INVENTORY -> InventoryScreen(
                                     uiState = uiState,

@@ -23,14 +23,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +50,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.window.DialogProperties
 import com.duadunia.app.config.RandomEventDefinition
+import com.duadunia.app.config.TimeOfDay
+import com.duadunia.app.config.WeatherType
 import com.duadunia.app.data.model.PlayerEntity
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
@@ -122,12 +129,24 @@ fun TopStatusBar(
 
     val buffs = remember(player) {
         buildList {
-            if (player.mealWinBonusPct > 0) add(BuffBadge(Icons.Default.Restaurant, "Bekal +${player.mealWinBonusPct}% Menang", DuaDuniaColors.RealWorldAccent))
-            if (player.mealHpBuff > 0) add(BuffBadge(Icons.Default.Favorite, "Sup -${player.mealHpBuff} Luka", DuaDuniaColors.RealWorldAccent))
+            val mealRem = if (player.mealBuffQuestsRemaining > 1) " (${player.mealBuffQuestsRemaining}x)" else ""
+            if (player.mealWinBonusPct > 0) add(BuffBadge(Icons.Default.Restaurant, "Bekal +${player.mealWinBonusPct}%$mealRem", DuaDuniaColors.RealWorldAccent))
+            if (player.mealHpBuff > 0) add(BuffBadge(Icons.Default.Favorite, "Sup -${player.mealHpBuff} Luka$mealRem", DuaDuniaColors.RealWorldAccent))
             if (player.libraryXpBonusPct > 0) add(BuffBadge(Icons.Default.MenuBook, "Perpus +${player.libraryXpBonusPct}% XP", Color(0xFF38BDF8)))
             if (player.activePotionAttackBonus > 0) add(BuffBadge(Icons.Default.AutoAwesome, "Fokus +${player.activePotionAttackBonus}%", DuaDuniaColors.FantasyAccent))
+            if (player.strengthTonicBonus > 0) add(BuffBadge(Icons.Default.FlashOn, "Tonik +${player.strengthTonicBonus} ATK", DuaDuniaColors.RealWorldAccent))
+            if (player.luckyCharmActive) add(BuffBadge(Icons.Default.Star, "Jimat +15%", DuaDuniaColors.RealWorldAccent))
+            if (player.teleportScrollActive) add(BuffBadge(Icons.Default.Bolt, "Energi -50%", Color(0xFF38BDF8)))
             if (player.shieldScrollActive) add(BuffBadge(Icons.Default.Shield, "Perisai", DuaDuniaColors.FantasyAccent))
             if (player.treasureScrollActive) add(BuffBadge(Icons.Default.Diamond, "+50% Jarahan", DuaDuniaColors.RealWorldAccent))
+            when (WeatherType.fromKey(player.weather)) {
+                WeatherType.RAIN -> add(BuffBadge(Icons.Default.WaterDrop, "Hujan", Color(0xFF38BDF8)))
+                WeatherType.FOG -> add(BuffBadge(Icons.Default.Cloud, "Kabut +Langka", DuaDuniaColors.TextSecondary))
+                WeatherType.CLEAR -> Unit
+            }
+            if (TimeOfDay.fromKey(player.timeOfDay) == TimeOfDay.NIGHT) {
+                add(BuffBadge(Icons.Default.NightsStay, "Malam +25% XP", DuaDuniaColors.FantasyAccent))
+            }
         }
     }
 

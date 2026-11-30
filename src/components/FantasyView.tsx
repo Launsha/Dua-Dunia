@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertCircle,
   Award,
+  AlertCircle,
   BookOpen,
   Compass,
   Crown,
@@ -10,11 +10,14 @@ import {
   Info,
   Lock,
   Map as MapIcon,
+  MapPin,
+  Moon,
   RotateCw,
   ScrollText,
   Shield,
   Skull,
   Sparkles,
+  Sun,
   Sword,
   Swords,
   X,
@@ -32,25 +35,46 @@ import {
   calculateWinChance,
   formatRupiah,
   getAccessoryLuckBonus,
+  getActiveCompanion,
   getBestiaryBonuses,
   getEquippedAccessory,
   getEquippedArmor,
+  getEquippedSetBonuses,
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
   getHeroPower,
   getPlayerMaxHp,
+  getPlayerQuestExtraWinBonusPct,
+  getQuestAccessStatus,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
   getSkillLevel,
+  getSkillMilestoneBonuses,
+  getWeatherMeta,
   getXpToNextLevel,
 } from '../game/engine';
-import type { EnemyType, ExploreOutcome, GameSaveData, QuestDifficulty } from '../game/types';
+import type {
+  BusinessId,
+  EnemyType,
+  ExploreOutcome,
+  GameSaveData,
+  HomeTierId,
+  QuestDifficulty,
+  RoomId,
+  WallThemeId,
+} from '../game/types';
+import { FantasyBusinessSection } from './FantasyBusinessSection';
+import { FantasyHomeSection } from './FantasyHomeSection';
+import { FantasyVillageSection } from './FantasyVillageSection';
 
 interface FantasyViewProps {
   save: GameSaveData;
   lastExploreOutcome: ExploreOutcome | null;
   onRunQuest: (questId: string) => void;
   onExploreRegion: (regionId: string) => void;
+  onVisitLocation: (regionId: string, locationId: string) => void;
+  onUseMapFragment: (regionId: string) => void;
+  onClaimRepMilestone: (regionId: string) => void;
   onChallengeRegionalBoss: (regionId: string) => void;
   onClaimBounty: (bountyId: string) => void;
   onStartDungeon: () => void;
@@ -58,9 +82,24 @@ interface FantasyViewProps {
   onRetreatDungeon: () => void;
   onGoToRest: () => void;
   onQuickHeal: () => void;
+  onBuyHome: (tierId: HomeTierId) => void;
+  onUpgradeRoom: (roomId: RoomId) => void;
+  onBuyFurniture: (furnitureId: string) => void;
+  onCustomizeHome: (updates: { customName?: string; wallTheme?: WallThemeId; favoriteDecorId?: string | null }) => void;
+  onPayHomeUpkeep: () => void;
+  onBuildBusiness: (businessId: BusinessId) => void;
+  onUpgradeBusiness: (businessId: BusinessId) => void;
+  onHireManager: (businessId: BusinessId) => void;
+  onCustomizeBusiness: (businessId: BusinessId, updates: { customName?: string; specialtyId?: string }) => void;
+  onToggleTimeOfDay: () => void;
+  onBuyCompanion: (companionId: string) => void;
+  onSetActiveCompanion: (companionId: string | null) => void;
+  onUseHealer: () => void;
+  onUseTrainer: (stat: 'ATK' | 'DEF') => void;
+  onBuyMerchantItem: (itemId: string) => void;
 }
 
-type FantasySubTab = 'MAP' | 'GUILD' | 'BESTIARY_DUNGEON';
+type FantasySubTab = 'MAP' | 'HOME' | 'BUSINESS' | 'VILLAGE' | 'GUILD_DUNGEON';
 type TierFilter = 'ALL' | QuestDifficulty;
 
 const TIER_LABELS: Record<QuestDifficulty, string> = {
@@ -76,6 +115,9 @@ export function FantasyView({
   lastExploreOutcome,
   onRunQuest,
   onExploreRegion,
+  onVisitLocation,
+  onUseMapFragment,
+  onClaimRepMilestone,
   onChallengeRegionalBoss,
   onClaimBounty,
   onStartDungeon,
@@ -83,6 +125,21 @@ export function FantasyView({
   onRetreatDungeon,
   onGoToRest,
   onQuickHeal,
+  onBuyHome,
+  onUpgradeRoom,
+  onBuyFurniture,
+  onCustomizeHome,
+  onPayHomeUpkeep,
+  onBuildBusiness,
+  onUpgradeBusiness,
+  onHireManager,
+  onCustomizeBusiness,
+  onToggleTimeOfDay,
+  onBuyCompanion,
+  onSetActiveCompanion,
+  onUseHealer,
+  onUseTrainer,
+  onBuyMerchantItem,
 }: FantasyViewProps) {
   const [subTab, setSubTab] = useState<FantasySubTab>('MAP');
   const [selectedRegionId, setSelectedRegionId] = useState<string>('ALL');
@@ -98,28 +155,43 @@ export function FantasyView({
   const accessory = getEquippedAccessory(player);
   const accLuckPct = getAccessoryLuckBonus(player);
   const bestiaryBonus = getBestiaryBonuses(player);
+  const setBonuses = getEquippedSetBonuses(player);
+  const companion = getActiveCompanion(player);
+  const skillPerks = getSkillMilestoneBonuses(player);
   const craftTierPower = getGearUpgradePowerPerTier(getSkillLevel(player, 'crafting'));
   const totalAttack =
     player.attack +
     (weapon?.power ?? 0) +
     (player.weaponId ? (player.weaponUpgrade ?? 0) * craftTierPower : 0) +
-    bestiaryBonus.attackBonus;
+    bestiaryBonus.attackBonus +
+    setBonuses.attack +
+    (companion?.attackBonus ?? 0) +
+    (player.strengthTonicBonus ?? 0);
   const totalDefense =
     player.defense +
     (armor?.power ?? 0) +
     (player.armorId ? (player.armorUpgrade ?? 0) * craftTierPower : 0) +
-    bestiaryBonus.defenseBonus;
+    bestiaryBonus.defenseBonus +
+    setBonuses.defense +
+    skillPerks.fitnessDefBonus;
   const healingCount = inventory.find((e) => e.itemId === 'pot_healing')?.quantity ?? 0;
+  const mapFragmentCount = inventory.find((e) => e.itemId === 'item_map_fragment')?.quantity ?? 0;
 
   const isInjured = player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST;
   const hpPct = Math.max(0, Math.min(100, Math.round((player.hp / maxHp) * 100)));
   const xpPct = Math.max(0, Math.min(100, Math.round((player.xp / xpNeeded) * 100)));
 
   const lastQuest = player.lastCompletedQuestId ? QUEST_MAP[player.lastCompletedQuestId] ?? null : null;
+  const lastQuestAccess = lastQuest ? getQuestAccessStatus(lastQuest, player) : null;
+  const lastQuestCost = lastQuest
+    ? player.teleportScrollActive
+      ? Math.max(5, Math.ceil(lastQuest.energyCost * 0.5))
+      : lastQuest.energyCost
+    : 0;
   const canRepeatLast =
     Boolean(lastQuest) &&
-    player.heroLevel >= (lastQuest?.unlockLevel ?? 1) &&
-    player.energy >= (lastQuest?.energyCost ?? 0) &&
+    Boolean(lastQuestAccess?.unlocked) &&
+    player.energy >= lastQuestCost &&
     !isInjured;
 
   const visibleQuests = QUESTS.filter(
@@ -130,6 +202,8 @@ export function FantasyView({
 
   const bounties = player.bounties ?? [];
   const dungeon = player.dungeon;
+  const weather = getWeatherMeta(player.weather ?? 'CLEAR');
+  const extraWinPct = getPlayerQuestExtraWinBonusPct(player);
 
   useEffect(() => {
     if (!infoQuestId) return;
@@ -261,9 +335,11 @@ export function FantasyView({
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0f0f14] border border-white/[0.06] w-fit">
           {(
             [
-              { id: 'MAP', label: 'Peta Wilayah & Misi' },
-              { id: 'GUILD', label: `Papan Guild (${bounties.filter((b) => !b.claimed).length})` },
-              { id: 'BESTIARY_DUNGEON', label: 'Bestiary & Dungeon' },
+              { id: 'MAP', label: 'Peta & Misi' },
+              { id: 'HOME', label: player.home?.upkeepUnpaid ? 'Rumah (!)' : 'Rumah' },
+              { id: 'BUSINESS', label: `Usaha (${(player.businesses ?? []).length}/5)` },
+              { id: 'VILLAGE', label: 'Desa & Rekan' },
+              { id: 'GUILD_DUNGEON', label: `Guild & Dungeon (${bounties.filter((b) => !b.claimed).length})` },
             ] as Array<{ id: FantasySubTab; label: string }>
           ).map((t) => (
             <button
@@ -403,20 +479,41 @@ export function FantasyView({
             </section>
           )}
 
-          {/* World Map (5 Regions + Explore + Regional Boss) */}
+          {/* World Map (8 Regions + 6 Locations + Explore + Reputation + Regional Boss) */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-                <MapIcon className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
-                <span>Peta Dunia (5 Wilayah &amp; Jelajah)</span>
-              </h2>
-              <span className="text-xs text-[#9e9a91]">Capai 100% eksplorasi untuk membuka Bos Wilayah</span>
+              <div className="space-y-0.5">
+                <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                  <MapIcon className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+                  <span>Peta Dunia ({REGIONS.length} Wilayah &amp; Lokasi)</span>
+                </h2>
+                <p className="text-xs text-[#9e9a91]">
+                  Cuaca: <strong className="text-[#f3f1ec]">{weather.label}</strong> ·{' '}
+                  {player.timeOfDay === 'NIGHT' ? 'Malam (+6 sulit, +25% XP)' : 'Siang (Normal)'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleTimeOfDay}
+                className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#e6e2d8] flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {player.timeOfDay === 'NIGHT' ? (
+                  <Sun className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-[#a78bfa]" aria-hidden="true" />
+                )}
+                <span>{player.timeOfDay === 'NIGHT' ? 'Ubah Siang' : 'Mode Malam'}</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {REGIONS.map((region) => {
                 const unlocked = player.heroLevel >= region.unlockLevel;
                 const progress = player.regionProgress?.[region.id] ?? 0;
+                const rep = player.regionReputation?.[region.id] ?? 0;
+                const repClaimed = Boolean(player.regionRepMilestonesClaimed?.[region.id]);
+                const repReady = rep >= GameConfig.REGION_REP_MILESTONE && !repClaimed;
+                const hiddenRevealed = Boolean(player.revealedHiddenRegions?.[region.id]) || progress >= 60;
                 const bossCleared = player.regionBossCleared?.[region.id] ?? false;
                 const bossReady = unlocked && progress >= 100;
                 const canExplore = unlocked && player.energy >= region.exploreEnergyCost;
@@ -438,7 +535,7 @@ export function FantasyView({
                           <span>{region.name}</span>
                         </h3>
                         <span className="text-xs font-mono text-[#a78bfa]">
-                          Lv {region.unlockLevel}+
+                          Lv {region.unlockLevel}+ · Rep {rep}
                         </span>
                       </div>
 
@@ -460,6 +557,57 @@ export function FantasyView({
                           />
                         </div>
                       </div>
+
+                      {/* 6 Region Locations */}
+                      {unlocked && region.locations && region.locations.length > 0 && (
+                        <div className="pt-1 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-[#9e9a91]">
+                            <span className="flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-[#a78bfa]" aria-hidden="true" />
+                              <span>Lokasi Jelajah (6 Titik):</span>
+                            </span>
+                            {mapFragmentCount > 0 && !hiddenRevealed && (
+                              <button
+                                type="button"
+                                onClick={() => onUseMapFragment(region.id)}
+                                className="text-[11px] font-semibold text-[#f59e0b] hover:underline"
+                              >
+                                Pakai Peta Rahasia ({mapFragmentCount})
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {region.locations.map((loc) => {
+                              const locLocked = Boolean(loc.isHidden) && !hiddenRevealed;
+                              const visited = Boolean(player.visitedLocations?.[loc.id]);
+                              const canVisit = !locLocked && player.energy >= loc.energyCost;
+                              return (
+                                <button
+                                  key={loc.id}
+                                  type="button"
+                                  disabled={!canVisit}
+                                  onClick={() => onVisitLocation(region.id, loc.id)}
+                                  title={loc.description}
+                                  className={`press-scale text-left px-2 py-1.5 rounded-lg border text-[11px] leading-tight transition-colors ${
+                                    locLocked
+                                      ? 'bg-[#0f0f14]/60 border-white/[0.04] text-[#7c7870]'
+                                      : visited
+                                        ? 'bg-[#0f0f14] border-[#8b5cf6]/35 text-[#cbc6bc] hover:bg-[#242433]'
+                                        : 'bg-[#0f0f14] border-white/[0.08] text-[#f3f1ec] hover:border-[#8b5cf6]/60'
+                                  }`}
+                                >
+                                  <div className="font-medium truncate">
+                                    {locLocked ? 'Rahasia (60%+)' : loc.name}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-[#9e9a91]">
+                                    -{loc.energyCost} En {visited ? '· Dikunjungi' : ''}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -471,6 +619,16 @@ export function FantasyView({
                       >
                         {!unlocked ? `Buka Lv ${region.unlockLevel}` : `Jelajahi (-${region.exploreEnergyCost} En)`}
                       </button>
+
+                      {repReady && (
+                        <button
+                          type="button"
+                          onClick={() => onClaimRepMilestone(region.id)}
+                          className="press-scale min-h-[44px] px-3 py-2 rounded-xl bg-[#4ade80]/20 hover:bg-[#4ade80] text-[#4ade80] hover:text-[#0f0f14] border border-[#4ade80]/40 text-xs font-semibold whitespace-nowrap"
+                        >
+                          Klaim Rep 50
+                        </button>
+                      )}
 
                       {bossReady && (
                         <button
@@ -555,7 +713,8 @@ export function FantasyView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {visibleQuests.map((quest) => {
                 const isBoss = quest.difficulty === 'BOSS';
-                const levelUnlocked = player.heroLevel >= quest.unlockLevel;
+                const access = getQuestAccessStatus(quest, player);
+                const levelUnlocked = access.unlocked;
                 const targetDiff = getQuestTargetDifficulty(quest, player);
                 const suggestedMinPower = getQuestSuggestedMinPower(quest, player);
                 const hasPotionBonus = player.activePotionAttackBonus > 0;
@@ -565,10 +724,13 @@ export function FantasyView({
                     targetDiff,
                     hasPotionBonus,
                     accLuckPct,
-                    (player.mealWinBonusPct ?? 0) + bestiaryBonus.winPctBonus
+                    extraWinPct
                   ) * 100
                 );
-                const hasEnergy = player.energy >= quest.energyCost;
+                const effectiveEnergyCost = player.teleportScrollActive
+                  ? Math.max(5, Math.ceil(quest.energyCost * 0.5))
+                  : quest.energyCost;
+                const hasEnergy = player.energy >= effectiveEnergyCost;
                 const canLaunch = levelUnlocked && hasEnergy && !isInjured;
                 const isInfoOpen = infoQuestId === quest.id;
                 const powerDeficit = Math.max(0, suggestedMinPower - heroPower);
@@ -611,6 +773,22 @@ export function FantasyView({
                         </div>
                       </div>
 
+                      {(quest.chainId || quest.isDaily || quest.isHidden) && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                          {quest.chainId && (
+                            <span className="text-[#38bdf8]">Rantai Langkah {quest.chainStep}/3</span>
+                          )}
+                          {quest.isDaily && (
+                            <span className="text-[#f59e0b]">
+                              Misi Harian {access.completedToday ? '(Selesai Hari Ini)' : '(+Bonus Uang)'}
+                            </span>
+                          )}
+                          {quest.isHidden && (
+                            <span className="text-[#c084fc]">Misi Rahasia</span>
+                          )}
+                        </div>
+                      )}
+
                       {isInfoOpen && (
                         <div
                           role="region"
@@ -646,7 +824,7 @@ export function FantasyView({
                       <p className="text-sm text-[#a8a49c]">{quest.subtitle}</p>
 
                       <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-                        {TIER_LABELS[quest.difficulty]} · Rekomendasi Lv {quest.recommendedLevel} · -{quest.energyCost} Energi · +{quest.xpReward} XP
+                        {TIER_LABELS[quest.difficulty]} · Rekomendasi Lv {quest.recommendedLevel} · -{effectiveEnergyCost} Energi · +{quest.xpReward} XP
                       </p>
                     </div>
 
@@ -659,7 +837,7 @@ export function FantasyView({
                       <Shield className="w-4 h-4" aria-hidden="true" />
                       <span>
                         {!levelUnlocked
-                          ? `Buka di Level ${quest.unlockLevel}`
+                          ? access.reason ?? `Buka di Level ${quest.unlockLevel}`
                           : isInjured
                             ? 'Butuh Istirahat'
                             : !hasEnergy
@@ -675,61 +853,92 @@ export function FantasyView({
         </>
       )}
 
-      {subTab === 'GUILD' && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <ScrollText className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
-              <span>Papan Tugas Guild Harian (Hari ke-{player.day})</span>
-            </h2>
-            <span className="text-xs text-[#9e9a91]">3 buruan baru setiap hari</span>
-          </div>
-
-          <div className="space-y-3">
-            {bounties.map((bounty) => {
-              const pct = Math.min(100, Math.round((bounty.currentCount / bounty.targetCount) * 100));
-              const canClaim = !bounty.claimed && bounty.currentCount >= bounty.targetCount;
-              const rewardItemName = bounty.rewardItemId ? ITEM_MAP[bounty.rewardItemId]?.name : null;
-
-              return (
-                <div
-                  key={bounty.id}
-                  className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-2 flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-base font-semibold text-[#f3f1ec]">{bounty.title}</h3>
-                      <span className="text-xs font-mono text-[#a78bfa] tabular-nums">
-                        {bounty.currentCount}/{bounty.targetCount}
-                      </span>
-                    </div>
-                    <p className="text-sm text-[#a8a49c]">{bounty.description}</p>
-                    <p className="text-xs font-mono text-[#f59e0b]">
-                      Hadiah: {formatRupiah(bounty.rewardMoney)} · +{bounty.rewardXp} XP
-                      {rewardItemName ? ` · +1 ${rewardItemName}` : ''}
-                    </p>
-                    <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
-                      <div className="h-full rounded-full bg-[#8b5cf6]" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={!canClaim}
-                    onClick={() => onClaimBounty(bounty.id)}
-                    className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold shrink-0 whitespace-nowrap"
-                  >
-                    {bounty.claimed ? 'Sudah Diklaim' : canClaim ? 'Klaim Hadiah' : 'Belum Selesai'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+      {subTab === 'HOME' && (
+        <FantasyHomeSection
+          save={save}
+          onBuyHome={onBuyHome}
+          onUpgradeRoom={onUpgradeRoom}
+          onBuyFurniture={onBuyFurniture}
+          onCustomizeHome={onCustomizeHome}
+          onPayHomeUpkeep={onPayHomeUpkeep}
+        />
       )}
 
-      {subTab === 'BESTIARY_DUNGEON' && (
-        <>
+      {subTab === 'BUSINESS' && (
+        <FantasyBusinessSection
+          save={save}
+          onBuildBusiness={onBuildBusiness}
+          onUpgradeBusiness={onUpgradeBusiness}
+          onHireManager={onHireManager}
+          onCustomizeBusiness={onCustomizeBusiness}
+        />
+      )}
+
+      {subTab === 'VILLAGE' && (
+        <FantasyVillageSection
+          save={save}
+          onToggleTimeOfDay={onToggleTimeOfDay}
+          onBuyCompanion={onBuyCompanion}
+          onSetActiveCompanion={onSetActiveCompanion}
+          onUseHealer={onUseHealer}
+          onUseTrainer={onUseTrainer}
+          onBuyMerchantItem={onBuyMerchantItem}
+        />
+      )}
+
+      {subTab === 'GUILD_DUNGEON' && (
+        <div className="space-y-6">
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                <ScrollText className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
+                <span>Papan Tugas Guild Harian (Hari ke-{player.day})</span>
+              </h2>
+              <span className="text-xs text-[#9e9a91]">3 buruan baru setiap hari</span>
+            </div>
+
+            <div className="space-y-3">
+              {bounties.map((bounty) => {
+                const pct = Math.min(100, Math.round((bounty.currentCount / bounty.targetCount) * 100));
+                const canClaim = !bounty.claimed && bounty.currentCount >= bounty.targetCount;
+                const rewardItemName = bounty.rewardItemId ? ITEM_MAP[bounty.rewardItemId]?.name : null;
+
+                return (
+                  <div
+                    key={bounty.id}
+                    className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-2 flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#f3f1ec]">{bounty.title}</h3>
+                        <span className="text-xs font-mono text-[#a78bfa] tabular-nums">
+                          {bounty.currentCount}/{bounty.targetCount}
+                        </span>
+                      </div>
+                      <p className="text-sm text-[#a8a49c]">{bounty.description}</p>
+                      <p className="text-xs font-mono text-[#f59e0b]">
+                        Hadiah: {formatRupiah(bounty.rewardMoney)} · +{bounty.rewardXp} XP
+                        {rewardItemName ? ` · +1 ${rewardItemName}` : ''}
+                      </p>
+                      <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+                        <div className="h-full rounded-full bg-[#8b5cf6]" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canClaim}
+                      onClick={() => onClaimBounty(bounty.id)}
+                      className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold shrink-0 whitespace-nowrap"
+                    >
+                      {bounty.claimed ? 'Sudah Diklaim' : canClaim ? 'Klaim Hadiah' : 'Belum Selesai'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
           {/* 3-Floor Dungeon Run */}
           <section className="rounded-2xl bg-[#1a1a24] border border-[#8b5cf6]/35 p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -849,7 +1058,7 @@ export function FantasyView({
               })}
             </div>
           </section>
-        </>
+        </div>
       )}
     </div>
   );

@@ -17,9 +17,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Storefront
@@ -30,6 +36,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,20 +49,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.duadunia.app.config.ExpansionCatalog
+import com.duadunia.app.config.FriendId
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.GameConfig
+import com.duadunia.app.config.ItemRarity
 import com.duadunia.app.config.SkillId
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.PriceTrend
+import com.duadunia.app.engine.getEffectiveBankInterestCap
+import com.duadunia.app.engine.getFriendLastChatDayMap
+import com.duadunia.app.engine.getFriendsMap
+import com.duadunia.app.engine.getOwnedBusinessPerks
+import com.duadunia.app.engine.getQuickTasks
+import com.duadunia.app.engine.getSkillMilestoneBonuses
 import com.duadunia.app.ui.components.EmptyStateCard
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.viewmodel.GameUiState
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 private enum class RealWorldSubTab(val label: String) {
     DAILY("Harian & Toko"),
+    SOCIAL("Teman & Tugas"),
     SKILLS("Keahlian & Bengkel"),
     MARKET("Pasar & Jual Online")
 }
@@ -72,10 +94,16 @@ fun RealWorldScreen(
     onCraftRecipe: (String) -> Unit,
     onUpgradeGear: (String) -> Unit,
     onBuyMarketDeal: (String) -> Unit,
-    onSellLootOnline: (String, Boolean) -> Unit
+    onSellLootOnline: (String, Boolean) -> Unit,
+    onDepositBank: (Int) -> Unit,
+    onWithdrawBank: (Int) -> Unit,
+    onChatFriend: (FriendId) -> Unit,
+    onClaimWeekend: (String) -> Unit,
+    onClaimQuickTask: (String) -> Unit
 ) {
     var activeSubTab by remember { mutableStateOf(RealWorldSubTab.DAILY) }
     var shopCategory by remember { mutableStateOf("weapon") }
+    var bankInput by remember { mutableStateOf("25000") }
     val invMap = remember(uiState.inventory) { uiState.inventory.associate { it.itemId to it.quantity } }
 
     val sellablePairs = remember(uiState.inventory, uiState.itemsById) {
@@ -98,6 +126,9 @@ fun RealWorldScreen(
 
     val marketDeals = remember(uiState.player.day, uiState.itemsById) {
         engine.getDailyMarketDeals(uiState.player.day, uiState.itemsById)
+    }
+    val herbDiscountPct = remember(uiState.player.businessesJson) {
+        engine.getOwnedBusinessPerks(uiState.player).potionScrollDiscountPct
     }
 
     LazyColumn(
@@ -228,6 +259,173 @@ fun RealWorldScreen(
 
         when (activeSubTab) {
             RealWorldSubTab.DAILY -> {
+                // Weekend Bonus every 7 days
+                if (uiState.player.day % 7 == 0) {
+                    item {
+                        val claimedWeekend = uiState.player.weekendActionClaimedDay == uiState.player.day
+                        Surface(
+                            color = DuaDuniaColors.Surface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(imageVector = Icons.Default.CalendarToday, contentDescription = null, tint = DuaDuniaColors.RealWorldAccent, modifier = Modifier.size(16.dp))
+                                        Text("Bonus Akhir Pekan (Hari ke-${uiState.player.day})", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    if (claimedWeekend) {
+                                        Text("Diambil", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
+                                    }
+                                }
+                                Text(
+                                    text = "Pilih satu kegiatan spesial akhir pekan gratis (setiap 7 hari)!",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    PressScaleButton(
+                                        onClick = { onClaimWeekend("REST_BONUS") },
+                                        enabled = !claimedWeekend,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DuaDuniaColors.Background,
+                                            contentColor = DuaDuniaColors.TextPrimary
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Tidur Siang (+35 En, +30 HP)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    PressScaleButton(
+                                        onClick = { onClaimWeekend("MARKET_FESTIVAL") },
+                                        enabled = !claimedWeekend,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DuaDuniaColors.Background,
+                                            contentColor = DuaDuniaColors.TextPrimary
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Bazar (+Rp 35rb, +15 XP)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bank Kota
+                item {
+                    val bankCap = engine.getEffectiveBankInterestCap(uiState.player)
+                    val estInterest = min(bankCap, (uiState.player.bankBalance * GameConfig.BANK_DAILY_INTEREST_RATE).roundToInt())
+                    val parsedAmount = max(0, bankInput.filter { it.isDigit() }.toIntOrNull() ?: 0)
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(imageVector = Icons.Default.AccountBalance, contentDescription = null, tint = DuaDuniaColors.RealWorldAccent, modifier = Modifier.size(18.dp))
+                                    Text("Bank Kota", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = engine.formatRupiah(uiState.player.bankBalance),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = DuaDuniaColors.RealWorldAccent
+                                    )
+                                    Text(
+                                        text = "Bunga besok: +${engine.formatRupiah(estInterest)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF4ADE80)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Simpan uang dan raih bunga ${(GameConfig.BANK_DAILY_INTEREST_RATE * 100).roundToInt()}%/hari (maks ${engine.formatRupiah(bankCap)}/hari).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DuaDuniaColors.TextSecondary
+                            )
+                            OutlinedTextField(
+                                value = bankInput,
+                                onValueChange = { next -> bankInput = next.filter { it.isDigit() }.take(9) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                label = { Text("Nominal (Rp)") },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = DuaDuniaColors.TextPrimary,
+                                    unfocusedTextColor = DuaDuniaColors.TextPrimary,
+                                    focusedBorderColor = DuaDuniaColors.RealWorldAccent,
+                                    unfocusedBorderColor = DuaDuniaColors.BorderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(25_000, 50_000, 100_000)) { preset ->
+                                    PressScaleButton(
+                                        onClick = { bankInput = preset.toString() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DuaDuniaColors.Background,
+                                            contentColor = DuaDuniaColors.TextSecondary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(engine.formatCompactRupiah(preset), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                if (uiState.player.money > 0) {
+                                    item {
+                                        PressScaleButton(
+                                            onClick = { bankInput = uiState.player.money.toString() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = DuaDuniaColors.Background,
+                                                contentColor = DuaDuniaColors.RealWorldAccent
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Semua", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                PressScaleButton(
+                                    onClick = { onDepositBank(parsedAmount) },
+                                    enabled = parsedAmount > 0 && uiState.player.money >= parsedAmount,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DuaDuniaColors.RealWorldAccent,
+                                        contentColor = DuaDuniaColors.Background
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Setor")
+                                }
+                                PressScaleButton(
+                                    onClick = { onWithdrawBank(parsedAmount) },
+                                    enabled = parsedAmount > 0 && uiState.player.bankBalance >= parsedAmount,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DuaDuniaColors.SurfaceVariant,
+                                        contentColor = DuaDuniaColors.TextPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Tarik")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Jobs
                 item {
                     Text(
@@ -238,9 +436,14 @@ fun RealWorldScreen(
                 }
 
                 items(GameCatalog.jobs, key = { it.id }) { job ->
-                    val isUnlocked = uiState.player.day >= job.unlockDay
+                    val meetsDay = uiState.player.day >= job.unlockDay
+                    val reqSkillId = job.requiredSkillId
+                    val reqSkillLv = job.requiredSkillLevel
+                    val meetsSkill = reqSkillId == null || reqSkillLv == null || engine.getSkillLevel(uiState.player, reqSkillId) >= reqSkillLv
+                    val isUnlocked = meetsDay && meetsSkill
                     val canAffordEnergy = uiState.player.energy >= job.energyCost
                     val enabled = isUnlocked && canAffordEnergy
+                    val reqSkillName = reqSkillId?.let { sid -> GameCatalog.skills.find { it.id == sid }?.name } ?: ""
                     Surface(
                         color = DuaDuniaColors.Surface,
                         shape = RoundedCornerShape(16.dp),
@@ -285,7 +488,8 @@ fun RealWorldScreen(
                             ) {
                                 Text(
                                     when {
-                                        !isUnlocked -> "Hari ${job.unlockDay}"
+                                        !meetsDay -> "Hari ${job.unlockDay}"
+                                        !meetsSkill && reqSkillLv != null -> "$reqSkillName Lv $reqSkillLv"
                                         canAffordEnergy -> "Kerjakan"
                                         else -> "Kurang"
                                     }
@@ -460,14 +664,141 @@ fun RealWorldScreen(
                 }
 
                 items(shopItems, key = { it.id }) { item ->
+                    val effectivePrice = if (herbDiscountPct > 0 && (item.type == "potion" || item.type == "scroll")) {
+                        max(1_000, ((item.price * (100 - herbDiscountPct) / 100.0) / 500.0).roundToInt() * 500)
+                    } else item.price
                     ShopItemRow(
                         item = item,
+                        effectivePrice = effectivePrice,
                         heroLevel = uiState.player.heroLevel,
                         ownedQty = invMap[item.id] ?: 0,
-                        canAfford = uiState.player.money >= item.price,
+                        canAfford = uiState.player.money >= effectivePrice,
                         engine = engine,
                         onBuy = { onBuyItem(item.id) }
                     )
+                }
+            }
+
+            RealWorldSubTab.SOCIAL -> {
+                val quickTasks = engine.getQuickTasks(uiState.player)
+                val friendsMap = engine.getFriendsMap(uiState.player)
+                val lastChatMap = engine.getFriendLastChatDayMap(uiState.player)
+
+                item {
+                    Text(
+                        text = "3 Tugas Cepat Harian (Hari ke-${uiState.player.day})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                items(quickTasks, key = { it.id }) { task ->
+                    val done = task.currentCount >= task.targetCount
+                    val canClaim = done && !task.claimed
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (task.claimed) Color(0xFF4ADE80).copy(alpha = 0.35f) else DuaDuniaColors.BorderSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(task.title, style = MaterialTheme.typography.titleMedium)
+                                Text("${task.currentCount}/${task.targetCount}", style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.RealWorldAccent)
+                            }
+                            Text(task.description, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                            Text(
+                                text = "+${engine.formatRupiah(task.rewardMoney)} • +${task.rewardEnergy} Energi • +${task.rewardSkillXp} XP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            PressScaleButton(
+                                onClick = { onClaimQuickTask(task.id) },
+                                enabled = canClaim,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DuaDuniaColors.RealWorldAccent,
+                                    contentColor = DuaDuniaColors.Background,
+                                    disabledContainerColor = DuaDuniaColors.SurfaceVariant,
+                                    disabledContentColor = Color.Gray
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (task.claimed) {
+                                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Sudah Diklaim")
+                                } else {
+                                    Text(if (canClaim) "Klaim Hadiah" else "Belum Selesai")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(imageVector = Icons.Default.Group, contentDescription = null, tint = DuaDuniaColors.RealWorldAccent, modifier = Modifier.size(18.dp))
+                            Text("Teman Kota & Jejaring", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text("Perk di Lv ${GameConfig.FRIEND_PERK_LEVEL}+", style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.TextSecondary)
+                    }
+                }
+
+                items(ExpansionCatalog.friends, key = { it.id.key }) { friend ->
+                    val lv = friendsMap[friend.id] ?: 0
+                    val chattedToday = lastChatMap[friend.id] == uiState.player.day
+                    val perkUnlocked = lv >= GameConfig.FRIEND_PERK_LEVEL
+                    val canChat = !chattedToday && uiState.player.energy >= friend.chatEnergyCost
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (perkUnlocked) DuaDuniaColors.RealWorldAccent.copy(alpha = 0.45f) else DuaDuniaColors.BorderSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(friend.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Lv $lv/${GameConfig.MAX_FRIENDSHIP_LEVEL}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.RealWorldAccent
+                                )
+                            }
+                            Text(friend.role, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
+                            Text(
+                                text = "Perk Lv ${GameConfig.FRIEND_PERK_LEVEL}+: ${friend.perkSummary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (perkUnlocked) Color(0xFF4ADE80) else DuaDuniaColors.FantasyAccent
+                            )
+                            PressScaleButton(
+                                onClick = { onChatFriend(friend.id) },
+                                enabled = canChat,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DuaDuniaColors.SurfaceVariant,
+                                    contentColor = DuaDuniaColors.TextPrimary,
+                                    disabledContainerColor = DuaDuniaColors.Background,
+                                    disabledContentColor = Color.Gray
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (chattedToday) "Sudah Ngobrol Hari Ini" else "Ngobrol (-${friend.chatEnergyCost} Energi)")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -506,6 +837,9 @@ fun RealWorldScreen(
                             }
                             Text(text = skill.subtitle, style = MaterialTheme.typography.bodyMedium, color = DuaDuniaColors.TextSecondary)
                             Text(text = skill.benefitLabel, style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.FantasyAccent)
+                            if (skill.perksLabel.isNotBlank()) {
+                                Text(text = "Perk: ${skill.perksLabel}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
+                            }
                             LinearProgressIndicator(
                                 progress = { if (isMax) 1f else (xp.toFloat() / needed).coerceIn(0f, 1f) },
                                 color = DuaDuniaColors.RealWorldAccent,
@@ -535,14 +869,16 @@ fun RealWorldScreen(
 
                 items(GameCatalog.realActivities, key = { it.id }) { act ->
                     val canRun = uiState.player.energy >= act.energyCost && uiState.player.money >= act.moneyCost
+                    val milestones = engine.getSkillMilestoneBonuses(uiState.player)
+                    val durText = if (milestones.cookingDurationQuests > 1) "${milestones.cookingDurationQuests} misi" else "1 misi"
                     val dynamicBenefit = when (act.id) {
                         "act_cook_focus" -> {
-                            val bonus = engine.getMealFocusWinBonusPct(engine.getSkillLevel(uiState.player, SkillId.COOKING))
-                            "+$bonus% Menang (1 misi) • +${act.skillXpReward} XP Memasak"
+                            val bonus = engine.getMealFocusWinBonusPct(engine.getSkillLevel(uiState.player, SkillId.COOKING)) + milestones.cookingExtraWinPct
+                            "+$bonus% Menang ($durText) • +${act.skillXpReward} XP Memasak"
                         }
                         "act_cook_hearty" -> {
-                            val hp = engine.getMealVitalityHpBuff(engine.getSkillLevel(uiState.player, SkillId.COOKING))
-                            "Serap $hp Luka (1 misi) • +${act.skillXpReward} XP Memasak"
+                            val hp = engine.getMealVitalityHpBuff(engine.getSkillLevel(uiState.player, SkillId.COOKING)) + milestones.cookingExtraHpBuff
+                            "Serap $hp Luka ($durText) • +${act.skillXpReward} XP Memasak"
                         }
                         else -> act.benefitPreview
                     }
@@ -765,12 +1101,14 @@ fun RealWorldScreen(
                 }
 
                 items(marketDeals, key = { it.item.id }) { deal ->
+                    val effectivePrice = engine.getEffectiveMarketDealPrice(deal, uiState.player)
                     val meetsLevel = uiState.player.heroLevel >= deal.item.requiredLevel
-                    val canBuy = meetsLevel && uiState.player.money >= deal.discountedPrice
+                    val canBuy = meetsLevel && uiState.player.money >= effectivePrice
+                    val rarity = ItemRarity.fromKey(deal.item.rarity)
                     Surface(
                         color = DuaDuniaColors.Surface,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.dp, Color(rarity.borderHex)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -782,6 +1120,11 @@ fun RealWorldScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(text = deal.item.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
+                                        text = rarity.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(rarity.colorHex)
+                                    )
+                                    Text(
                                         text = "-${deal.discountPct}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DuaDuniaColors.RealWorldAccent
@@ -789,7 +1132,7 @@ fun RealWorldScreen(
                                 }
                                 Text(text = engine.getItemEffectPreview(deal.item), style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.FantasyAccent)
                                 Text(
-                                    text = "Promo: ${engine.formatRupiah(deal.discountedPrice)} (normal ${engine.formatRupiah(deal.item.price)})",
+                                    text = "Promo: ${engine.formatRupiah(effectivePrice)} (normal ${engine.formatRupiah(deal.item.price)})",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DuaDuniaColors.RealWorldAccent
                                 )
@@ -909,6 +1252,7 @@ fun RealWorldScreen(
 @Composable
 private fun ShopItemRow(
     item: ItemEntity,
+    effectivePrice: Int,
     heroLevel: Int,
     ownedQty: Int,
     canAfford: Boolean,
@@ -918,10 +1262,11 @@ private fun ShopItemRow(
     val meetsLevel = heroLevel >= item.requiredLevel
     val canBuy = canAfford && meetsLevel
     val statText = engine.getItemEffectPreview(item)
+    val rarity = ItemRarity.fromKey(item.rarity)
     Surface(
         color = DuaDuniaColors.Surface,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+        border = BorderStroke(1.dp, Color(rarity.borderHex)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -938,6 +1283,18 @@ private fun ShopItemRow(
                         text = if (ownedQty > 0) "${item.name} (x$ownedQty)" else item.name,
                         style = MaterialTheme.typography.titleMedium
                     )
+                    Surface(
+                        color = Color(rarity.bgHex),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, Color(rarity.borderHex))
+                    ) {
+                        Text(
+                            text = rarity.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(rarity.colorHex),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     if (item.requiredLevel > 1) {
                         Text(
                             text = "Lv ${item.requiredLevel}+",
@@ -954,7 +1311,7 @@ private fun ShopItemRow(
                     )
                 }
                 Text(
-                    text = "$statText • ${engine.formatRupiah(item.price)}",
+                    text = "$statText • ${engine.formatRupiah(effectivePrice)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = DuaDuniaColors.RealWorldAccent
                 )

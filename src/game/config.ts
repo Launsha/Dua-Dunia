@@ -1,7 +1,25 @@
+import {
+  BUSINESS_CATALOG,
+  BUSINESS_EVENTS,
+  COMPANIONS,
+  EXISTING_REGION_LOCATIONS,
+  FRIENDS,
+  HOME_FURNITURE,
+  HOME_ROOMS,
+  HOME_TIERS,
+  ITEM_RARITY_META,
+  ITEM_SETS,
+  NEW_ITEMS,
+  NEW_JOBS,
+  NEW_QUESTS,
+  NEW_REGIONS,
+  WALL_THEMES,
+} from './catalogData';
 import type {
   EnemyType,
   GoalDefinition,
   Item,
+  ItemRarity,
   JobDefinition,
   PlayerState,
   QuestDefinition,
@@ -13,6 +31,19 @@ import type {
   SkillId,
   WorkshopRecipeDefinition,
 } from './types';
+
+export {
+  BUSINESS_CATALOG,
+  BUSINESS_EVENTS,
+  COMPANIONS,
+  FRIENDS,
+  HOME_FURNITURE,
+  HOME_ROOMS,
+  HOME_TIERS,
+  ITEM_RARITY_META,
+  ITEM_SETS,
+  WALL_THEMES,
+};
 
 export const GameConfig = {
   // Player starting values
@@ -35,6 +66,7 @@ export const GameConfig = {
   NEXT_DAY_HP_RESTORE: 25,
   REAL_EVENT_CHANCE: 0.35,
   FANTASY_EVENT_CHANCE: 0.25,
+  BUSINESS_EVENT_CHANCE: 0.20,
   MIN_HP_TO_QUEST: 15,
 
   // Daily login streak balance
@@ -55,7 +87,7 @@ export const GameConfig = {
   SUGGESTED_MIN_POWER_OFFSET: 10,
 
   // Real World skills & upgrades
-  MAX_SKILL_LEVEL: 10,
+  MAX_SKILL_LEVEL: 15,
   SKILL_BASE_XP: 20,
   SKILL_XP_STEP: 15,
   FITNESS_HP_PER_LEVEL: 8,
@@ -64,6 +96,22 @@ export const GameConfig = {
   GEAR_UPGRADE_BASE_POWER: 3,
   DUNGEON_START_ENERGY: 20,
   DUNGEON_STEP_ENERGY: 10,
+
+  // Fantasy Life & Bank & Village constants
+  HOME_UPKEEP_INTERVAL_DAYS: 7,
+  MAX_COMFORT_BONUS_PCT: 10,
+  BASE_INVENTORY_CAPACITY: 30,
+  STORAGE_SLOTS_PER_LEVEL: 8,
+  MAX_BUSINESSES: 5,
+  MAX_BUSINESS_LEVEL: 5,
+  BUSINESS_MANAGER_UPKEEP_DISCOUNT: 0.25,
+  BANK_DAILY_INTEREST_RATE: 0.02,
+  BANK_DAILY_INTEREST_CAP: 15_000,
+  MAX_FRIENDSHIP_LEVEL: 5,
+  FRIEND_PERK_LEVEL: 3,
+  MAX_TRAINER_BOOSTS: 5,
+  VILLAGE_HEALER_COST: 18_000,
+  REGION_REP_MILESTONE: 50,
 
   // History caps
   MAX_LOG_ENTRIES: 120,
@@ -91,6 +139,9 @@ export const INITIAL_REGION_PROGRESS: Record<string, number> = {
   reg_misty_swamp: 0,
   reg_frost_mountain: 0,
   reg_shadow_castle: 0,
+  reg_sunken_temple: 0,
+  reg_ember_desert: 0,
+  reg_sky_isles: 0,
 };
 
 export const INITIAL_REGION_BOSS_CLEARED: Record<string, boolean> = {
@@ -99,6 +150,20 @@ export const INITIAL_REGION_BOSS_CLEARED: Record<string, boolean> = {
   reg_misty_swamp: false,
   reg_frost_mountain: false,
   reg_shadow_castle: false,
+  reg_sunken_temple: false,
+  reg_ember_desert: false,
+  reg_sky_isles: false,
+};
+
+export const INITIAL_REGION_REPUTATION: Record<string, number> = {
+  reg_foggy_forest: 0,
+  reg_old_ruins: 0,
+  reg_misty_swamp: 0,
+  reg_frost_mountain: 0,
+  reg_shadow_castle: 0,
+  reg_sunken_temple: 0,
+  reg_ember_desert: 0,
+  reg_sky_isles: 0,
 };
 
 export const INITIAL_PLAYER: PlayerState = {
@@ -117,10 +182,14 @@ export const INITIAL_PLAYER: PlayerState = {
   armorUpgrade: 0,
   mustRest: false,
   activePotionAttackBonus: 0,
+  strengthTonicBonus: 0,
+  luckyCharmActive: false,
+  teleportScrollActive: false,
   shieldScrollActive: false,
   treasureScrollActive: false,
   mealWinBonusPct: 0,
   mealHpBuff: 0,
+  mealBuffQuestsRemaining: 0,
   libraryXpBonusPct: 0,
   lastBossClearedTier: 0,
   lastCompletedQuestId: null,
@@ -142,6 +211,10 @@ export const INITIAL_PLAYER: PlayerState = {
   },
   regionProgress: { ...INITIAL_REGION_PROGRESS },
   regionBossCleared: { ...INITIAL_REGION_BOSS_CLEARED },
+  regionReputation: { ...INITIAL_REGION_REPUTATION },
+  regionRepMilestonesClaimed: {},
+  revealedHiddenRegions: {},
+  visitedLocations: {},
   bestiary: { ...INITIAL_BESTIARY },
   bestiaryMilestones: {},
   bountyDay: 0,
@@ -156,9 +229,35 @@ export const INITIAL_PLAYER: PlayerState = {
     accumulatedLootIds: [],
     lastFloorText: '',
   },
+  home: {
+    tier: null,
+    customName: 'Pondok Dua Dunia',
+    wallTheme: 'warm_wood',
+    favoriteDecorId: null,
+    rooms: { bedroom: 0, kitchen: 0, study: 0, storage: 0, garden: 0 },
+    placedFurnitureIds: [],
+    upkeepPaidDay: 1,
+    upkeepUnpaid: false,
+  },
+  businesses: [],
+  lastDailyIncomeSummary: null,
+  bankBalance: 0,
+  weekendActionClaimedDay: 0,
+  friends: { cook: 0, smith: 0, merchant: 0 },
+  friendLastChatDay: { cook: 0, smith: 0, merchant: 0 },
+  quickTaskDay: 0,
+  quickTasks: [],
+  weather: 'CLEAR',
+  timeOfDay: 'DAY',
+  ownedCompanionIds: [],
+  activeCompanionId: null,
+  trainerBoostCount: 0,
+  completedQuestIds: {},
+  dailyQuestsCompletedDay: 1,
+  dailyQuestsCompletedIds: [],
 };
 
-export const ITEMS: Item[] = [
+export const BASE_ITEMS: Item[] = [
   // Weapons (5 purchasable + 1 goal reward)
   {
     id: 'wpn_wooden_dagger',
@@ -775,6 +874,20 @@ export const ITEMS: Item[] = [
   },
 ];
 
+function inferDefaultRarity(item: Item): ItemRarity {
+  if (item.rarity) return item.rarity;
+  if (item.id.startsWith('loot_rare_')) return 'RARE';
+  if (item.id === 'wpn_eclipse_blade' || item.id === 'wpn_astral_sword' || item.id === 'arm_aether_cloak' || item.id === 'acc_eclipse_sigil' || item.id === 'loot_emperor_scale' || item.id === 'loot_titan_core') return 'EPIC';
+  if ((item.requiredLevel ?? 1) >= 4 || item.sellValue >= 130_000 || item.type === 'scroll') return 'RARE';
+  if ((item.requiredLevel ?? 1) >= 2 || item.sellValue >= 38_000 || item.type === 'accessory') return 'UNCOMMON';
+  return 'COMMON';
+}
+
+export const ITEMS: Item[] = [...BASE_ITEMS, ...NEW_ITEMS].map((item) => ({
+  ...item,
+  rarity: inferDefaultRarity(item),
+}));
+
 export const ITEM_MAP: Record<string, Item> = Object.fromEntries(ITEMS.map((item) => [item.id, item]));
 
 export const JOBS: JobDefinition[] = [
@@ -818,6 +931,7 @@ export const JOBS: JobDefinition[] = [
     pay: 210_000,
     unlockDay: 10,
   },
+  ...NEW_JOBS,
 ];
 
 export const RECOVERY_ACTIONS: RecoveryActionDefinition[] = [
@@ -845,6 +959,7 @@ export const SKILLS: SkillDefinition[] = [
     name: 'Kebugaran',
     subtitle: 'Olahraga rutin memperkuat fisik pahlawan',
     benefitLabel: '+8 Max HP per level di atas Lv 1',
+    perksLabel: 'Lv 5: +15 HP · Lv 10: +30 HP · Lv 15: +50 HP & +5 DEF',
     maxLevel: GameConfig.MAX_SKILL_LEVEL,
   },
   {
@@ -852,20 +967,23 @@ export const SKILLS: SkillDefinition[] = [
     name: 'Memasak',
     subtitle: 'Bekal masakan memberi buff tempur lebih kuat',
     benefitLabel: 'Buff misi +5% s/d +15% menang atau +HP serap luka',
+    perksLabel: 'Lv 5: Buff bertahan 2 misi · Lv 10: +3% Menang · Lv 15: +20 Serap Luka',
     maxLevel: GameConfig.MAX_SKILL_LEVEL,
   },
   {
     id: 'crafting',
     name: 'Kerajinan',
     subtitle: 'Meracik ramuan & menempa gear +1 s/d +5',
-    benefitLabel: 'Bonus tempa lebih tinggi & bonus hasil racikan di Lv 5+',
+    benefitLabel: 'Bonus tempa lebih tinggi & bonus hasil racikan',
+    perksLabel: 'Lv 5: +1 Bonus Ramuan · Lv 10: -15% Biaya Bengkel · Lv 15: +4 Power Tempa',
     maxLevel: GameConfig.MAX_SKILL_LEVEL,
   },
   {
     id: 'negotiation',
     name: 'Negosiasi',
-    subtitle: 'Tawar-menawar cerdas di jual beli online',
+    subtitle: 'Tawar-menawar cerdas di jual beli online & bank',
     benefitLabel: '+4% harga jual jarahan per level di atas Lv 1',
+    perksLabel: 'Lv 5: -10% Harga Pasar · Lv 10: +50% Batas Bunga Bank · Lv 15: +10% Harga Jual',
     maxLevel: GameConfig.MAX_SKILL_LEVEL,
   },
 ];
@@ -1002,7 +1120,8 @@ export const REGIONS: RegionDefinition[] = [
     exploreEnergyCost: 10,
     enemyTypes: ['GOBLIN', 'BEAST'],
     materialIds: ['mat_forest_herb', 'mat_beast_hide'],
-    questIds: ['quest_easy', 'quest_beast_meadow', 'quest_goblin_camp'],
+    questIds: ['quest_easy', 'quest_beast_meadow', 'quest_goblin_camp', 'q_chain1_step1', 'q_daily_forest', 'q_hidden_forest_hollow'],
+    locations: EXISTING_REGION_LOCATIONS.reg_foggy_forest,
     bossName: 'Raja Goblin Kabut',
     bossEnemyType: 'GOBLIN',
     bossDifficulty: 30,
@@ -1019,7 +1138,8 @@ export const REGIONS: RegionDefinition[] = [
     exploreEnergyCost: 14,
     enemyTypes: ['GOLEM', 'UNDEAD'],
     materialIds: ['mat_ancient_ore', 'mat_rune_shard'],
-    questIds: ['quest_normal', 'quest_crypt'],
+    questIds: ['quest_normal', 'quest_crypt', 'q_chain1_step2', 'q_daily_ruins'],
+    locations: EXISTING_REGION_LOCATIONS.reg_old_ruins,
     bossName: 'Penjaga Kuil Runtuh',
     bossEnemyType: 'UNDEAD',
     bossDifficulty: 42,
@@ -1036,7 +1156,8 @@ export const REGIONS: RegionDefinition[] = [
     exploreEnergyCost: 16,
     enemyTypes: ['BEAST', 'UNDEAD'],
     materialIds: ['mat_swamp_resin', 'mat_forest_herb'],
-    questIds: ['quest_swamp_beasts', 'quest_hard', 'quest_undead_fort', 'quest_boss'],
+    questIds: ['quest_swamp_beasts', 'quest_hard', 'quest_undead_fort', 'quest_boss', 'q_chain1_step3'],
+    locations: EXISTING_REGION_LOCATIONS.reg_misty_swamp,
     bossName: 'Hydra Rawa Beracun',
     bossEnemyType: 'BEAST',
     bossDifficulty: 54,
@@ -1054,6 +1175,7 @@ export const REGIONS: RegionDefinition[] = [
     enemyTypes: ['GOLEM', 'DRAGON'],
     materialIds: ['mat_frost_crystal', 'mat_ancient_ore'],
     questIds: ['quest_citadel', 'quest_obsidian_golems', 'quest_boss_colossus'],
+    locations: EXISTING_REGION_LOCATIONS.reg_frost_mountain,
     bossName: 'Titan Es Purba',
     bossEnemyType: 'GOLEM',
     bossDifficulty: 68,
@@ -1071,6 +1193,7 @@ export const REGIONS: RegionDefinition[] = [
     enemyTypes: ['DRAGON', 'UNDEAD'],
     materialIds: ['mat_shadow_dust', 'mat_rune_shard'],
     questIds: ['quest_abyssal_wyrm', 'quest_boss_emperor'],
+    locations: EXISTING_REGION_LOCATIONS.reg_shadow_castle,
     bossName: 'Adipati Naga Bayangan',
     bossEnemyType: 'DRAGON',
     bossDifficulty: 84,
@@ -1079,6 +1202,7 @@ export const REGIONS: RegionDefinition[] = [
     exploreBonusMoney: 220_000,
     exploreBonusItemId: 'pot_greater_healing',
   },
+  ...NEW_REGIONS,
 ];
 
 export const REGION_MAP: Record<string, RegionDefinition> = Object.fromEntries(
@@ -1491,6 +1615,7 @@ export const QUESTS: QuestDefinition[] = [
     rareDropId: 'loot_rare_dragon_fang_blade',
     rareDropChance: 0.10,
   },
+  ...NEW_QUESTS,
 ];
 
 export const RANDOM_EVENTS: RandomEventDefinition[] = [
@@ -1836,7 +1961,7 @@ export const RANDOM_EVENTS: RandomEventDefinition[] = [
 ];
 
 export const RANDOM_EVENT_MAP: Record<string, RandomEventDefinition> = Object.fromEntries(
-  RANDOM_EVENTS.map((ev) => [ev.id, ev])
+  [...RANDOM_EVENTS, ...BUSINESS_EVENTS].map((ev) => [ev.id, ev])
 );
 
 export const GOALS: GoalDefinition[] = [
