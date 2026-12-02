@@ -12,6 +12,7 @@ import com.duadunia.app.config.GameConfig
 import com.duadunia.app.config.HomeState
 import com.duadunia.app.config.HomeTierDefinition
 import com.duadunia.app.config.HomeTierId
+import com.duadunia.app.config.ItemSetBonusValues
 import com.duadunia.app.config.ItemSetDefinition
 import com.duadunia.app.config.LocationEventType
 import com.duadunia.app.config.OwnedBusinessState
@@ -19,17 +20,24 @@ import com.duadunia.app.config.QuestDefinition
 import com.duadunia.app.config.QuickTaskState
 import com.duadunia.app.config.QuickTaskType
 import com.duadunia.app.config.RoomId
+import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.config.SkillId
 import com.duadunia.app.config.TimeOfDay
 import com.duadunia.app.config.WallThemeId
 import com.duadunia.app.config.WeatherType
+import com.duadunia.app.config.getHeroTier
+import com.duadunia.app.config.getMaxEnergyBreakdown
+import com.duadunia.app.config.getTierMeta
+import com.duadunia.app.config.resolveDynamicItem
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.data.model.PlayerEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 data class HomeComfortScore(
     val rawScore: Int,
@@ -49,9 +57,9 @@ data class HomeBonuses(
 )
 
 data class BusinessFinance(
-    val gross: Int,
-    val upkeep: Int,
-    val net: Int
+    val gross: Long,
+    val upkeep: Long,
+    val net: Long
 )
 
 data class BusinessPerks(
@@ -109,7 +117,7 @@ data class SkillMilestoneBonuses(
 
 data class VillageMerchantStockEntry(
     val item: ItemEntity,
-    val price: Int
+    val price: Long
 )
 
 data class QuestAccessStatus(
@@ -220,20 +228,20 @@ fun GameEngine.getLastDailyIncomeSummary(player: PlayerEntity): DailyIncomeSumma
                         BusinessIncomeBreakdown(
                             id = bid,
                             name = bObj.optString("name", bid.key),
-                            gross = bObj.optInt("gross", 0),
-                            upkeep = bObj.optInt("upkeep", 0),
-                            net = bObj.optInt("net", 0)
+                            gross = bObj.optLong("gross", 0L),
+                            upkeep = bObj.optLong("upkeep", 0L),
+                            net = bObj.optLong("net", 0L)
                         )
                     )
                 }
             }
             summary = DailyIncomeSummary(
                 day = obj.getInt("day"),
-                grossBusinessIncome = obj.optInt("grossBusinessIncome", 0),
-                businessUpkeep = obj.optInt("businessUpkeep", 0),
-                netBusinessIncome = obj.optInt("netBusinessIncome", 0),
-                bankInterest = obj.optInt("bankInterest", 0),
-                homeUpkeepCharged = obj.optInt("homeUpkeepCharged", 0),
+                grossBusinessIncome = obj.optLong("grossBusinessIncome", 0L),
+                businessUpkeep = obj.optLong("businessUpkeep", 0L),
+                netBusinessIncome = obj.optLong("netBusinessIncome", 0L),
+                bankInterest = obj.optLong("bankInterest", 0L),
+                homeUpkeepCharged = obj.optLong("homeUpkeepCharged", 0L),
                 gardenHerbsGained = obj.optInt("gardenHerbsGained", 0),
                 businessBreakdown = breakdown
             )
@@ -302,7 +310,7 @@ fun GameEngine.generateQuickTasks(day: Int): List<QuickTaskState> = listOf(
         type = QuickTaskType.WORK_JOB,
         targetCount = 1,
         currentCount = 0,
-        rewardMoney = 15_000,
+        rewardMoney = 15_000L,
         rewardEnergy = 10,
         rewardSkillXp = 10,
         claimed = false
@@ -314,7 +322,7 @@ fun GameEngine.generateQuickTasks(day: Int): List<QuickTaskState> = listOf(
         type = QuickTaskType.COOK_MEAL,
         targetCount = 1,
         currentCount = 0,
-        rewardMoney = 18_000,
+        rewardMoney = 18_000L,
         rewardEnergy = 8,
         rewardSkillXp = 12,
         claimed = false
@@ -326,7 +334,7 @@ fun GameEngine.generateQuickTasks(day: Int): List<QuickTaskState> = listOf(
         type = QuickTaskType.CHAT_FRIEND,
         targetCount = 1,
         currentCount = 0,
-        rewardMoney = 14_000,
+        rewardMoney = 14_000L,
         rewardEnergy = 12,
         rewardSkillXp = 10,
         claimed = false
@@ -350,7 +358,7 @@ fun GameEngine.getQuickTasks(player: PlayerEntity): List<QuickTaskState> {
                     type = QuickTaskType.valueOf(obj.getString("type")),
                     targetCount = obj.getInt("targetCount"),
                     currentCount = obj.getInt("currentCount"),
-                    rewardMoney = obj.getInt("rewardMoney"),
+                    rewardMoney = obj.optLong("rewardMoney", 15_000L),
                     rewardEnergy = obj.getInt("rewardEnergy"),
                     rewardSkillXp = obj.getInt("rewardSkillXp"),
                     claimed = obj.optBoolean("claimed", false)
@@ -436,13 +444,72 @@ fun GameEngine.getDailyQuestsCompletedIds(player: PlayerEntity): List<String> {
 
 // ==================== PURE FORMULAS & HELPERS ====================
 
+fun GameEngine.getQuickBarSlots(player: PlayerEntity): List<String?> {
+    val slots = MutableList<String?>(4) { null }
+    runCatching {
+        val arr = JSONArray(player.quickBarSlotsJson.ifBlank { "[]" })
+        for (i in 0 until min(4, arr.length())) {
+            val raw = if (arr.isNull(i)) "" else arr.optString(i, "")
+            slots[i] = raw.ifBlank { null }
+        }
+    }
+    return slots
+}
+
+fun GameEngine.encodeQuickBarSlots(slots: List<String?>): String {
+    val arr = JSONArray()
+    for (i in 0 until 4) {
+        arr.put(slots.getOrNull(i) ?: "")
+    }
+    return arr.toString()
+}
+
+fun GameEngine.getEnergyCrystalsUsedMap(player: PlayerEntity): Map<Int, Int> {
+    val out = mutableMapOf<Int, Int>()
+    runCatching {
+        val obj = JSONObject(player.energyCrystalsUsedJson.ifBlank { "{}" })
+        obj.keys().forEach { k ->
+            val keyInt = k.toIntOrNull()
+            if (keyInt != null) {
+                out[keyInt] = obj.optInt(k, 0).coerceAtLeast(0)
+            }
+        }
+    }
+    return out
+}
+
+fun GameEngine.encodeEnergyCrystalsUsedMap(map: Map<Int, Int>): String {
+    val obj = JSONObject()
+    map.forEach { (k, v) -> obj.put(k.toString(), v) }
+    return obj.toString()
+}
+
+fun GameEngine.resolveItemById(id: String, itemsById: Map<String, ItemEntity>): ItemEntity? {
+    return itemsById[id] ?: resolveDynamicItem(id)
+}
+
+fun GameEngine.getPlayerMaxEnergy(player: PlayerEntity): Int {
+    val home = getHomeState(player)
+    val homeBonuses = getHomeBonuses(player)
+    val bedroomLv = home.rooms[RoomId.BEDROOM] ?: 0
+    return getMaxEnergyBreakdown(player, bedroomLv, homeBonuses.comfortBonusPct, homeBonuses.active).total
+}
+
 fun GameEngine.getHomeTierDef(tierId: HomeTierId?): HomeTierDefinition? {
     return tierId?.let { tid -> ExpansionCatalog.homeTiers.find { it.id == tid } }
 }
 
-fun GameEngine.getRoomUpgradeCost(roomId: RoomId, currentLevel: Int): Int {
-    val def = ExpansionCatalog.homeRooms.find { it.id == roomId } ?: return 50_000
-    return (def.baseCost * (1.0 + currentLevel * 0.65)).roundToInt()
+fun GameEngine.getRoomUpgradeCost(roomId: RoomId, currentLevel: Int): Long {
+    val def = ExpansionCatalog.homeRooms.find { it.id == roomId } ?: return 50_000L
+    return (def.baseCost * (1.0 + currentLevel * 0.65)).roundToLong()
+}
+
+fun GameEngine.getHomeLuxuryCost(currentLuxuryLevel: Int): Long {
+    return ((500_000.0 * 2.2.pow(max(0, currentLuxuryLevel).toDouble())) / 1000.0).roundToLong() * 1000L
+}
+
+fun GameEngine.getBusinessFranchiseCost(currentFranchiseLevel: Int): Long {
+    return ((800_000.0 * 2.3.pow(max(0, currentFranchiseLevel).toDouble())) / 1000.0).roundToLong() * 1000L
 }
 
 fun GameEngine.getHomeComfortScore(player: PlayerEntity): HomeComfortScore {
@@ -463,15 +530,16 @@ fun GameEngine.getHomeBonuses(player: PlayerEntity): HomeBonuses {
         return HomeBonuses(false, 0, 0, 0, 0, 0, 0, 0, 0)
     }
     val rooms = home.rooms
+    val luxuryLv = max(0, player.homeLuxuryLevel)
     val comfort = getHomeComfortScore(player)
     return HomeBonuses(
         active = true,
-        bedroomHpBonus = (rooms[RoomId.BEDROOM] ?: 0) * 4,
-        bedroomEnergyBonus = (rooms[RoomId.BEDROOM] ?: 0) * 3,
+        bedroomHpBonus = (rooms[RoomId.BEDROOM] ?: 0) * 4 + luxuryLv * 3,
+        bedroomEnergyBonus = (rooms[RoomId.BEDROOM] ?: 0) * 3 + luxuryLv * 2,
         kitchenWinBonus = (rooms[RoomId.KITCHEN] ?: 0) * 2,
         kitchenHpBuffBonus = (rooms[RoomId.KITCHEN] ?: 0) * 4,
-        studyXpPct = (rooms[RoomId.STUDY] ?: 0) * 5,
-        storageExtraSlots = (rooms[RoomId.STORAGE] ?: 0) * GameConfig.STORAGE_SLOTS_PER_LEVEL,
+        studyXpPct = (rooms[RoomId.STUDY] ?: 0) * 5 + luxuryLv * 5,
+        storageExtraSlots = (rooms[RoomId.STORAGE] ?: 0) * GameConfig.STORAGE_SLOTS_PER_LEVEL + luxuryLv * 4,
         gardenHerbsDaily = rooms[RoomId.GARDEN] ?: 0,
         comfortBonusPct = comfort.bonusPct
     )
@@ -491,19 +559,21 @@ fun GameEngine.getBusinessDef(id: BusinessId): BusinessDefinition? {
     return ExpansionCatalog.businesses.find { it.id == id }
 }
 
-fun GameEngine.getBusinessUpgradeCost(biz: OwnedBusinessState): Int {
-    val def = getBusinessDef(biz.id) ?: return 100_000
-    return (def.buildCost * (0.65 + biz.level * 0.45)).roundToInt()
+fun GameEngine.getBusinessUpgradeCost(biz: OwnedBusinessState): Long {
+    val def = getBusinessDef(biz.id) ?: return 100_000L
+    return (def.buildCost * (0.65 + biz.level * 0.45)).roundToLong()
 }
 
-fun GameEngine.getBusinessDailyFinance(biz: OwnedBusinessState): BusinessFinance {
-    val def = getBusinessDef(biz.id) ?: return BusinessFinance(0, 0, 0)
+fun GameEngine.getBusinessDailyFinance(biz: OwnedBusinessState, franchiseLevel: Int = 0): BusinessFinance {
+    val def = getBusinessDef(biz.id) ?: return BusinessFinance(0L, 0L, 0L)
     val scale = 1.0 + max(0, biz.level - 1) * 0.45
+    val franchiseIncomeMult = 1.0 + max(0, franchiseLevel) * 0.35
+    val franchiseUpkeepMult = 1.0 + max(0, franchiseLevel) * 0.15
     val specialty = def.specialties.find { it.id == biz.specialtyId } ?: def.specialties.first()
-    val gross = (def.baseDailyIncome * scale * specialty.incomeMultiplier).roundToInt()
-    val rawUpkeep = (def.baseDailyUpkeep * scale).roundToInt()
+    val gross = (def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult).roundToLong()
+    val rawUpkeep = (def.baseDailyUpkeep * scale * franchiseUpkeepMult).roundToLong()
     val upkeep = if (biz.hasManager) {
-        (rawUpkeep * (1.0 - GameConfig.BUSINESS_MANAGER_UPKEEP_DISCOUNT)).roundToInt()
+        (rawUpkeep * (1.0 - GameConfig.BUSINESS_MANAGER_UPKEEP_DISCOUNT)).roundToLong()
     } else rawUpkeep
     return BusinessFinance(gross, upkeep, gross - upkeep)
 }
@@ -530,7 +600,10 @@ fun GameEngine.getOwnedBusinessPerks(player: PlayerEntity): BusinessPerks {
     )
 }
 
-fun GameEngine.getEquippedSetBonuses(player: PlayerEntity): SetBonusesSummary {
+fun GameEngine.getEquippedSetBonuses(
+    player: PlayerEntity,
+    itemsById: Map<String, ItemEntity> = emptyMap()
+): SetBonusesSummary {
     val equippedIds = listOfNotNull(player.weaponId, player.armorId, player.accessoryId)
     val activeSets = mutableListOf<EquippedSetEntry>()
     var atk = 0
@@ -551,6 +624,43 @@ fun GameEngine.getEquippedSetBonuses(player: PlayerEntity): SetBonusesSummary {
             loot += set.twoPieceBonus.lootPct + (if (three) set.threePieceBonus.lootPct else 0)
         }
     }
+
+    // Procedural Tier Sets (tier_set_1 .. tier_set_20)
+    val tierSetCounts = mutableMapOf<String, MutableList<String>>()
+    equippedIds.forEach { id ->
+        val item = resolveItemById(id, itemsById)
+        val setId = item?.setId
+        if (setId != null && setId.startsWith("tier_set_")) {
+            tierSetCounts.getOrPut(setId) { mutableListOf() }.add(id)
+        }
+    }
+    tierSetCounts.forEach { (setId, ids) ->
+        if (ids.size >= 2) {
+            val t = (setId.removePrefix("tier_set_").toIntOrNull() ?: 1).coerceIn(1, ScaleConfig.MAX_TIER)
+            val meta = getTierMeta(t)
+            val twoPiece = ItemSetBonusValues(attack = 4 * t, defense = 4 * t, maxHp = 15 * t)
+            val threePiece = ItemSetBonusValues(winPct = 6, lootPct = 15)
+            val threeActive = ids.size >= 3
+            val syntheticSet = ItemSetDefinition(
+                id = setId,
+                name = "Set Tier $t (${meta.materialPrefix})",
+                pieceIds = ids,
+                twoPieceLabel = "2 Bagian: +${twoPiece.attack} ATK, +${twoPiece.defense} DEF, +${twoPiece.maxHp} Max HP",
+                threePieceLabel = "3 Bagian: +${threePiece.winPct}% Menang & +${threePiece.lootPct}% Jarahan",
+                twoPieceBonus = twoPiece,
+                threePieceBonus = threePiece
+            )
+            activeSets.add(EquippedSetEntry(syntheticSet, ids.size, true, threeActive))
+            atk += twoPiece.attack
+            def += twoPiece.defense
+            hp += twoPiece.maxHp
+            if (threeActive) {
+                win += threePiece.winPct
+                loot += threePiece.lootPct
+            }
+        }
+    }
+
     return SetBonusesSummary(activeSets, atk, def, hp, win, loot)
 }
 
@@ -612,9 +722,9 @@ fun GameEngine.getSkillMilestoneBonuses(player: PlayerEntity): SkillMilestoneBon
     )
 }
 
-fun GameEngine.getEffectiveBankInterestCap(player: PlayerEntity): Int {
+fun GameEngine.getEffectiveBankInterestCap(player: PlayerEntity): Long {
     val mult = getSkillMilestoneBonuses(player).negotiationBankCapMultiplier
-    return (GameConfig.BANK_DAILY_INTEREST_CAP * mult).roundToInt()
+    return (GameConfig.BANK_DAILY_INTEREST_CAP * mult).roundToLong()
 }
 
 fun GameEngine.getVillageMerchantStock(day: Int, itemsById: Map<String, ItemEntity>): List<VillageMerchantStockEntry> {
@@ -631,22 +741,22 @@ fun GameEngine.getVillageMerchantStock(day: Int, itemsById: Map<String, ItemEnti
         "scr_teleport",
         "item_map_fragment"
     )
-    val pool = poolIds.mapNotNull { itemsById[it] }
+    val pool = poolIds.mapNotNull { resolveItemById(it, itemsById) }
     if (pool.isEmpty()) return emptyList()
     val chosen = mutableListOf<VillageMerchantStockEntry>()
     for (i in 0 until 3) {
         val idx = (day * 3 + i * 2) % pool.size
         val item = pool[idx]
         if (chosen.none { it.item.id == item.id }) {
-            val price = max(5_000, ((item.price * 0.9) / 500.0).roundToInt() * 500)
+            val price = max(5_000L, ((item.price * 0.9) / 500.0).roundToLong() * 500L)
             chosen.add(VillageMerchantStockEntry(item, price))
         }
     }
     return chosen
 }
 
-fun GameEngine.getTrainerBoostCost(currentCount: Int): Int {
-    return 45_000 + currentCount * 25_000
+fun GameEngine.getTrainerBoostCost(currentCount: Int): Long {
+    return 45_000L + currentCount * 25_000L
 }
 
 fun GameEngine.getQuestAccessStatus(quest: QuestDefinition, player: PlayerEntity): QuestAccessStatus {
@@ -674,10 +784,13 @@ fun GameEngine.getQuestAccessStatus(quest: QuestDefinition, player: PlayerEntity
     return QuestAccessStatus(true, null, completedToday)
 }
 
-fun GameEngine.getPlayerQuestExtraWinBonusPct(player: PlayerEntity): Int {
+fun GameEngine.getPlayerQuestExtraWinBonusPct(
+    player: PlayerEntity,
+    itemsById: Map<String, ItemEntity> = emptyMap()
+): Int {
     val mealWinBonus = player.mealWinBonusPct
     val bestiaryWinBonus = getBestiaryBonuses(player).winPctBonus
-    val setWinBonus = getEquippedSetBonuses(player).winPct
+    val setWinBonus = getEquippedSetBonuses(player, itemsById).winPct
     val companionWinBonus = getActiveCompanion(player)?.winPctBonus ?: 0
     val homeComfortBonus = getHomeBonuses(player).comfortBonusPct
     val weatherWinBonus = getWeatherMeta(player.weather).winPctBonus
@@ -927,9 +1040,9 @@ fun GameEngine.customizeBusiness(
 fun GameEngine.depositBank(
     player: PlayerEntity,
     inventory: Map<String, Int>,
-    amount: Int
+    amount: Long
 ): EngineMutation {
-    if (amount <= 0) return EngineMutation(false, "Masukkan nominal setor yang valid.", player, inventory, emptyList())
+    if (amount <= 0L) return EngineMutation(false, "Masukkan nominal setor yang valid.", player, inventory, emptyList())
     if (player.money < amount) {
         return EngineMutation(false, "Saldo dompet tidak cukup (${formatRupiah(amount)}).", player, inventory, emptyList())
     }
@@ -942,9 +1055,9 @@ fun GameEngine.withdrawBank(
     player: PlayerEntity,
     inventory: Map<String, Int>,
     itemsById: Map<String, ItemEntity>,
-    amount: Int
+    amount: Long
 ): EngineMutation {
-    if (amount <= 0) return EngineMutation(false, "Masukkan nominal tarik yang valid.", player, inventory, emptyList())
+    if (amount <= 0L) return EngineMutation(false, "Masukkan nominal tarik yang valid.", player, inventory, emptyList())
     if (player.bankBalance < amount) {
         return EngineMutation(false, "Saldo tabungan bank tidak cukup (${formatRupiah(player.bankBalance)}).", player, inventory, emptyList())
     }
@@ -1016,16 +1129,17 @@ fun GameEngine.claimWeekendActivity(
     val msg: String
     if (mode == "REST_BONUS") {
         val maxHp = getPlayerMaxHp(nextPlayer, itemsById)
+        val maxEnergy = getPlayerMaxEnergy(nextPlayer)
         nextPlayer = nextPlayer.copy(
-            energy = min(GameConfig.MAX_ENERGY, nextPlayer.energy + 35),
+            energy = min(maxEnergy, nextPlayer.energy + 35),
             hp = min(maxHp, nextPlayer.hp + 30),
             mustRest = false
         )
         msg = "Libur Akhir Pekan: Tidur siang nyenyak memulihkan +35 Energi & +30 HP gratis!"
     } else {
         nextPlayer = nextPlayer.copy(
-            money = nextPlayer.money + 35_000,
-            totalMoneyEarned = nextPlayer.totalMoneyEarned + 35_000
+            money = nextPlayer.money + 35_000L,
+            totalMoneyEarned = nextPlayer.totalMoneyEarned + 35_000L
         )
         nextPlayer = applySkillXp(nextPlayer, SkillId.NEGOTIATION, 15, itemsById).player
         msg = "Bazar Akhir Pekan: Dapat bonus +Rp 35.000 & +15 XP Negosiasi gratis!"
@@ -1056,10 +1170,11 @@ fun GameEngine.claimQuickTask(
         return EngineMutation(false, "Tugas cepat belum selesai.", player, inventory, emptyList())
     }
     val nextTasks = tasks.map { if (it.id == taskId) it.copy(claimed = true) else it }
+    val maxEnergy = getPlayerMaxEnergy(player)
     var nextPlayer = player.copy(
         money = player.money + target.rewardMoney,
         totalMoneyEarned = player.totalMoneyEarned + target.rewardMoney,
-        energy = min(GameConfig.MAX_ENERGY, player.energy + target.rewardEnergy),
+        energy = min(maxEnergy, player.energy + target.rewardEnergy),
         quickTaskDay = player.day,
         quickTasksJson = encodeQuickTasks(nextTasks)
     )
@@ -1141,7 +1256,7 @@ fun GameEngine.visitRegionLocation(
 
     when (location.type) {
         LocationEventType.SHRINE -> {
-            val xp = 20 + region.unlockLevel * 4
+            val xp = 20L + region.unlockLevel * 4L
             val healedHp = min(maxHp, nextPlayer.hp + 15)
             val leveled = applyXp(nextPlayer, xp, healedHp, itemsById)
             nextPlayer = nextPlayer.copy(
@@ -1154,17 +1269,18 @@ fun GameEngine.visitRegionLocation(
         LocationEventType.CAVE -> {
             val matId = region.materialIds[random.nextInt(region.materialIds.size)]
             nextInv[matId] = (nextInv[matId] ?: 0) + 2
-            val matName = itemsById[matId]?.name ?: matId
+            val matName = resolveItemById(matId, itemsById)?.name ?: matId
             outcomeDesc = "Gua ${location.name}: Menemukan 2x $matName (+15 Reputasi)!"
         }
         LocationEventType.VILLAGE -> {
-            val money = 22_000 + region.unlockLevel * 3_500
+            val money = 22_000L + region.unlockLevel * 3_500L
             nextPlayer = nextPlayer.copy(money = nextPlayer.money + money, totalMoneyEarned = nextPlayer.totalMoneyEarned + money)
             outcomeDesc = "Desa ${location.name}: Jasa bantu warga +${formatRupiah(money)} (+15 Reputasi)!"
         }
         LocationEventType.CAMP -> {
-            val xp = 18 + region.unlockLevel * 3
-            val restEnergy = min(GameConfig.MAX_ENERGY, nextPlayer.energy + 6)
+            val xp = 18L + region.unlockLevel * 3L
+            val maxEnergy = getPlayerMaxEnergy(nextPlayer)
+            val restEnergy = min(maxEnergy, nextPlayer.energy + 6)
             val leveled = applyXp(nextPlayer, xp, nextPlayer.hp, itemsById)
             nextPlayer = nextPlayer.copy(
                 energy = restEnergy, heroLevel = leveled.level, xp = leveled.xp, hp = leveled.hp,
@@ -1176,15 +1292,15 @@ fun GameEngine.visitRegionLocation(
         LocationEventType.RUIN -> {
             val matId = region.materialIds.getOrElse(1) { region.materialIds.first() }
             nextInv[matId] = (nextInv[matId] ?: 0) + 1
-            val bonusMoney = 16_000 + region.unlockLevel * 2_500
+            val bonusMoney = 16_000L + region.unlockLevel * 2_500L
             nextPlayer = nextPlayer.copy(money = nextPlayer.money + bonusMoney, totalMoneyEarned = nextPlayer.totalMoneyEarned + bonusMoney)
-            val matName = itemsById[matId]?.name ?: matId
+            val matName = resolveItemById(matId, itemsById)?.name ?: matId
             outcomeDesc = "Reruntuhan ${location.name}: +1 $matName & +${formatRupiah(bonusMoney)} (+15 Reputasi)!"
         }
         LocationEventType.HIDDEN -> {
             val revMap = getStringBoolMap(nextPlayer.revealedHiddenRegionsJson).toMutableMap().apply { put(regionId, true) }
-            val xp = 35 + region.unlockLevel * 5
-            val money = 35_000 + region.unlockLevel * 5_000
+            val xp = 35L + region.unlockLevel * 5L
+            val money = 35_000L + region.unlockLevel * 5_000L
             nextInv["pot_fury"] = (nextInv["pot_fury"] ?: 0) + 1
             val withMoney = nextPlayer.copy(
                 revealedHiddenRegionsJson = encodeBoolMap(revMap),
@@ -1272,7 +1388,7 @@ fun GameEngine.claimReputationMilestone(
     if (rep < GameConfig.REGION_REP_MILESTONE) {
         return EngineMutation(false, "Butuh ${GameConfig.REGION_REP_MILESTONE} Reputasi di ${region.name} (saat ini $rep).", player, inventory, emptyList())
     }
-    val rewardMoney = 50_000 + region.unlockLevel * 5_000
+    val rewardMoney = 50_000L + region.unlockLevel * 5_000L
     val nextInv = inventory.toMutableMap().apply { put("scr_treasure", (this["scr_treasure"] ?: 0) + 1) }
     claimedMap[regionId] = true
     val nextPlayer = player.copy(
@@ -1384,4 +1500,47 @@ fun GameEngine.buyVillageMerchantItem(
     val entry = getVillageMerchantStock(player.day, itemsById).find { it.item.id == itemId }
         ?: return EngineMutation(false, "Barang tidak tersedia di stok Pedagang Desa hari ini.", player, inventory, emptyList())
     return buyItem(player, inventory, itemsById, itemId, entry.price)
+}
+
+fun GameEngine.upgradeHomeLuxury(
+    player: PlayerEntity,
+    inventory: Map<String, Int>
+): EngineMutation {
+    val home = getHomeState(player)
+    if (home.tier == null) {
+        return EngineMutation(false, "Beli rumah terlebih dahulu sebelum meningkatkan kemewahan.", player, inventory, emptyList())
+    }
+    val curLv = player.homeLuxuryLevel
+    if (curLv >= 10) {
+        return EngineMutation(false, "Kemewahan Rumah sudah mencapai tingkat puncak (Lv 10).", player, inventory, emptyList())
+    }
+    val cost = getHomeLuxuryCost(curLv)
+    if (player.money < cost) {
+        return EngineMutation(false, "Uang tidak cukup (${formatRupiah(cost)}).", player, inventory, emptyList())
+    }
+    val nextLv = curLv + 1
+    val nextPlayer = player.copy(money = player.money - cost, homeLuxuryLevel = nextLv)
+    val msg = "Renovasi Kemewahan Rumah ke Lv $nextLv (-${formatRupiah(cost)}): +8 Max Energi, +5% XP Belajar & +4 Slot Gudang!"
+    return EngineMutation(true, msg, nextPlayer, inventory, listOf("FANTASY" to msg))
+}
+
+fun GameEngine.upgradeBusinessFranchise(
+    player: PlayerEntity,
+    inventory: Map<String, Int>
+): EngineMutation {
+    if (getOwnedBusinesses(player).isEmpty()) {
+        return EngineMutation(false, "Bangun minimal 1 usaha desa sebelum membuka Jaringan Waralaba.", player, inventory, emptyList())
+    }
+    val curLv = player.businessFranchiseLevel
+    if (curLv >= 10) {
+        return EngineMutation(false, "Jaringan Waralaba sudah mencapai tingkat puncak (Lv 10).", player, inventory, emptyList())
+    }
+    val cost = getBusinessFranchiseCost(curLv)
+    if (player.money < cost) {
+        return EngineMutation(false, "Uang tidak cukup (${formatRupiah(cost)}).", player, inventory, emptyList())
+    }
+    val nextLv = curLv + 1
+    val nextPlayer = player.copy(money = player.money - cost, businessFranchiseLevel = nextLv)
+    val msg = "Ekspansi Jaringan Waralaba ke Lv $nextLv (-${formatRupiah(cost)}): Pendapatan seluruh usaha +${nextLv * 35}%!"
+    return EngineMutation(true, msg, nextPlayer, inventory, listOf("FANTASY" to msg))
 }

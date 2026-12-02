@@ -20,7 +20,7 @@ import com.duadunia.app.data.model.PlayerEntity
         GameLogEntity::class,
         BattleHistoryEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class DuaDuniaDatabase : RoomDatabase() {
@@ -134,6 +134,30 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player ADD COLUMN careerRank INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player ADD COLUMN daysWorkedTotal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN charityDonatedTotal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN charityRepBonusPct INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN rebirthCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN rebirthTitle TEXT")
+                db.execSQL("ALTER TABLE player ADD COLUMN homeLuxuryLevel INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN businessFranchiseLevel INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN energyCrystalsUsedJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE player ADD COLUMN totalEnergyCrystalsUsed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN permanentCrystalMaxEnergy INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN dailyEnergyConsumablesUsed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN dailyFieldRestUsed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN quickBarSlotsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE player ADD COLUMN quickBarCollapsed INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE items ADD COLUMN tier INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE items ADD COLUMN crystalTier INTEGER")
+                db.execSQL("ALTER TABLE items ADD COLUMN affix TEXT")
+            }
+        }
+
         fun getInstance(context: Context): DuaDuniaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -141,7 +165,7 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
                     DuaDuniaDatabase::class.java,
                     "dua_dunia.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

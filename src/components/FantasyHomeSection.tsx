@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, Home, Lock, Palette, Sofa, Sparkles, Wrench } from 'lucide-react';
+import { AlertTriangle, Check, Crown, Home, Lock, Palette, Sofa, Sparkles, Wrench } from 'lucide-react';
 import { GameConfig, HOME_FURNITURE, HOME_ROOMS, HOME_TIERS, WALL_THEMES } from '../game/config';
 import {
   formatRupiah,
   getHomeBonuses,
   getHomeComfortScore,
+  getHomeLuxuryCost,
   getHomeTierDef,
   getInventoryCapacity,
   getRoomUpgradeCost,
@@ -18,6 +19,7 @@ interface FantasyHomeSectionProps {
   onBuyFurniture: (furnitureId: string) => void;
   onCustomizeHome: (updates: { customName?: string; wallTheme?: WallThemeId; favoriteDecorId?: string | null }) => void;
   onPayHomeUpkeep: () => void;
+  onUpgradeHomeLuxury: () => void;
 }
 
 export function FantasyHomeSection({
@@ -27,6 +29,7 @@ export function FantasyHomeSection({
   onBuyFurniture,
   onCustomizeHome,
   onPayHomeUpkeep,
+  onUpgradeHomeLuxury,
 }: FantasyHomeSectionProps) {
   const { player } = save;
   const home = player.home;
@@ -39,6 +42,10 @@ export function FantasyHomeSection({
   const favDecor = home.favoriteDecorId
     ? HOME_FURNITURE.find((f) => f.id === home.favoriteDecorId) ?? null
     : null;
+
+  const luxuryLv = player.homeLuxuryLevel ?? 0;
+  const luxuryCost = getHomeLuxuryCost(luxuryLv);
+  const canUpgradeLuxury = Boolean(currentTier) && luxuryLv < 10 && player.money >= luxuryCost;
 
   const [nameDraft, setNameDraft] = useState(home.customName);
   const [editingCustom, setEditingCustom] = useState(false);
@@ -133,6 +140,29 @@ export function FantasyHomeSection({
                 Lunasi ({formatRupiah(currentTier.weeklyUpkeep)})
               </button>
             )}
+          </div>
+        )}
+
+        {/* Home Luxury Upgrade Card */}
+        {currentTier && (
+          <div className="rounded-xl bg-[#0f0f14]/85 border border-[#f59e0b]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-[#f59e0b] flex items-center gap-1.5">
+                <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tingkat Kemewahan Rumah: Lv {luxuryLv}/10</span>
+              </div>
+              <p className="text-xs text-[#a8a49c]">
+                Tiap tingkat menambah +8 Max Energi, +5% XP Belajar, +3 HP/+2 En istirahat, dan +4 Slot Gudang.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!canUpgradeLuxury}
+              onClick={onUpgradeHomeLuxury}
+              className="press-scale min-h-[42px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
+            >
+              {luxuryLv >= 10 ? 'Kemewahan Maksimal' : `Tingkatkan (${formatRupiah(luxuryCost)})`}
+            </button>
           </div>
         )}
 

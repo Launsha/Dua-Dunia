@@ -15,6 +15,12 @@ import {
   NEW_REGIONS,
   WALL_THEMES,
 } from './catalogData';
+import {
+  EXPANDED_JOBS,
+  EXPANDED_RECOVERY_ACTIONS,
+  ScaleConfig,
+  createScaledRegions,
+} from './scaling';
 import type {
   EnemyType,
   GoalDefinition,
@@ -61,6 +67,23 @@ export const GameConfig = {
   DEFENSE_PER_LEVEL: 2,
   XP_PER_LEVEL_MULTIPLIER: 60,
 
+  // Level 1-1000 Scaling Constants
+  MAX_HERO_LEVEL: ScaleConfig.MAX_HERO_LEVEL,
+  LEVELS_PER_TIER: ScaleConfig.LEVELS_PER_TIER,
+  MAX_TIER: ScaleConfig.MAX_TIER,
+  HARD_MAX_ENERGY_CAP: ScaleConfig.HARD_MAX_ENERGY_CAP,
+  BASE_MAX_ENERGY: ScaleConfig.BASE_MAX_ENERGY,
+  FITNESS_ENERGY_PER_LEVEL: ScaleConfig.FITNESS_ENERGY_PER_LEVEL,
+  BEDROOM_ENERGY_PER_LEVEL: ScaleConfig.BEDROOM_ENERGY_PER_LEVEL,
+  COMFORT_ENERGY_PER_PCT: ScaleConfig.COMFORT_ENERGY_PER_PCT,
+  MAX_CRYSTALS_PER_TIER: ScaleConfig.MAX_CRYSTALS_PER_TIER,
+  MAX_GEAR_UPGRADE_EXPANDED: ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED,
+  DAILY_FIELD_REST_LIMIT: ScaleConfig.DAILY_FIELD_REST_LIMIT,
+  DAILY_PASSIVE_INCOME_CAP: ScaleConfig.DAILY_PASSIVE_INCOME_CAP,
+  MAX_CAREER_RANK: ScaleConfig.MAX_CAREER_RANK,
+  REBIRTH_STAT_BONUS_PCT: ScaleConfig.REBIRTH_STAT_BONUS_PCT,
+  ENERGY_CONSUMABLE_SURCHARGE_PCT: ScaleConfig.ENERGY_CONSUMABLE_SURCHARGE_PCT,
+
   // Next day & recovery balance
   NEXT_DAY_ENERGY_RESTORE: 45,
   NEXT_DAY_HP_RESTORE: 25,
@@ -92,7 +115,7 @@ export const GameConfig = {
   SKILL_XP_STEP: 15,
   FITNESS_HP_PER_LEVEL: 8,
   NEGOTIATION_BONUS_PER_LEVEL: 0.04,
-  MAX_GEAR_UPGRADE: 5,
+  MAX_GEAR_UPGRADE: 15,
   GEAR_UPGRADE_BASE_POWER: 3,
   DUNGEON_START_ENERGY: 20,
   DUNGEON_STEP_ENERGY: 10,
@@ -142,6 +165,7 @@ export const INITIAL_REGION_PROGRESS: Record<string, number> = {
   reg_sunken_temple: 0,
   reg_ember_desert: 0,
   reg_sky_isles: 0,
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, idx) => [`reg_tier_${idx + 9}`, 0])),
 };
 
 export const INITIAL_REGION_BOSS_CLEARED: Record<string, boolean> = {
@@ -153,6 +177,7 @@ export const INITIAL_REGION_BOSS_CLEARED: Record<string, boolean> = {
   reg_sunken_temple: false,
   reg_ember_desert: false,
   reg_sky_isles: false,
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, idx) => [`reg_tier_${idx + 9}`, false])),
 };
 
 export const INITIAL_REGION_REPUTATION: Record<string, number> = {
@@ -164,6 +189,7 @@ export const INITIAL_REGION_REPUTATION: Record<string, number> = {
   reg_sunken_temple: 0,
   reg_ember_desert: 0,
   reg_sky_isles: 0,
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, idx) => [`reg_tier_${idx + 9}`, 0])),
 };
 
 export const INITIAL_PLAYER: PlayerState = {
@@ -255,6 +281,21 @@ export const INITIAL_PLAYER: PlayerState = {
   completedQuestIds: {},
   dailyQuestsCompletedDay: 1,
   dailyQuestsCompletedIds: [],
+  careerRank: 1,
+  daysWorkedTotal: 0,
+  charityDonatedTotal: 0,
+  charityRepBonusPct: 0,
+  rebirthCount: 0,
+  rebirthTitle: null,
+  homeLuxuryLevel: 0,
+  businessFranchiseLevel: 0,
+  energyCrystalsUsed: {},
+  totalEnergyCrystalsUsed: 0,
+  permanentCrystalMaxEnergy: 0,
+  dailyEnergyConsumablesUsed: 0,
+  dailyFieldRestUsed: 0,
+  quickBarSlots: ['pot_healing', 'pot_stamina', 'pot_fury', 'food_onigiri'],
+  quickBarCollapsed: false,
 };
 
 export const BASE_ITEMS: Item[] = [
@@ -932,6 +973,7 @@ export const JOBS: JobDefinition[] = [
     unlockDay: 10,
   },
   ...NEW_JOBS,
+  ...EXPANDED_JOBS,
 ];
 
 export const RECOVERY_ACTIONS: RecoveryActionDefinition[] = [
@@ -942,6 +984,7 @@ export const RECOVERY_ACTIONS: RecoveryActionDefinition[] = [
     moneyCost: 15_000,
     energyRestore: 30,
     hpRestore: 15,
+    kind: 'FOOD',
   },
   {
     id: 'REST',
@@ -950,7 +993,9 @@ export const RECOVERY_ACTIONS: RecoveryActionDefinition[] = [
     moneyCost: 0,
     energyRestore: 25,
     hpRestore: 45,
+    kind: 'REST',
   },
+  ...EXPANDED_RECOVERY_ACTIONS,
 ];
 
 export const SKILLS: SkillDefinition[] = [
@@ -1111,7 +1156,7 @@ export const WORKSHOP_RECIPES: WorkshopRecipeDefinition[] = [
   },
 ];
 
-export const REGIONS: RegionDefinition[] = [
+export const REGIONS: RegionDefinition[] = createScaledRegions([
   {
     id: 'reg_foggy_forest',
     name: 'Hutan Kabut',
@@ -1203,7 +1248,7 @@ export const REGIONS: RegionDefinition[] = [
     exploreBonusItemId: 'pot_greater_healing',
   },
   ...NEW_REGIONS,
-];
+]);
 
 export const REGION_MAP: Record<string, RegionDefinition> = Object.fromEntries(
   REGIONS.map((region) => [region.id, region])
@@ -2008,10 +2053,37 @@ export const GOALS: GoalDefinition[] = [
   {
     id: 'goal_defeat_boss',
     title: 'Taklukkan Takhta Raja Bayangan',
-    description: 'Kalahkan Bos pertama "Takhta Raja Bayangan" di tab Fantasi.',
+    description: 'Kalahkan Bos Tier 1 "Takhta Raja Bayangan" di tab Fantasi.',
     type: 'DEFEAT_BOSS',
     target: 1,
-    reward: { label: '+Rp 250.000 & Tamat', money: 250_000 },
+    reward: { label: '+Rp 250.000 & Kristal Energi I', money: 250_000, itemId: 'crys_energy_1', itemQty: 1 },
+    isFinal: false,
+  },
+  {
+    id: 'goal_tier5_hero',
+    title: 'Penempa Mithril (Lv 201)',
+    description: 'Capai Level 201 untuk membuka Tier 5 Tempaan Mithril.',
+    type: 'HERO_LEVEL',
+    target: 201,
+    reward: { label: '+Rp 1.500.000', money: 1_500_000 },
+    isFinal: false,
+  },
+  {
+    id: 'goal_tier10_hero',
+    title: 'Penakluk Tulang Naga (Lv 451)',
+    description: 'Capai Level 451 untuk menapaki Tier 10 Sarang Tulang Naga.',
+    type: 'HERO_LEVEL',
+    target: 451,
+    reward: { label: '+Rp 15.000.000', money: 15_000_000 },
+    isFinal: false,
+  },
+  {
+    id: 'goal_defeat_final_boss',
+    title: 'Taklukkan Kaisar Kosmos (Lv 1000)',
+    description: 'Tantang dan kalahkan Bos Akhir "Takhta Keabadian: Kaisar Kosmos" di Tier 20.',
+    type: 'DEFEAT_FINAL_BOSS',
+    target: 1,
+    reward: { label: '+Rp 500jt & Tamat', money: 500_000_000 },
     isFinal: true,
   },
 ];

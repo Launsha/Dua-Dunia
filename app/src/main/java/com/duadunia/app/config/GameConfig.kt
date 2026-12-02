@@ -5,9 +5,9 @@ object GameConfig {
     const val INITIAL_DAY = 1
     const val MAX_ENERGY = 100
     const val INITIAL_ENERGY = 100
-    const val INITIAL_MONEY = 50_000
+    const val INITIAL_MONEY = 50_000L
     const val INITIAL_HERO_LEVEL = 1
-    const val INITIAL_XP = 0
+    const val INITIAL_XP = 0L
     const val BASE_MAX_HP = 100
     const val HP_PER_LEVEL = 15
     const val INITIAL_ATTACK = 12
@@ -15,6 +15,19 @@ object GameConfig {
     const val ATTACK_PER_LEVEL = 3
     const val DEFENSE_PER_LEVEL = 2
     const val XP_PER_LEVEL_MULTIPLIER = 60
+
+    // Level 1-1000 Scaling constants
+    const val MAX_HERO_LEVEL = ScaleConfig.MAX_HERO_LEVEL
+    const val LEVELS_PER_TIER = ScaleConfig.LEVELS_PER_TIER
+    const val MAX_TIER = ScaleConfig.MAX_TIER
+    const val HARD_MAX_ENERGY_CAP = ScaleConfig.HARD_MAX_ENERGY_CAP
+    const val BASE_MAX_ENERGY = ScaleConfig.BASE_MAX_ENERGY
+    const val MAX_GEAR_UPGRADE_EXPANDED = ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED
+    const val DAILY_FIELD_REST_LIMIT = ScaleConfig.DAILY_FIELD_REST_LIMIT
+    const val DAILY_PASSIVE_INCOME_CAP = ScaleConfig.DAILY_PASSIVE_INCOME_CAP
+    const val MAX_CAREER_RANK = ScaleConfig.MAX_CAREER_RANK
+    const val REBIRTH_STAT_BONUS_PCT = ScaleConfig.REBIRTH_STAT_BONUS_PCT
+    const val ENERGY_CONSUMABLE_SURCHARGE_PCT = ScaleConfig.ENERGY_CONSUMABLE_SURCHARGE_PCT
 
     // Next day & recovery balance
     const val NEXT_DAY_ENERGY_RESTORE = 45
@@ -47,7 +60,7 @@ object GameConfig {
     const val SKILL_XP_STEP = 15
     const val FITNESS_HP_PER_LEVEL = 8
     const val NEGOTIATION_BONUS_PER_LEVEL = 0.04
-    const val MAX_GEAR_UPGRADE = 5
+    const val MAX_GEAR_UPGRADE = 15
     const val GEAR_UPGRADE_BASE_POWER = 3
     const val DUNGEON_START_ENERGY = 20
     const val DUNGEON_STEP_ENERGY = 10
@@ -61,11 +74,11 @@ object GameConfig {
     const val MAX_BUSINESS_LEVEL = 5
     const val BUSINESS_MANAGER_UPKEEP_DISCOUNT = 0.25
     const val BANK_DAILY_INTEREST_RATE = 0.02
-    const val BANK_DAILY_INTEREST_CAP = 15_000
+    const val BANK_DAILY_INTEREST_CAP = 15_000L
     const val MAX_FRIENDSHIP_LEVEL = 5
     const val FRIEND_PERK_LEVEL = 3
     const val MAX_TRAINER_BOOSTS = 5
-    const val VILLAGE_HEALER_COST = 18_000
+    const val VILLAGE_HEALER_COST = 18_000L
     const val REGION_REP_MILESTONE = 50
 
     // History caps
@@ -118,7 +131,7 @@ data class WorkshopRecipeDefinition(
     val resultItemId: String,
     val resultQty: Int,
     val energyCost: Int,
-    val moneyCost: Int,
+    val moneyCost: Long,
     val ingredients: List<RecipeIngredient>,
     val minCraftingLevel: Int,
     val skillXpReward: Int
@@ -137,10 +150,13 @@ data class RegionDefinition(
     val bossName: String,
     val bossEnemyType: EnemyType,
     val bossDifficulty: Int,
-    val bossXpReward: Int,
+    val bossXpReward: Long,
     val bossLootId: String,
-    val exploreBonusMoney: Int,
-    val exploreBonusItemId: String
+    val exploreBonusMoney: Long,
+    val exploreBonusItemId: String,
+    val tier: Int = 1,
+    val maxLevel: Int = 50,
+    val prevRegionId: String? = null
 )
 
 enum class BountyTargetType {
@@ -155,8 +171,8 @@ data class DailyBountyState(
     val enemyType: EnemyType? = null,
     val targetCount: Int,
     val currentCount: Int,
-    val rewardMoney: Int,
-    val rewardXp: Int,
+    val rewardMoney: Long,
+    val rewardXp: Long,
     val rewardItemId: String? = null,
     val claimed: Boolean = false
 )
@@ -166,8 +182,8 @@ data class DungeonRunState(
     val floor: Int = 0,
     val maxFloors: Int = 3,
     val awaitingChoice: Boolean = false,
-    val accumulatedMoney: Int = 0,
-    val accumulatedXp: Int = 0,
+    val accumulatedMoney: Long = 0L,
+    val accumulatedXp: Long = 0L,
     val accumulatedLootIds: List<String> = emptyList(),
     val lastFloorText: String = ""
 )
@@ -189,19 +205,23 @@ data class JobDefinition(
     val name: String,
     val subtitle: String,
     val energyCost: Int,
-    val pay: Int,
+    val pay: Long,
     val unlockDay: Int = 1,
     val requiredSkillId: SkillId? = null,
-    val requiredSkillLevel: Int? = null
+    val requiredSkillLevel: Int? = null,
+    val category: String = "Umum",
+    val minCareerRank: Int = 1
 )
 
 data class RecoveryActionDefinition(
     val id: String,
     val name: String,
     val subtitle: String,
-    val moneyCost: Int,
+    val moneyCost: Long,
     val energyRestore: Int,
-    val hpRestore: Int
+    val hpRestore: Int,
+    val kind: String = "REST",
+    val minLevel: Int = 1
 )
 
 enum class QuestDifficulty {
@@ -228,7 +248,7 @@ data class QuestDefinition(
     val energyCost: Int,
     val baseDifficulty: Int,
     val recommendedLevel: Int,
-    val xpReward: Int,
+    val xpReward: Long,
     val unlockLevel: Int = 1,
     val bossTier: Int? = null,
     val minWinDamage: Int,
@@ -241,19 +261,20 @@ data class QuestDefinition(
     val chainId: String? = null,
     val chainStep: Int? = null,
     val prereqQuestId: String? = null,
-    val chainFinalRewardMoney: Int = 0,
+    val chainFinalRewardMoney: Long = 0L,
     val chainFinalRewardItemId: String? = null,
     val isDaily: Boolean = false,
-    val dailyBonusMoney: Int = 0,
+    val dailyBonusMoney: Long = 0L,
     val isHidden: Boolean = false,
-    val hiddenUnlockProgress: Int = 60
+    val hiddenUnlockProgress: Int = 60,
+    val tier: Int = 1
 )
 
 data class RandomEventEffect(
-    val money: Int = 0,
+    val money: Long = 0L,
     val energy: Int = 0,
     val hp: Int = 0,
-    val xp: Int = 0,
+    val xp: Long = 0L,
     val itemId: String? = null,
     val itemQty: Int = 1
 )
@@ -263,7 +284,7 @@ data class RandomEventChoice(
     val label: String,
     val tradeoffHint: String,
     val chance: Double? = null,
-    val minMoneyCost: Int? = null,
+    val minMoneyCost: Long? = null,
     val successText: String,
     val successEffect: RandomEventEffect,
     val failureText: String? = null,
@@ -279,12 +300,12 @@ data class RandomEventDefinition(
 )
 
 enum class GoalType {
-    FIRST_WEAPON, WIN_QUESTS, SAVE_MONEY, SURVIVE_DAYS, HERO_LEVEL, DEFEAT_BOSS
+    FIRST_WEAPON, WIN_QUESTS, SAVE_MONEY, SURVIVE_DAYS, HERO_LEVEL, DEFEAT_BOSS, DEFEAT_FINAL_BOSS
 }
 
 data class GoalReward(
     val label: String,
-    val money: Int = 0,
+    val money: Long = 0L,
     val itemId: String? = null,
     val itemQty: Int = 1
 )
@@ -294,24 +315,24 @@ data class GoalDefinition(
     val title: String,
     val description: String,
     val type: GoalType,
-    val target: Int,
+    val target: Long,
     val reward: GoalReward,
     val isFinal: Boolean = false
 )
 
 object GameCatalog {
     val jobs = listOf(
-        JobDefinition("job_parttime", "Kerja Paruh Waktu", "Jaga kedai kopi sore hari", 20, 35_000, unlockDay = 1),
-        JobDefinition("job_freelance", "Proyek Freelance", "Desain & olah data klien", 35, 70_000, unlockDay = 1),
-        JobDefinition("job_overtime", "Lembur Kantor", "Selesaikan target proyek malam", 50, 115_000, unlockDay = 1),
-        JobDefinition("job_courier", "Kurir Ekspres", "Antar paket cepat keliling kota", 55, 145_000, unlockDay = 5),
-        JobDefinition("job_tutor", "Mentor & Tutor Privat", "Bimbing siswa persiapan ujian", 65, 210_000, unlockDay = 10)
-    ) + ExpansionCatalog.newJobs
+        JobDefinition("job_parttime", "Kerja Paruh Waktu", "Jaga kedai kopi sore hari", 20, 35_000L, unlockDay = 1, category = "Kafe"),
+        JobDefinition("job_freelance", "Proyek Freelance", "Desain & olah data klien", 35, 70_000L, unlockDay = 1, category = "Desain"),
+        JobDefinition("job_overtime", "Lembur Kantor", "Selesaikan target proyek malam", 50, 115_000L, unlockDay = 1, category = "Manajemen"),
+        JobDefinition("job_courier", "Kurir Ekspres", "Antar paket cepat keliling kota", 55, 145_000L, unlockDay = 5, category = "Pengiriman"),
+        JobDefinition("job_tutor", "Mentor & Tutor Privat", "Bimbing siswa persiapan ujian", 65, 210_000L, unlockDay = 10, category = "Pendidikan")
+    ) + ExpansionCatalog.newJobs + EXPANDED_JOBS
 
     val recoveryActions = listOf(
-        RecoveryActionDefinition("EAT", "Makan Hangat", "Nasi goreng & teh hangat", 15_000, 30, 15),
-        RecoveryActionDefinition("REST", "Istirahat", "Rebahan pulihkan tenaga & luka", 0, 25, 45)
-    )
+        RecoveryActionDefinition("EAT", "Makan Hangat", "Nasi goreng & teh hangat", 15_000L, 30, 15, kind = "FOOD"),
+        RecoveryActionDefinition("REST", "Istirahat", "Rebahan pulihkan tenaga & luka", 0L, 25, 45, kind = "REST")
+    ) + EXPANDED_RECOVERY_ACTIONS
 
     val skills = listOf(
         SkillDefinition(
@@ -415,7 +436,7 @@ object GameCatalog {
             resultItemId = "pot_healing",
             resultQty = 1,
             energyCost = 10,
-            moneyCost = 6_000,
+            moneyCost = 6_000L,
             ingredients = listOf(RecipeIngredient("mat_forest_herb", 2)),
             minCraftingLevel = 1,
             skillXpReward = 15
@@ -427,7 +448,7 @@ object GameCatalog {
             resultItemId = "pot_stamina",
             resultQty = 1,
             energyCost = 12,
-            moneyCost = 8_000,
+            moneyCost = 8_000L,
             ingredients = listOf(RecipeIngredient("mat_forest_herb", 1), RecipeIngredient("mat_swamp_resin", 1)),
             minCraftingLevel = 2,
             skillXpReward = 18
@@ -439,7 +460,7 @@ object GameCatalog {
             resultItemId = "pot_fury",
             resultQty = 1,
             energyCost = 14,
-            moneyCost = 12_000,
+            moneyCost = 12_000L,
             ingredients = listOf(RecipeIngredient("mat_rune_shard", 1), RecipeIngredient("mat_forest_herb", 1)),
             minCraftingLevel = 2,
             skillXpReward = 20
@@ -451,7 +472,7 @@ object GameCatalog {
             resultItemId = "pot_greater_healing",
             resultQty = 1,
             energyCost = 15,
-            moneyCost = 14_000,
+            moneyCost = 14_000L,
             ingredients = listOf(RecipeIngredient("mat_frost_crystal", 1), RecipeIngredient("mat_swamp_resin", 1)),
             minCraftingLevel = 3,
             skillXpReward = 25
@@ -472,9 +493,9 @@ object GameCatalog {
             bossName = "Raja Goblin Kabut",
             bossEnemyType = EnemyType.GOBLIN,
             bossDifficulty = 30,
-            bossXpReward = 120,
+            bossXpReward = 120L,
             bossLootId = "loot_goblin_horn",
-            exploreBonusMoney = 40_000,
+            exploreBonusMoney = 40_000L,
             exploreBonusItemId = "pot_healing"
         ),
         RegionDefinition(
@@ -490,9 +511,9 @@ object GameCatalog {
             bossName = "Penjaga Kuil Runtuh",
             bossEnemyType = EnemyType.UNDEAD,
             bossDifficulty = 42,
-            bossXpReward = 185,
+            bossXpReward = 185L,
             bossLootId = "loot_ancient_tome",
-            exploreBonusMoney = 65_000,
+            exploreBonusMoney = 65_000L,
             exploreBonusItemId = "pot_fury"
         ),
         RegionDefinition(
@@ -508,9 +529,9 @@ object GameCatalog {
             bossName = "Hydra Rawa Beracun",
             bossEnemyType = EnemyType.BEAST,
             bossDifficulty = 54,
-            bossXpReward = 260,
+            bossXpReward = 260L,
             bossLootId = "loot_venom_gland",
-            exploreBonusMoney = 95_000,
+            exploreBonusMoney = 95_000L,
             exploreBonusItemId = "scr_treasure"
         ),
         RegionDefinition(
@@ -526,9 +547,9 @@ object GameCatalog {
             bossName = "Titan Es Purba",
             bossEnemyType = EnemyType.GOLEM,
             bossDifficulty = 68,
-            bossXpReward = 360,
+            bossXpReward = 360L,
             bossLootId = "loot_obsidian_plate",
-            exploreBonusMoney = 140_000,
+            exploreBonusMoney = 140_000L,
             exploreBonusItemId = "scr_shield"
         ),
         RegionDefinition(
@@ -544,14 +565,14 @@ object GameCatalog {
             bossName = "Adipati Naga Bayangan",
             bossEnemyType = EnemyType.DRAGON,
             bossDifficulty = 84,
-            bossXpReward = 500,
+            bossXpReward = 500L,
             bossLootId = "loot_dragon_heart",
-            exploreBonusMoney = 220_000,
+            exploreBonusMoney = 220_000L,
             exploreBonusItemId = "pot_greater_healing"
         )
     )
 
-    val regions = baseRegions + ExpansionCatalog.newRegions
+    val regions = createScaledRegions(baseRegions + ExpansionCatalog.newRegions)
     val regionsById = regions.associateBy { it.id }
 
     val bestiaryMilestones = listOf(
@@ -606,7 +627,7 @@ object GameCatalog {
             energyCost = 15,
             baseDifficulty = 20,
             recommendedLevel = 1,
-            xpReward = 25,
+            xpReward = 25L,
             unlockLevel = 1,
             minWinDamage = 5,
             maxWinDamage = 12,
@@ -627,7 +648,7 @@ object GameCatalog {
             energyCost = 18,
             baseDifficulty = 23,
             recommendedLevel = 2,
-            xpReward = 35,
+            xpReward = 35L,
             unlockLevel = 1,
             minWinDamage = 6,
             maxWinDamage = 14,
@@ -648,7 +669,7 @@ object GameCatalog {
             energyCost = 20,
             baseDifficulty = 26,
             recommendedLevel = 2,
-            xpReward = 42,
+            xpReward = 42L,
             unlockLevel = 2,
             minWinDamage = 8,
             maxWinDamage = 16,
@@ -671,7 +692,7 @@ object GameCatalog {
             energyCost = 25,
             baseDifficulty = 32,
             recommendedLevel = 3,
-            xpReward = 55,
+            xpReward = 55L,
             unlockLevel = 1,
             minWinDamage = 10,
             maxWinDamage = 20,
@@ -692,7 +713,7 @@ object GameCatalog {
             energyCost = 30,
             baseDifficulty = 36,
             recommendedLevel = 3,
-            xpReward = 85,
+            xpReward = 85L,
             unlockLevel = 3,
             minWinDamage = 12,
             maxWinDamage = 24,
@@ -713,7 +734,7 @@ object GameCatalog {
             energyCost = 30,
             baseDifficulty = 38,
             recommendedLevel = 4,
-            xpReward = 95,
+            xpReward = 95L,
             unlockLevel = 4,
             minWinDamage = 14,
             maxWinDamage = 25,
@@ -736,7 +757,7 @@ object GameCatalog {
             energyCost = 35,
             baseDifficulty = 40,
             recommendedLevel = 5,
-            xpReward = 110,
+            xpReward = 110L,
             unlockLevel = 1,
             minWinDamage = 16,
             maxWinDamage = 28,
@@ -757,7 +778,7 @@ object GameCatalog {
             energyCost = 38,
             baseDifficulty = 48,
             recommendedLevel = 6,
-            xpReward = 145,
+            xpReward = 145L,
             unlockLevel = 5,
             minWinDamage = 17,
             maxWinDamage = 30,
@@ -778,7 +799,7 @@ object GameCatalog {
             energyCost = 45,
             baseDifficulty = 54,
             recommendedLevel = 7,
-            xpReward = 170,
+            xpReward = 170L,
             unlockLevel = 7,
             minWinDamage = 18,
             maxWinDamage = 32,
@@ -801,7 +822,7 @@ object GameCatalog {
             energyCost = 48,
             baseDifficulty = 64,
             recommendedLevel = 8,
-            xpReward = 230,
+            xpReward = 230L,
             unlockLevel = 8,
             minWinDamage = 20,
             maxWinDamage = 34,
@@ -822,7 +843,7 @@ object GameCatalog {
             energyCost = 52,
             baseDifficulty = 78,
             recommendedLevel = 11,
-            xpReward = 310,
+            xpReward = 310L,
             unlockLevel = 11,
             minWinDamage = 22,
             maxWinDamage = 38,
@@ -845,7 +866,7 @@ object GameCatalog {
             energyCost = 40,
             baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
             recommendedLevel = 5,
-            xpReward = 200,
+            xpReward = 200L,
             unlockLevel = 5,
             bossTier = 1,
             minWinDamage = 22,
@@ -867,7 +888,7 @@ object GameCatalog {
             energyCost = 50,
             baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
             recommendedLevel = 10,
-            xpReward = 380,
+            xpReward = 380L,
             unlockLevel = 10,
             bossTier = 2,
             minWinDamage = 26,
@@ -889,7 +910,7 @@ object GameCatalog {
             energyCost = 60,
             baseDifficulty = GameConfig.BOSS_BASE_DIFFICULTY,
             recommendedLevel = 15,
-            xpReward = 550,
+            xpReward = 550L,
             unlockLevel = 15,
             bossTier = 3,
             minWinDamage = 30,
@@ -916,9 +937,9 @@ object GameCatalog {
                     id = "pay_mechanic",
                     label = "Masuk Bengkel Kilat",
                     tradeoffHint = "Bayar Rp 25.000 • Hemat tenaga",
-                    minMoneyCost = 25_000,
+                    minMoneyCost = 25_000L,
                     successText = "Montir sigap memperbaiki busi motormu. Perjalanan lancar (-Rp 25.000).",
-                    successEffect = RandomEventEffect(money = -25_000)
+                    successEffect = RandomEventEffect(money = -25_000L)
                 ),
                 RandomEventChoice(
                     id = "push_self",
@@ -940,7 +961,7 @@ object GameCatalog {
                     label = "Bantu Angkat Barang",
                     tradeoffHint = "-15 Energi • Dapat +Rp 30.000",
                     successText = "Pak Budi berterima kasih dan memberimu uang lelah (+Rp 30.000, -15 Energi).",
-                    successEffect = RandomEventEffect(energy = -15, money = 30_000)
+                    successEffect = RandomEventEffect(energy = -15, money = 30_000L)
                 ),
                 RandomEventChoice(
                     id = "decline_politely",
@@ -961,16 +982,16 @@ object GameCatalog {
                     id = "buy_bundle",
                     label = "Borong Paket Promo",
                     tradeoffHint = "Bayar Rp 22.000 • +1 Ramuan & +5 Energi",
-                    minMoneyCost = 22_000,
+                    minMoneyCost = 22_000L,
                     successText = "Berhasil membeli 1 Ramuan Penyembuh diskon plus kopi hangat (+1 Ramuan, +5 Energi, -Rp 22.000).",
-                    successEffect = RandomEventEffect(money = -22_000, energy = 5, itemId = "pot_healing", itemQty = 1)
+                    successEffect = RandomEventEffect(money = -22_000L, energy = 5, itemId = "pot_healing", itemQty = 1)
                 ),
                 RandomEventChoice(
                     id = "skip_sale",
                     label = "Tahan Diri & Hemat",
                     tradeoffHint = "Dompet aman • +Rp 5.000",
                     successText = "Kamu memilih berhemat dan menemukan uang receh di laci (+Rp 5.000).",
-                    successEffect = RandomEventEffect(money = 5_000)
+                    successEffect = RandomEventEffect(money = 5_000L)
                 )
             )
         ),
@@ -986,16 +1007,16 @@ object GameCatalog {
                     tradeoffHint = "-15 Energi • Peluang 70% dapat +Rp 60.000",
                     chance = 0.70,
                     successText = "Target tercapai sempurna! Bonus besar langsung cair (+Rp 60.000, -15 Energi).",
-                    successEffect = RandomEventEffect(energy = -15, money = 60_000),
+                    successEffect = RandomEventEffect(energy = -15, money = 60_000L),
                     failureText = "Deadline meleset tipis, hanya dapat uang transport kecil (+Rp 10.000, -15 Energi).",
-                    failureEffect = RandomEventEffect(energy = -15, money = 10_000)
+                    failureEffect = RandomEventEffect(energy = -15, money = 10_000L)
                 ),
                 RandomEventChoice(
                     id = "safe_bonus",
                     label = "Pilih Apresiasi Standar",
                     tradeoffHint = "Pasti aman • +Rp 20.000",
                     successText = "Kamu menerima bonus standar tanpa kelelahan (+Rp 20.000).",
-                    successEffect = RandomEventEffect(money = 20_000)
+                    successEffect = RandomEventEffect(money = 20_000L)
                 )
             )
         ),
@@ -1009,9 +1030,9 @@ object GameCatalog {
                     id = "order_ride",
                     label = "Pesan Transportasi Online",
                     tradeoffHint = "Bayar Rp 18.000 • Tetap bugar (+5 Energi)",
-                    minMoneyCost = 18_000,
+                    minMoneyCost = 18_000L,
                     successText = "Tiba dengan kering dan nyaman berkat mobil hangat (-Rp 18.000, +5 Energi).",
-                    successEffect = RandomEventEffect(money = -18_000, energy = 5)
+                    successEffect = RandomEventEffect(money = -18_000L, energy = 5)
                 ),
                 RandomEventChoice(
                     id = "brave_rain",
@@ -1033,11 +1054,11 @@ object GameCatalog {
                     label = "Traktir Kopi & Pitching",
                     tradeoffHint = "Bayar Rp 20.000 • Peluang 65% +Rp 65.000",
                     chance = 0.65,
-                    minMoneyCost = 20_000,
+                    minMoneyCost = 20_000L,
                     successText = "Diskusi membuahkan kontrak kilat! Dapat uang muka (+Rp 45.000 bersih).",
-                    successEffect = RandomEventEffect(money = 45_000),
+                    successEffect = RandomEventEffect(money = 45_000L),
                     failureText = "Obrolan seru tapi proyeknya batal (-Rp 20.000, +5 Energi).",
-                    failureEffect = RandomEventEffect(money = -20_000, energy = 5)
+                    failureEffect = RandomEventEffect(money = -20_000L, energy = 5)
                 ),
                 RandomEventChoice(
                     id = "chat_briefly",
@@ -1058,9 +1079,9 @@ object GameCatalog {
                     id = "pay_tax_now",
                     label = "Bayar Lunas Hari Ini",
                     tradeoffHint = "Bayar Rp 25.000 • Bebas repot",
-                    minMoneyCost = 25_000,
+                    minMoneyCost = 25_000L,
                     successText = "Semua urusan administrasi beres tanpa antre (-Rp 25.000).",
-                    successEffect = RandomEventEffect(money = -25_000)
+                    successEffect = RandomEventEffect(money = -25_000L)
                 ),
                 RandomEventChoice(
                     id = "queue_waiver",
@@ -1083,16 +1104,16 @@ object GameCatalog {
                     tradeoffHint = "-12 Energi • Peluang 70% laku +Rp 55.000",
                     chance = 0.70,
                     successText = "Kolektor terpikat kemilaunya dan membayar mahal! (+Rp 55.000, -12 Energi).",
-                    successEffect = RandomEventEffect(energy = -12, money = 55_000),
+                    successEffect = RandomEventEffect(energy = -12, money = 55_000L),
                     failureText = "Ternyata barang tiruan, laku murah di pasar loak (+Rp 10.000, -12 Energi).",
-                    failureEffect = RandomEventEffect(energy = -12, money = 10_000)
+                    failureEffect = RandomEventEffect(energy = -12, money = 10_000L)
                 ),
                 RandomEventChoice(
                     id = "sell_as_is",
                     label = "Jual Cepat Apa Adanya",
                     tradeoffHint = "Tanpa repot • Pasti +Rp 18.000",
                     successText = "Laku cepat di lapak barang bekas terdekat (+Rp 18.000).",
-                    successEffect = RandomEventEffect(money = 18_000)
+                    successEffect = RandomEventEffect(money = 18_000L)
                 )
             )
         ),
@@ -1108,9 +1129,9 @@ object GameCatalog {
                     id = "buy_elixir",
                     label = "Beli Eliksir Rahasia",
                     tradeoffHint = "Bayar Rp 25.000 • Eliksir Fokus + 15 XP",
-                    minMoneyCost = 25_000,
+                    minMoneyCost = 25_000L,
                     successText = "Pedagang menyerahkan 1 Eliksir Fokus serta peta kuno (-Rp 25.000, +15 XP).",
-                    successEffect = RandomEventEffect(money = -25_000, xp = 15, itemId = "pot_fury", itemQty = 1)
+                    successEffect = RandomEventEffect(money = -25_000L, xp = 15L, itemId = "pot_fury", itemQty = 1)
                 ),
                 RandomEventChoice(
                     id = "share_campfire",
@@ -1133,9 +1154,9 @@ object GameCatalog {
                     tradeoffHint = "-12 HP • Peluang 65% +30 XP & Taring Goblin",
                     chance = 0.65,
                     successText = "Serangan balikmu berhasil memukul mundur penyergap! (+30 XP, 1x Taring Goblin, -12 HP).",
-                    successEffect = RandomEventEffect(hp = -12, xp = 30, itemId = "loot_goblin_fang", itemQty = 1),
+                    successEffect = RandomEventEffect(hp = -12, xp = 30L, itemId = "loot_goblin_fang", itemQty = 1),
                     failureText = "Pertarungan sengit membuatmu terluka sebelum mereka kabur (-22 HP, +10 XP).",
-                    failureEffect = RandomEventEffect(hp = -22, xp = 10)
+                    failureEffect = RandomEventEffect(hp = -22, xp = 10L)
                 ),
                 RandomEventChoice(
                     id = "smoke_escape",
@@ -1158,7 +1179,7 @@ object GameCatalog {
                     tradeoffHint = "-10 Energi • Peluang 65% Relik Perunggu & +25 XP",
                     chance = 0.65,
                     successText = "Segel terbuka! Dapat Relik Perunggu dan catatan petualang (+25 XP, 1x Relik Perunggu, -10 Energi).",
-                    successEffect = RandomEventEffect(energy = -10, xp = 25, itemId = "loot_bronze_relic", itemQty = 1),
+                    successEffect = RandomEventEffect(energy = -10, xp = 25L, itemId = "loot_bronze_relic", itemQty = 1),
                     failureText = "Jarum perangkap meletus dari lubang kunci (-15 HP, -10 Energi).",
                     failureEffect = RandomEventEffect(energy = -10, hp = -15)
                 ),
@@ -1167,7 +1188,7 @@ object GameCatalog {
                     label = "Ambil Koin di Sekitar Peti",
                     tradeoffHint = "Aman tanpa risiko • +Rp 18.000",
                     successText = "Kamu mengumpulkan kepingan perak di luar peti (+Rp 18.000).",
-                    successEffect = RandomEventEffect(money = 18_000)
+                    successEffect = RandomEventEffect(money = 18_000L)
                 )
             )
         ),
@@ -1182,15 +1203,15 @@ object GameCatalog {
                     label = "Rawat Lukanya dengan Telaten",
                     tradeoffHint = "-12 Energi • +25 XP & 1 Ramuan Penyembuh",
                     successText = "Ia berterima kasih dan memberimu ramuan cadangan (+25 XP, 1x Ramuan Penyembuh, -12 Energi).",
-                    successEffect = RandomEventEffect(energy = -12, xp = 25, itemId = "pot_healing", itemQty = 1)
+                    successEffect = RandomEventEffect(energy = -12, xp = 25L, itemId = "pot_healing", itemQty = 1)
                 ),
                 RandomEventChoice(
                     id = "share_supplies",
                     label = "Berikan Sedikit Bekal Uang",
                     tradeoffHint = "Bayar Rp 15.000 • +30 XP kehormatan",
-                    minMoneyCost = 15_000,
+                    minMoneyCost = 15_000L,
                     successText = "Ksatria itu memberkati perjalananmu dengan wawasan bertarung (+30 XP, -Rp 15.000).",
-                    successEffect = RandomEventEffect(money = -15_000, xp = 30)
+                    successEffect = RandomEventEffect(money = -15_000L, xp = 30L)
                 )
             )
         ),
@@ -1206,7 +1227,7 @@ object GameCatalog {
                     tradeoffHint = "-18 HP • Peluang 60% +45 XP & Kristal Mana",
                     chance = 0.60,
                     successText = "Energi kuil mengkristal di tanganmu (+45 XP, 1x Kristal Mana Retak, -18 HP).",
-                    successEffect = RandomEventEffect(hp = -18, xp = 45, itemId = "loot_mana_shard", itemQty = 1),
+                    successEffect = RandomEventEffect(hp = -18, xp = 45L, itemId = "loot_mana_shard", itemQty = 1),
                     failureText = "Kutukan berbalik menyengat tubuhmu (-22 HP).",
                     failureEffect = RandomEventEffect(hp = -22)
                 ),
@@ -1215,7 +1236,7 @@ object GameCatalog {
                     label = "Bersihkan Altar dari Jauh",
                     tradeoffHint = "-10 Energi • Pasti +18 XP",
                     successText = "Kabut hitam mereda dengan tenang (+18 XP, -10 Energi).",
-                    successEffect = RandomEventEffect(energy = -10, xp = 18)
+                    successEffect = RandomEventEffect(energy = -10, xp = 18L)
                 )
             )
         ),
@@ -1231,16 +1252,16 @@ object GameCatalog {
                     tradeoffHint = "-15 Energi • Peluang 55% +40 XP & +Rp 35.000",
                     chance = 0.55,
                     successText = "Kamu memenangkan duel! Sainganmu membayar taruhan (+40 XP, +Rp 35.000, -15 Energi).",
-                    successEffect = RandomEventEffect(energy = -15, xp = 40, money = 35_000),
+                    successEffect = RandomEventEffect(energy = -15, xp = 40L, money = 35_000L),
                     failureText = "Serangannya cepat, kamu tergores namun dapat pengalaman (-15 Energi, -10 HP, +15 XP).",
-                    failureEffect = RandomEventEffect(energy = -15, hp = -10, xp = 15)
+                    failureEffect = RandomEventEffect(energy = -15, hp = -10, xp = 15L)
                 ),
                 RandomEventChoice(
                     id = "trade_intel",
                     label = "Tukar Informasi Jalur Monster",
                     tradeoffHint = "Tanpa risiko • +15 XP & +10 HP pulih",
                     successText = "Kalian bertukar peta persembunyian dan beristirahat sejenak (+15 XP, +10 HP).",
-                    successEffect = RandomEventEffect(xp = 15, hp = 10)
+                    successEffect = RandomEventEffect(xp = 15L, hp = 10)
                 )
             )
         )
@@ -1254,15 +1275,15 @@ object GameCatalog {
             title = "Bekal Senjata Pertama",
             description = "Beli dan miliki senjata pertamamu di toko Dunia Nyata.",
             type = GoalType.FIRST_WEAPON,
-            target = 1,
-            reward = GoalReward(label = "+Rp 20.000", money = 20_000)
+            target = 1L,
+            reward = GoalReward(label = "+Rp 20.000", money = 20_000L)
         ),
         GoalDefinition(
             id = "goal_win_5_quests",
             title = "Penjelajah Pemula",
             description = "Menangkan total 5 misi di Dunia Pedang & Sihir.",
             type = GoalType.WIN_QUESTS,
-            target = 5,
+            target = 5L,
             reward = GoalReward(label = "1x Ramuan Penyembuh", itemId = "pot_healing", itemQty = 1)
         ),
         GoalDefinition(
@@ -1270,7 +1291,7 @@ object GameCatalog {
             title = "Tabungan Mantap",
             description = "Kumpulkan saldo tabungan hingga Rp 300.000.",
             type = GoalType.SAVE_MONEY,
-            target = 300_000,
+            target = 300_000L,
             reward = GoalReward(label = "1x Eliksir Fokus", itemId = "pot_fury", itemQty = 1)
         ),
         GoalDefinition(
@@ -1278,7 +1299,7 @@ object GameCatalog {
             title = "Pahlawan Level 5",
             description = "Latih pahlawan hingga mencapai Level 5 untuk membuka misi Bos.",
             type = GoalType.HERO_LEVEL,
-            target = 5,
+            target = 5L,
             reward = GoalReward(label = "Pedang Gerhana Langka (+22 ATK)", itemId = "wpn_eclipse_blade", itemQty = 1)
         ),
         GoalDefinition(
@@ -1286,16 +1307,43 @@ object GameCatalog {
             title = "Bertahan 14 Hari",
             description = "Jalani kehidupan Dua Dunia hingga mencapai Hari ke-14.",
             type = GoalType.SURVIVE_DAYS,
-            target = 14,
-            reward = GoalReward(label = "+Rp 75.000", money = 75_000)
+            target = 14L,
+            reward = GoalReward(label = "+Rp 75.000", money = 75_000L)
         ),
         GoalDefinition(
             id = "goal_defeat_boss",
             title = "Taklukkan Takhta Raja Bayangan",
-            description = "Kalahkan Bos pertama \"Takhta Raja Bayangan\" di tab Fantasi.",
+            description = "Kalahkan Bos Tier 1 \"Takhta Raja Bayangan\" di tab Fantasi.",
             type = GoalType.DEFEAT_BOSS,
-            target = 1,
-            reward = GoalReward(label = "+Rp 250.000 & Tamat", money = 250_000),
+            target = 1L,
+            reward = GoalReward(label = "+Rp 250.000 & Kristal Energi I", money = 250_000L, itemId = "crys_energy_1", itemQty = 1),
+            isFinal = false
+        ),
+        GoalDefinition(
+            id = "goal_tier5_hero",
+            title = "Penempa Mithril (Lv 201)",
+            description = "Capai Level 201 untuk membuka Tier 5 Tempaan Mithril.",
+            type = GoalType.HERO_LEVEL,
+            target = 201L,
+            reward = GoalReward(label = "+Rp 1.500.000", money = 1_500_000L),
+            isFinal = false
+        ),
+        GoalDefinition(
+            id = "goal_tier10_hero",
+            title = "Penakluk Tulang Naga (Lv 451)",
+            description = "Capai Level 451 untuk menapaki Tier 10 Sarang Tulang Naga.",
+            type = GoalType.HERO_LEVEL,
+            target = 451L,
+            reward = GoalReward(label = "+Rp 15.000.000", money = 15_000_000L),
+            isFinal = false
+        ),
+        GoalDefinition(
+            id = "goal_defeat_final_boss",
+            title = "Taklukkan Kaisar Kosmos (Lv 1000)",
+            description = "Tantang dan kalahkan Bos Akhir \"Takhta Keabadian: Kaisar Kosmos\" di Tier 20.",
+            type = GoalType.DEFEAT_FINAL_BOSS,
+            target = 1L,
+            reward = GoalReward(label = "+Rp 500jt & Tamat", money = 500_000_000L),
             isFinal = true
         )
     )

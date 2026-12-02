@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.ExpansionCatalog
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.ItemRarity
+import com.duadunia.app.config.formatCompactNumber
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.getEquippedSetBonuses
@@ -63,31 +64,62 @@ fun InventoryScreen(
     engine: GameEngine,
     onEquipItem: (String) -> Unit,
     onUseItem: (String, String?) -> Unit,
-    onSellItem: (String, Boolean) -> Unit
+    onSellItem: (String, Boolean) -> Unit,
+    onBulkSellCommons: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(InventoryTab.ALL) }
+    var rarityFilter by remember { mutableStateOf<ItemRarity?>(null) }
+    var sortByPower by remember { mutableStateOf(false) }
     var showMapRegionDialog by remember { mutableStateOf(false) }
 
     val allEntries = remember(uiState.inventory, uiState.itemsById) {
         uiState.inventory.mapNotNull { entry ->
-            val item = uiState.itemsById[entry.itemId]
+            val item = engine.resolveItemById(entry.itemId, uiState.itemsById)
             if (item != null && entry.quantity > 0) item to entry.quantity else null
         }
     }
 
-    val filteredEntries = remember(allEntries, activeTab) {
-        allEntries.filter { (item, _) ->
-            when (activeTab) {
-                InventoryTab.ALL -> true
-                InventoryTab.EQUIPMENT -> engine.getItemEquipSlot(item) != null
-                InventoryTab.USABLE -> engine.isUsableItem(item)
-                InventoryTab.MATERIAL -> item.type == "material"
-                InventoryTab.LOOT -> item.type == "loot"
+    val equippedIds = remember(uiState.player.weaponId, uiState.player.armorId, uiState.player.accessoryId) {
+        setOfNotNull(uiState.player.weaponId, uiState.player.armorId, uiState.player.accessoryId)
+    }
+
+    val commonSellableCount = remember(allEntries, equippedIds) {
+        allEntries.sumOf { (item, qty) ->
+            val isCommonSellable = item.rarity == ItemRarity.COMMON.name &&
+                (item.type == "loot" || item.type == "weapon" || item.type == "armor" || item.type == "accessory") &&
+                item.sellValue > 0L
+            if (!isCommonSellable) {
+                0
+            } else if (equippedIds.contains(item.id)) {
+                (qty - 1).coerceAtLeast(0)
+            } else {
+                qty
             }
         }
     }
 
-    val invCapacity = remember(uiState.player.homeJson) { engine.getInventoryCapacity(uiState.player) }
+    val filteredEntries = remember(allEntries, activeTab, rarityFilter, sortByPower) {
+        val base = allEntries.filter { (item, _) ->
+            val matchesTab = when (activeTab) {
+                InventoryTab.ALL -> true
+                InventoryTab.EQUIPMENT -> engine.getItemEquipSlot(item) != null
+                InventoryTab.USABLE -> engine.isUsableItem(item) || item.effectType == "MAP_FRAGMENT"
+                InventoryTab.MATERIAL -> item.type == "material"
+                InventoryTab.LOOT -> item.type == "loot"
+            }
+            val matchesRarity = rarityFilter == null || ItemRarity.fromKey(item.rarity) == rarityFilter
+            matchesTab && matchesRarity
+        }
+        if (sortByPower) {
+            base.sortedWith(compareByDescending<Pair<ItemEntity, Int>> { it.first.power }.thenByDescending { it.first.tier })
+        } else {
+            base
+        }
+    }
+
+    val invCapacity = remember(uiState.player.homeJson, uiState.player.homeLuxuryLevel) {
+        engine.getInventoryCapacity(uiState.player)
+    }
     val setSummary = remember(uiState.player.weaponId, uiState.player.armorId, uiState.player.accessoryId, uiState.itemsById) {
         engine.getEquippedSetBonuses(uiState.player, uiState.itemsById)
     }
@@ -204,7 +236,7 @@ fun InventoryScreen(
                         val count = when (tab) {
                             InventoryTab.ALL -> allEntries.size
                             InventoryTab.EQUIPMENT -> allEntries.count { (item, _) -> engine.getItemEquipSlot(item) != null }
-                            InventoryTab.USABLE -> allEntries.count { (item, _) -> engine.isUsableItem(item) }
+                            InventoryTab.USABLE -> allEntries.count { (item, _) -> engine.isUsableItem(item) || item.effectType == "MAP_FRAGMENT" }
                             InventoryTab.MATERIAL -> allEntries.count { (item, _) -> item.type == "material" }
                             InventoryTab.LOOT -> allEntries.count { (item, _) -> item.type == "loot" }
                         }
@@ -219,6 +251,70 @@ fun InventoryScreen(
                         ) {
                             Text("${tab.label} ($count)", maxLines = 1)
                         }
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        val active = rarityFilter == null
+                        PressScaleButton(
+                            onClick = { rarityFilter = null },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Surface,
+                                contentColor = if (active) Color.White else DuaDuniaColors.TextSecondary
+                            )
+                        ) {
+                            Text("Semua Kelangkaan", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    items(ItemRarity.entries) { rarityOption ->
+                        val active = rarityFilter == rarityOption
+                        PressScaleButton(
+                            onClick = { rarityFilter = if (active) null else rarityOption },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) Color(rarityOption.bgHex) else DuaDuniaColors.Surface,
+                                contentColor = if (active) Color(rarityOption.colorHex) else DuaDuniaColors.TextSecondary
+                            )
+                        ) {
+                            Text(rarityOption.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PressScaleButton(
+                        onClick = { sortByPower = !sortByPower },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (sortByPower) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Surface,
+                            contentColor = if (sortByPower) Color.White else DuaDuniaColors.TextPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (sortByPower) "Urut: Kekuatan Tertinggi" else "Urutkan Kekuatan",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    }
+                    PressScaleButton(
+                        onClick = onBulkSellCommons,
+                        enabled = commonSellableCount > 0,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.SurfaceVariant,
+                            contentColor = DuaDuniaColors.RealWorldAccent,
+                            disabledContainerColor = DuaDuniaColors.SurfaceVariant,
+                            disabledContentColor = Color.Gray
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Jual Massal Umum (${formatCompactNumber(commonSellableCount)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -307,7 +403,10 @@ private fun InventoryItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "${item.name}$upgradeSuffix x$qty", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${item.name}$upgradeSuffix ×${formatCompactNumber(qty)}",
+                        style = MaterialTheme.typography.titleMedium
+                    )
                     Surface(
                         color = Color(rarity.bgHex),
                         shape = RoundedCornerShape(6.dp),
@@ -329,6 +428,16 @@ private fun InventoryItemCard(
                     )
                 }
             }
+
+            Text(
+                text = buildString {
+                    append("Tier ${item.tier}")
+                    if (item.requiredLevel > 1) append(" • Min. Lv ${item.requiredLevel}")
+                    if (item.power > 0) append(" • Kekuatan ${formatCompactNumber(item.power)}")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = DuaDuniaColors.TextSecondary
+            )
 
             if (setDef != null) {
                 Text(
@@ -381,7 +490,7 @@ private fun InventoryItemCard(
                         )
                     }
                 }
-                if (usable) {
+                if (usable || item.effectType == "MAP_FRAGMENT") {
                     PressScaleButton(
                         onClick = { onUseItem(item.id) },
                         colors = ButtonDefaults.buttonColors(
@@ -389,7 +498,13 @@ private fun InventoryItemCard(
                             contentColor = Color.White
                         )
                     ) {
-                        Text("Gunakan")
+                        Text(
+                            when (item.effectType) {
+                                "MAP_FRAGMENT" -> "Buka Rahasia"
+                                "ENERGY_CRYSTAL" -> "Serap"
+                                else -> "Gunakan"
+                            }
+                        )
                     }
                 }
                 if (item.sellValue > 0) {

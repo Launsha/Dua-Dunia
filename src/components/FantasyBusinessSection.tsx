@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Briefcase, Building2, Check, Coins, Pencil, TrendingUp, UserCheck } from 'lucide-react';
+import { Briefcase, Building2, Check, Coins, Crown, Pencil, TrendingUp, UserCheck } from 'lucide-react';
 import { BUSINESS_CATALOG, GameConfig } from '../game/config';
 import {
   formatRupiah,
   getBusinessDailyFinance,
+  getBusinessFranchiseCost,
   getBusinessUpgradeCost,
+  ScaleConfig,
 } from '../game/engine';
 import type { BusinessId, GameSaveData } from '../game/types';
 
@@ -14,6 +16,7 @@ interface FantasyBusinessSectionProps {
   onUpgradeBusiness: (businessId: BusinessId) => void;
   onHireManager: (businessId: BusinessId) => void;
   onCustomizeBusiness: (businessId: BusinessId, updates: { customName?: string; specialtyId?: string }) => void;
+  onUpgradeBusinessFranchise: () => void;
 }
 
 export function FantasyBusinessSection({
@@ -22,13 +25,19 @@ export function FantasyBusinessSection({
   onUpgradeBusiness,
   onHireManager,
   onCustomizeBusiness,
+  onUpgradeBusinessFranchise,
 }: FantasyBusinessSectionProps) {
   const { player } = save;
   const owned = player.businesses ?? [];
+  const franchiseLv = player.businessFranchiseLevel ?? 0;
+  const franchiseCost = getBusinessFranchiseCost(franchiseLv);
+  const canUpgradeFranchise = owned.length > 0 && franchiseLv < 10 && player.money >= franchiseCost;
+
   const [editingBizId, setEditingBizId] = useState<BusinessId | null>(null);
   const [nameDraft, setNameDraft] = useState('');
 
-  const totalNetDaily = owned.reduce((sum, b) => sum + getBusinessDailyFinance(b).net, 0);
+  const rawNetDaily = owned.reduce((sum, b) => sum + getBusinessDailyFinance(b, franchiseLv).net, 0);
+  const totalNetDaily = Math.min(ScaleConfig.DAILY_PASSIVE_INCOME_CAP, rawNetDaily);
 
   return (
     <div className="space-y-5">
@@ -37,7 +46,7 @@ export function FantasyBusinessSection({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="text-[11px] font-semibold text-[#f59e0b] tracking-wide">
-              Ekonomi Desa Fantasi · Maksimal {GameConfig.MAX_BUSINESSES} Usaha
+              Ekonomi Desa Fantasi · Maksimal {GameConfig.MAX_BUSINESSES} Usaha · Batas {formatRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari
             </p>
             <h2 className="font-['Fraunces',Georgia,serif] text-xl font-semibold text-[#f3f1ec] flex items-center gap-2">
               <Building2 className="w-5 h-5 text-[#f59e0b]" aria-hidden="true" />
@@ -58,6 +67,29 @@ export function FantasyBusinessSection({
             </div>
           </div>
         </div>
+
+        {/* Franchise Expansion Card */}
+        {owned.length > 0 && (
+          <div className="rounded-xl bg-[#0f0f14] border border-[#8b5cf6]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-[#a78bfa] flex items-center gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
+                <span>Jaringan Waralaba Desa: Lv {franchiseLv}/10 (+{franchiseLv * 35}% Omzet)</span>
+              </div>
+              <p className="text-xs text-[#a8a49c]">
+                Perluas cabang usaha untuk mendongkrak laba harian hingga batas maksimal {formatRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!canUpgradeFranchise}
+              onClick={onUpgradeBusinessFranchise}
+              className="press-scale min-h-[42px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-xs font-semibold shrink-0 whitespace-nowrap"
+            >
+              {franchiseLv >= 10 ? 'Waralaba Maksimal' : `Ekspansi (${formatRupiah(franchiseCost)})`}
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Business Cards */}
@@ -65,7 +97,7 @@ export function FantasyBusinessSection({
         {BUSINESS_CATALOG.map((def) => {
           const ownedBiz = owned.find((b) => b.id === def.id);
           const canBuild = !ownedBiz && owned.length < GameConfig.MAX_BUSINESSES && player.money >= def.buildCost;
-          const finance = ownedBiz ? getBusinessDailyFinance(ownedBiz) : null;
+          const finance = ownedBiz ? getBusinessDailyFinance(ownedBiz, franchiseLv) : null;
           const upgradeCost = ownedBiz ? getBusinessUpgradeCost(ownedBiz) : 0;
           const canUpgrade = Boolean(ownedBiz && ownedBiz.level < GameConfig.MAX_BUSINESS_LEVEL && player.money >= upgradeCost);
           const canHire = Boolean(ownedBiz && !ownedBiz.hasManager && player.money >= def.managerCost);

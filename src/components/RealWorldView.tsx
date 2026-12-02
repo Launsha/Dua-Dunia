@@ -22,7 +22,6 @@ import {
 import {
   GameConfig,
   ITEMS,
-  ITEM_MAP,
   ITEM_RARITY_META,
   JOBS,
   REAL_ACTIVITIES,
@@ -31,7 +30,9 @@ import {
   WORKSHOP_RECIPES,
 } from '../game/config';
 import {
+  formatCompactNumber,
   formatRupiah,
+  getCareerRankMeta,
   getDailyMarketDeals,
   getEffectiveLootSellValue,
   getEffectiveMarketDealPrice,
@@ -39,14 +40,17 @@ import {
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
   getGearUpgradeSpec,
+  getHeroTier,
   getMealFocusWinBonusPct,
-  getMealVitalityHpBuff,
   getNegotiationBonusPct,
   getOnlinePriceInfo,
   getOwnedBusinessPerks,
   getSkillLevel,
   getSkillMilestoneBonuses,
   getSkillXpToNextLevel,
+  getTierMeta,
+  getTierShopStock,
+  resolveItemById,
 } from '../game/engine';
 import type { GameSaveData, Item } from '../game/types';
 import { RealWorldExtrasSection } from './RealWorldExtrasSection';
@@ -54,7 +58,7 @@ import { RealWorldExtrasSection } from './RealWorldExtrasSection';
 interface RealWorldViewProps {
   save: GameSaveData;
   onJob: (jobId: string) => void;
-  onRecovery: (actionId: 'EAT' | 'REST') => void;
+  onRecovery: (actionId: string) => void;
   onAdvanceDay: () => void;
   onBuyItem: (itemId: string) => void;
   onSellItem: (itemId: string, sellAll: boolean) => void;
@@ -68,10 +72,12 @@ interface RealWorldViewProps {
   onChatFriend: (friendId: 'cook' | 'smith' | 'merchant') => void;
   onClaimWeekend: (mode: 'REST_BONUS' | 'MARKET_FESTIVAL') => void;
   onClaimQuickTask: (taskId: string) => void;
+  onPromoteCareer: () => void;
+  onDonateCharity: (amount: number) => void;
 }
 
 type RealSubTab = 'DAILY' | 'SKILLS' | 'MARKET' | 'SOCIAL';
-type ShopCategory = 'weapon' | 'armor' | 'accessory' | 'consumable' | 'food';
+type ShopCategory = 'tier_stock' | 'weapon' | 'armor' | 'accessory' | 'consumable' | 'food';
 
 export function RealWorldView({
   save,
@@ -90,26 +96,39 @@ export function RealWorldView({
   onChatFriend,
   onClaimWeekend,
   onClaimQuickTask,
+  onPromoteCareer,
+  onDonateCharity,
 }: RealWorldViewProps) {
   const [subTab, setSubTab] = useState<RealSubTab>('DAILY');
-  const [shopCategory, setShopCategory] = useState<ShopCategory>('weapon');
+  const [shopCategory, setShopCategory] = useState<ShopCategory>('tier_stock');
+  const [jobCategory, setJobCategory] = useState<string>('ALL');
   const { player, inventory } = save;
 
-  const shopItems = ITEMS.filter((item) => {
+  const heroTier = getHeroTier(player.heroLevel);
+  const tierMeta = getTierMeta(heroTier);
+  const tierShopItems = getTierShopStock(player.heroLevel, player.day);
+  const careerMeta = getCareerRankMeta(player.careerRank ?? 1);
+
+  const staticShopItems = ITEMS.filter((item) => {
     if (item.price <= 0) return false;
     if (shopCategory === 'consumable') {
       return item.type === 'potion' || item.type === 'scroll';
     }
     return item.type === shopCategory;
   });
+  const shopItems = shopCategory === 'tier_stock' ? tierShopItems : staticShopItems;
 
   const lootEntries = inventory
-    .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
-    .filter((pair) => pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0);
+    .map((entry) => ({ entry, item: resolveItemById(entry.itemId) }))
+    .filter((pair): pair is { entry: { itemId: string; quantity: number }; item: Item } =>
+      Boolean(pair.item && pair.item.type === 'loot' && pair.entry.quantity > 0)
+    );
 
   const onlineEntries = inventory
-    .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
-    .filter((pair) => pair.item && (pair.item.type === 'loot' || pair.item.type === 'material') && pair.entry.quantity > 0);
+    .map((entry) => ({ entry, item: resolveItemById(entry.itemId) }))
+    .filter((pair): pair is { entry: { itemId: string; quantity: number }; item: Item } =>
+      Boolean(pair.item && (pair.item.type === 'loot' || pair.item.type === 'material') && pair.entry.quantity > 0)
+    );
 
   const ownedCount = (id: string) => inventory.find((e) => e.itemId === id)?.quantity ?? 0;
 
@@ -126,6 +145,9 @@ export function RealWorldView({
   const bizPerks = getOwnedBusinessPerks(player);
   const unclaimedTaskCount = (player.quickTasks ?? []).filter((t) => !t.claimed).length;
 
+  const jobCategories = ['ALL', ...Array.from(new Set(JOBS.map((j) => j.category ?? 'Umum')))];
+  const visibleJobs = JOBS.filter((j) => jobCategory === 'ALL' || (j.category ?? 'Umum') === jobCategory);
+
   return (
     <div className="space-y-5">
       {/* Section Header + Next Day Primary CTA + Sub-tabs */}
@@ -133,13 +155,13 @@ export function RealWorldView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="text-[11px] font-medium text-[#f59e0b] tracking-wide">
-              Dunia Nyata · Hari ke-{player.day}
+              Dunia Nyata · Hari ke-{player.day} · {careerMeta.title}
             </p>
             <h1 className="font-['Fraunces',Georgia,serif] text-xl sm:text-2xl font-semibold text-[#f3f1ec]">
               Kehidupan Sehari-hari
             </h1>
             <p className="text-sm text-[#a8a49c]">
-              Cari penghasilan, latih keahlian nyata, kelola bank, dan tempa bekal untuk pahlawanmu.
+              Cari penghasilan, naikkan peringkat karier, latih keahlian nyata, dan tempa bekal hingga Tier 20.
             </p>
           </div>
 
@@ -197,7 +219,7 @@ export function RealWorldView({
               { id: 'DAILY', label: 'Harian & Toko' },
               { id: 'SKILLS', label: 'Keahlian & Bengkel' },
               { id: 'MARKET', label: 'Pasar & Bank' },
-              { id: 'SOCIAL', label: `Teman & Tugas (${unclaimedTaskCount})` },
+              { id: 'SOCIAL', label: `Sosial & Tugas (${unclaimedTaskCount})` },
             ] as Array<{ id: RealSubTab; label: string }>
           ).map((t) => (
             <button
@@ -220,28 +242,53 @@ export function RealWorldView({
 
       {subTab === 'DAILY' && (
         <>
+          <RealWorldExtrasSection save={save} mode="CAREER" onPromoteCareer={onPromoteCareer} />
+
           {/* Jobs */}
           <section className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
                 <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-                <span>Pekerjaan Harian</span>
+                <span>Pekerjaan Harian ({visibleJobs.length})</span>
               </h2>
-              <span className="text-xs text-[#9e9a91] tabular-nums">Energi tersisa: {player.energy}</span>
+              <span className="text-xs text-[#9e9a91] tabular-nums">
+                Energi: {player.energy} · Bonus Gaji ×{careerMeta.payMultiplier.toFixed(2)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] w-fit">
+              {jobCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setJobCategory(cat)}
+                  className={`press-scale min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    jobCategory === cat
+                      ? 'bg-[#f59e0b] text-[#0f0f14]'
+                      : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                  }`}
+                >
+                  {cat === 'ALL' ? 'Semua' : cat}
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {JOBS.map((job) => {
+              {visibleJobs.map((job) => {
                 const dayUnlocked = player.day >= job.unlockDay;
                 const reqSkillLv = job.requiredSkillLevel ?? 0;
                 const curSkillLv = job.requiredSkillId ? getSkillLevel(player, job.requiredSkillId) : 0;
                 const skillUnlocked = !job.requiredSkillId || curSkillLv >= reqSkillLv;
+                const minCareerRank = job.minCareerRank ?? 1;
+                const rankUnlocked = (player.careerRank ?? 1) >= minCareerRank;
                 const reqSkillName = job.requiredSkillId
                   ? SKILLS.find((s) => s.id === job.requiredSkillId)?.name ?? job.requiredSkillId
                   : '';
-                const isUnlocked = dayUnlocked && skillUnlocked;
+                const isUnlocked = dayUnlocked && skillUnlocked && rankUnlocked;
                 const canAffordEnergy = player.energy >= job.energyCost;
                 const enabled = isUnlocked && canAffordEnergy;
+                const effectivePay = Math.round((job.pay * careerMeta.payMultiplier) / 500) * 500;
+
                 return (
                   <div
                     key={job.id}
@@ -254,13 +301,20 @@ export function RealWorldView({
                       </div>
                       <p className="text-sm text-[#a8a49c]">{job.subtitle}</p>
                       <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-                        +{formatRupiah(job.pay)} · -{job.energyCost} Energi
+                        +{formatRupiah(effectivePay)} · -{job.energyCost} Energi
                       </p>
-                      {job.requiredSkillId && (
-                        <p className={`text-[11px] font-mono ${skillUnlocked ? 'text-[#4ade80]' : 'text-[#a78bfa]'}`}>
-                          Syarat: {reqSkillName} Lv {reqSkillLv}+
-                        </p>
-                      )}
+                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-mono">
+                        {minCareerRank > 1 && (
+                          <span className={rankUnlocked ? 'text-[#4ade80]' : 'text-[#f59e0b]'}>
+                            Karier #{minCareerRank}+
+                          </span>
+                        )}
+                        {job.requiredSkillId && (
+                          <span className={skillUnlocked ? 'text-[#4ade80]' : 'text-[#a78bfa]'}>
+                            {reqSkillName} Lv {reqSkillLv}+
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <button
@@ -271,11 +325,13 @@ export function RealWorldView({
                     >
                       {!dayUnlocked
                         ? `Buka Hari ke-${job.unlockDay}`
-                        : !skillUnlocked
-                          ? `${reqSkillName} Lv ${reqSkillLv}`
-                          : canAffordEnergy
-                            ? 'Kerjakan'
-                            : 'Energi Kurang'}
+                        : !rankUnlocked
+                          ? `Karier Peringkat ${minCareerRank}`
+                          : !skillUnlocked
+                            ? `${reqSkillName} Lv ${reqSkillLv}`
+                            : canAffordEnergy
+                              ? 'Kerjakan'
+                              : 'Energi Kurang'}
                     </button>
                   </div>
                 );
@@ -292,8 +348,12 @@ export function RealWorldView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {RECOVERY_ACTIONS.map((action) => {
-                const canAfford = player.money >= action.moneyCost;
-                const Icon = action.id === 'EAT' ? Coffee : Moon;
+                const reqLv = action.minLevel ?? 1;
+                const meetsLv = player.heroLevel >= reqLv;
+                const canAfford = meetsLv && player.money >= action.moneyCost;
+                const isRest = (action.kind ?? (action.id === 'EAT' ? 'EAT' : 'REST')) === 'REST';
+                const Icon = isRest ? Moon : Coffee;
+
                 return (
                   <div
                     key={action.id}
@@ -304,7 +364,14 @@ export function RealWorldView({
                         <Icon className="w-5 h-5" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 space-y-0.5">
-                        <h3 className="text-base font-semibold text-[#f3f1ec]">{action.name}</h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#f3f1ec]">{action.name}</h3>
+                          {reqLv > 1 && (
+                            <span className={`text-[11px] font-mono ${meetsLv ? 'text-[#4ade80]' : 'text-[#a78bfa]'}`}>
+                              Lv {reqLv}+
+                            </span>
+                          )}
+                        </div>
                         <p className="text-sm text-[#a8a49c]">{action.subtitle}</p>
                         <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
                           +{action.energyRestore} Energi · +{action.hpRestore} HP ·{' '}
@@ -321,7 +388,7 @@ export function RealWorldView({
                       onClick={() => onRecovery(action.id)}
                       className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-40 text-sm font-semibold text-[#f3f1ec] shrink-0 whitespace-nowrap"
                     >
-                      {action.id === 'EAT' ? 'Makan' : 'Istirahat'}
+                      {!meetsLv ? `Lv ${reqLv}` : isRest ? 'Istirahat' : 'Makan'}
                     </button>
                   </div>
                 );
@@ -396,14 +463,20 @@ export function RealWorldView({
           {/* Shop */}
           <section className="space-y-3">
             <div className="flex flex-col gap-2">
-              <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-                <span>Toko Perlengkapan &amp; Bekal</span>
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                  <ShoppingBag className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+                  <span>Toko Perlengkapan &amp; Bekal</span>
+                </h2>
+                <span className="text-xs font-mono text-[#a78bfa]">
+                  Tier {heroTier} ({tierMeta.name}) · Hari {player.day}
+                </span>
+              </div>
 
               <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#1a1a24] border border-white/[0.07] self-start">
                 {(
                   [
+                    { id: 'tier_stock', label: `Stok Tier ${heroTier} (Harian)` },
                     { id: 'weapon', label: 'Senjata' },
                     { id: 'armor', label: 'Zirah' },
                     { id: 'accessory', label: 'Aksesori' },
@@ -432,7 +505,7 @@ export function RealWorldView({
                 const reqLv = item.requiredLevel ?? 1;
                 const meetsLevel = player.heroLevel >= reqLv;
                 const herbDiscount =
-                  (item.type === 'potion' || item.type === 'scroll') ? bizPerks.potionScrollDiscountPct : 0;
+                  item.type === 'potion' || item.type === 'scroll' ? bizPerks.potionScrollDiscountPct : 0;
                 const displayPrice =
                   herbDiscount > 0
                     ? Math.max(1_000, Math.round((item.price * (100 - herbDiscount)) / 100 / 500) * 500)
@@ -592,11 +665,11 @@ export function RealWorldView({
             </div>
           </section>
 
-          {/* Workshop: Gear Upgrade +1..+5 & Craft Potions */}
+          {/* Workshop: Gear Upgrade +1..+15 & Craft Potions */}
           <section className="space-y-3">
             <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
               <Anvil className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-              <span>Bengkel Tempa Gear &amp; Racik Ramuan</span>
+              <span>Bengkel Tempa Gear (+1–+15) &amp; Racik Ramuan</span>
             </h2>
 
             {/* Upgrade Weapon & Armor */}
@@ -626,7 +699,7 @@ export function RealWorldView({
                           Tempa {slot === 'weapon' ? 'Senjata' : 'Zirah'}
                         </h3>
                         <span className="text-xs font-mono text-[#f59e0b]">
-                          +{tier}/{GameConfig.MAX_GEAR_UPGRADE}
+                          +{tier}/{GameConfig.MAX_GEAR_UPGRADE_EXPANDED}
                         </span>
                       </div>
                       <p className="text-sm text-[#a8a49c]">
@@ -635,20 +708,23 @@ export function RealWorldView({
                       {spec ? (
                         <>
                           <p className="text-xs text-[#a78bfa]">
-                            Manfaat: +{spec.powerGain} {slot === 'weapon' ? 'Serangan' : 'Pertahanan'} (menjadi +{spec.nextTier})
+                            Manfaat: +{formatCompactNumber(spec.powerGain)} {slot === 'weapon' ? 'Serangan' : 'Pertahanan'} (menjadi +{spec.nextTier})
                           </p>
                           <p className="text-xs text-[#cbc6bc] font-mono tabular-nums">
                             Biaya: {formatRupiah(spec.moneyCost)} · -{spec.energyCost} Energi
+                            {spec.failureRiskPct > 0 && (
+                              <span className="text-[#f87171] ml-1.5">· Risiko gagal {spec.failureRiskPct}%</span>
+                            )}
                           </p>
                           <p className="text-xs text-[#9e9a91]">
                             Bahan:{' '}
                             {spec.ingredients
-                              .map((ing) => `${ITEM_MAP[ing.itemId]?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
+                              .map((ing) => `${resolveItemById(ing.itemId)?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
                               .join(' · ')}
                           </p>
                         </>
                       ) : (
-                        <p className="text-xs text-[#f59e0b]">Sudah mencapai tingkat tempa maksimal (+5)!</p>
+                        <p className="text-xs text-[#f59e0b]">Sudah mencapai tingkat tempa maksimal (+15)!</p>
                       )}
                     </div>
 
@@ -658,7 +734,7 @@ export function RealWorldView({
                       onClick={() => onUpgradeGear(slot)}
                       className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-sm font-semibold"
                     >
-                      {!item ? 'Pasang Gear Dulu' : !spec ? 'Maksimal (+5)' : `Tempa ke +${spec.nextTier}`}
+                      {!item ? 'Pasang Gear Dulu' : !spec ? 'Maksimal (+15)' : `Tempa ke +${spec.nextTier}`}
                     </button>
                   </div>
                 );
@@ -699,7 +775,7 @@ export function RealWorldView({
                       <p className="text-xs text-[#9e9a91]">
                         Bahan:{' '}
                         {recipe.ingredients
-                          .map((ing) => `${ITEM_MAP[ing.itemId]?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
+                          .map((ing) => `${resolveItemById(ing.itemId)?.name ?? ing.itemId} (${ownedCount(ing.itemId)}/${ing.quantity})`)
                           .join(' · ')}
                       </p>
                     </div>
@@ -868,6 +944,7 @@ export function RealWorldView({
           mode="SOCIAL_TASKS"
           onChatFriend={onChatFriend}
           onClaimQuickTask={onClaimQuickTask}
+          onDonateCharity={onDonateCharity}
         />
       )}
     </div>
@@ -876,7 +953,7 @@ export function RealWorldView({
 
 function formatItemEffect(item: Item): string {
   if (item.effectPreview) return item.effectPreview;
-  if (item.type === 'weapon') return `+${item.power} Serangan`;
-  if (item.type === 'armor') return `+${item.power} Pertahanan`;
-  return `Efek +${item.power}`;
+  if (item.type === 'weapon') return `+${formatCompactNumber(item.power)} Serangan`;
+  if (item.type === 'armor') return `+${formatCompactNumber(item.power)} Pertahanan`;
+  return `Efek +${formatCompactNumber(item.power)}`;
 }

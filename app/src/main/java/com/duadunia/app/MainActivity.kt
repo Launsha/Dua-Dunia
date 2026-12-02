@@ -32,13 +32,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.duadunia.app.config.GameCatalog
+import com.duadunia.app.config.ScaleConfig
+import com.duadunia.app.engine.getPlayerMaxEnergy
+import com.duadunia.app.ui.components.DebugMenuDialog
 import com.duadunia.app.ui.components.EndingDialog
 import com.duadunia.app.ui.components.NewGameConfirmationDialog
+import com.duadunia.app.ui.components.QuickBar
 import com.duadunia.app.ui.components.RandomEventDialog
 import com.duadunia.app.ui.components.TopStatusBar
 import com.duadunia.app.ui.screens.FantasyScreen
@@ -61,6 +69,9 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsState()
             val isFantasy = uiState.activeTab == MainTab.FANTASY
             val activeAccent = if (isFantasy) DuaDuniaColors.FantasyAccent else DuaDuniaColors.RealWorldAccent
+            val maxEnergy = viewModel.engine.getPlayerMaxEnergy(uiState.player)
+            var versionTapCount by remember { mutableIntStateOf(0) }
+            var showDebugDialog by remember { mutableStateOf(false) }
 
             LaunchedEffect(uiState.feedbackMessage) {
                 if (uiState.feedbackMessage != null) {
@@ -77,6 +88,7 @@ class MainActivity : ComponentActivity() {
                         TopStatusBar(
                             day = uiState.player.day,
                             energy = uiState.player.energy,
+                            maxEnergy = maxEnergy,
                             moneyFormatted = viewModel.engine.formatRupiah(uiState.player.money),
                             moneyCompactFormatted = viewModel.engine.formatCompactRupiah(uiState.player.money),
                             accentColor = activeAccent,
@@ -171,12 +183,16 @@ class MainActivity : ComponentActivity() {
                                     onWithdrawBank = viewModel::withdrawBank,
                                     onChatFriend = viewModel::chatWithFriend,
                                     onClaimWeekend = viewModel::claimWeekendActivity,
-                                    onClaimQuickTask = viewModel::claimQuickTask
+                                    onClaimQuickTask = viewModel::claimQuickTask,
+                                    onPromoteCareer = viewModel::promoteCareer,
+                                    onDonateCharity = viewModel::donateCharity
                                 )
                                 MainTab.FANTASY -> FantasyScreen(
                                     uiState = uiState,
                                     engine = viewModel.engine,
                                     onRunQuest = viewModel::runQuest,
+                                    onAutoRunQuest = viewModel::autoRunQuest,
+                                    onFieldRest = viewModel::fieldRest,
                                     onGoToRest = { viewModel.selectTab(MainTab.REAL) },
                                     onQuickHeal = { viewModel.usePotion("pot_healing") },
                                     onExploreRegion = viewModel::exploreRegion,
@@ -196,8 +212,10 @@ class MainActivity : ComponentActivity() {
                                         viewModel.customizeHome(name, theme, fav, updateFav)
                                     },
                                     onPayHomeUpkeep = viewModel::payHomeUpkeep,
+                                    onUpgradeHomeLuxury = viewModel::upgradeHomeLuxury,
                                     onBuildBusiness = viewModel::buildBusiness,
                                     onUpgradeBusiness = viewModel::upgradeBusiness,
+                                    onUpgradeBusinessFranchise = viewModel::upgradeBusinessFranchise,
                                     onHireManager = viewModel::hireBusinessManager,
                                     onCustomizeBusiness = { bizId, name, spec ->
                                         viewModel.customizeBusiness(bizId, name, spec)
@@ -206,22 +224,45 @@ class MainActivity : ComponentActivity() {
                                     onSetActiveCompanion = viewModel::setActiveCompanion,
                                     onUseHealer = viewModel::useVillageHealer,
                                     onUseTrainer = viewModel::useVillageTrainer,
-                                    onBuyMerchantItem = viewModel::buyVillageMerchantItem
+                                    onBuyMerchantItem = viewModel::buyVillageMerchantItem,
+                                    onPerformRebirth = viewModel::performRebirth
                                 )
                                 MainTab.INVENTORY -> InventoryScreen(
                                     uiState = uiState,
                                     engine = viewModel.engine,
                                     onEquipItem = viewModel::equipItem,
                                     onUseItem = viewModel::useItem,
-                                    onSellItem = viewModel::sellItem
+                                    onSellItem = viewModel::sellItem,
+                                    onBulkSellCommons = viewModel::bulkSellCommons
                                 )
                                 MainTab.LOG -> LogScreen(
                                     uiState = uiState,
                                     engine = viewModel.engine,
+                                    versionTapCount = versionTapCount,
+                                    onVersionTap = {
+                                        val next = versionTapCount + 1
+                                        if (next >= 7) {
+                                            versionTapCount = 0
+                                            showDebugDialog = true
+                                        } else {
+                                            versionTapCount = next
+                                        }
+                                    },
                                     onRequestNewGame = viewModel::openNewGameDialog
                                 )
                             }
                         }
+
+                        QuickBar(
+                            player = uiState.player,
+                            inventory = uiState.inventory,
+                            itemsById = uiState.itemsById,
+                            engine = viewModel.engine,
+                            onUseItem = { itemId -> viewModel.useItem(itemId) },
+                            onSetSlot = viewModel::setQuickBarSlot,
+                            onToggleCollapse = viewModel::toggleQuickBarCollapsed,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
 
@@ -238,7 +279,9 @@ class MainActivity : ComponentActivity() {
                         totalDays = uiState.player.day,
                         questsWon = uiState.player.questsWon,
                         totalMoneyEarnedFormatted = viewModel.engine.formatRupiah(uiState.player.totalMoneyEarned),
+                        canRebirth = uiState.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL,
                         onPlayAgain = viewModel::confirmNewGame,
+                        onPerformRebirth = viewModel::performRebirth,
                         onContinueExploring = viewModel::dismissEndingDialog
                     )
                 }
@@ -247,6 +290,19 @@ class MainActivity : ComponentActivity() {
                     NewGameConfirmationDialog(
                         onConfirm = viewModel::confirmNewGame,
                         onDismiss = viewModel::closeNewGameDialog
+                    )
+                }
+
+                if (showDebugDialog) {
+                    DebugMenuDialog(
+                        currentLevel = uiState.player.heroLevel,
+                        currentMoney = uiState.player.money,
+                        currentEnergy = uiState.player.energy,
+                        maxEnergy = maxEnergy,
+                        onApply = { lv, mon, eng ->
+                            viewModel.applyDebugOverride(lv, mon, eng)
+                        },
+                        onDismiss = { showDebugDialog = false }
                     )
                 }
             }

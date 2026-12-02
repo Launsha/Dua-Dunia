@@ -1,12 +1,15 @@
-import { Calendar, Coins, RotateCcw, Swords, Trophy } from 'lucide-react';
-import { formatRupiah } from '../game/engine';
+import { Calendar, Coins, Crown, RotateCcw, Swords, Trophy } from 'lucide-react';
+import { formatCompactRupiah } from '../game/engine';
+import { ScaleConfig } from '../game/scaling';
 
 interface EndingModalProps {
   open: boolean;
   totalDays: number;
   questsWon: number;
   totalMoneyEarned: number;
+  canRebirth?: boolean;
   onPlayAgain: () => void;
+  onPerformRebirth?: () => void;
   onContinueExploring: () => void;
 }
 
@@ -15,7 +18,9 @@ export function EndingModal({
   totalDays,
   questsWon,
   totalMoneyEarned,
+  canRebirth = false,
   onPlayAgain,
+  onPerformRebirth,
   onContinueExploring,
 }: EndingModalProps) {
   if (!open) return null;
@@ -33,13 +38,13 @@ export function EndingModal({
             <Trophy className="w-6 h-6" aria-hidden="true" />
           </div>
           <p className="text-xs font-semibold text-[#8b5cf6] tracking-wide">
-            Tujuan Akhir Tercapai
+            Puncak Level 1000 · Takhta Keabadian
           </p>
           <h2 id="ending-title" className="font-['Fraunces',Georgia,serif] text-2xl font-semibold text-[#f3f1ec]">
-            Penjaga Dua Dunia
+            Penguasa Abadi Dua Dunia
           </h2>
           <p className="text-sm text-[#cbc6bc] leading-relaxed">
-            Raja Bayangan telah tumbang! Keseimbangan antara kehidupan sehari-hari dan alam pedang &amp; sihir kini terjaga.
+            Kaisar Kosmos telah ditumbangkan di Level 1000! Keseimbangan antara kehidupan sehari-hari dan seluruh 20 alam Pedang &amp; Sihir kini abadi.
           </p>
         </div>
 
@@ -58,27 +63,39 @@ export function EndingModal({
             <Coins className="w-4 h-4 text-[#f59e0b] mx-auto" aria-hidden="true" />
             <div className="text-xs text-[#9e9a91]">Penghasilan</div>
             <div className="text-xs font-semibold text-[#f3f1ec] leading-tight pt-0.5">
-              {formatRupiah(totalMoneyEarned)}
+              {formatCompactRupiah(totalMoneyEarned)}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <button
-            type="button"
-            onClick={onPlayAgain}
-            className="press-scale flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
-          >
-            <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>Main Lagi</span>
-          </button>
-          <button
-            type="button"
-            onClick={onContinueExploring}
-            className="press-scale flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#2e2e40] text-[#f3f1ec] text-sm font-semibold whitespace-nowrap"
-          >
-            Lanjut Jelajahi
-          </button>
+        <div className="flex flex-col gap-2.5">
+          {canRebirth && onPerformRebirth && (
+            <button
+              type="button"
+              onClick={onPerformRebirth}
+              className="press-scale min-h-[48px] px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Crown className="w-4 h-4" aria-hidden="true" />
+              <span>Reinkarnasi (+{ScaleConfig.REBIRTH_STAT_BONUS_PCT}% Stat Permanen)</span>
+            </button>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={onPlayAgain}
+              className="press-scale flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              <span>Main Lagi</span>
+            </button>
+            <button
+              type="button"
+              onClick={onContinueExploring}
+              className="press-scale flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#242433] hover:bg-[#2e2e40] text-[#f3f1ec] text-sm font-semibold whitespace-nowrap"
+            >
+              Lanjut Jelajahi
+            </button>
+          </div>
         </div>
       </div>
     </div>

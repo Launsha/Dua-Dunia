@@ -1,33 +1,61 @@
 import { useState } from 'react';
-import { Backpack, Coffee, FlaskConical, Gem, Hammer, Layers, ScrollText, Shield, Sword, Tag } from 'lucide-react';
-import { ITEM_MAP, ITEM_RARITY_META, ITEM_SETS, REGIONS } from '../game/config';
 import {
+  ArrowDownWideNarrow,
+  Backpack,
+  Coffee,
+  FlaskConical,
+  Gem,
+  Hammer,
+  Layers,
+  ScrollText,
+  Shield,
+  Sword,
+  Tag,
+  Trash2,
+} from 'lucide-react';
+import { ITEM_RARITY_META, ITEM_SETS, REGIONS } from '../game/config';
+import {
+  formatCompactNumber,
   formatRupiah,
   getEffectiveLootSellValue,
   getEquippedSetBonuses,
   getInventoryCapacity,
   getItemEquipSlot,
   isUsableItem,
+  resolveItemById,
 } from '../game/engine';
-import type { GameSaveData } from '../game/types';
+import type { GameSaveData, Item, ItemRarity } from '../game/types';
 
 interface InventoryViewProps {
   save: GameSaveData;
   onEquipItem: (itemId: string) => void;
   onUseItem: (itemId: string, targetRegionId?: string) => void;
   onSellItem: (itemId: string, sellAll: boolean) => void;
+  onBulkSellCommons: () => void;
 }
 
 type InventoryTab = 'ALL' | 'EQUIPMENT' | 'USABLE' | 'MATERIAL' | 'LOOT';
+type RarityFilter = 'ALL' | ItemRarity;
+type SortMode = 'DEFAULT' | 'POWER_DESC';
 
-export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: InventoryViewProps) {
+export function InventoryView({
+  save,
+  onEquipItem,
+  onUseItem,
+  onSellItem,
+  onBulkSellCommons,
+}: InventoryViewProps) {
   const [tab, setTab] = useState<InventoryTab>('ALL');
+  const [rarityFilter, setRarityFilter] = useState<RarityFilter>('ALL');
+  const [sortMode, setSortMode] = useState<SortMode>('DEFAULT');
   const { player, inventory } = save;
   const [fragmentRegionId, setFragmentRegionId] = useState<string>('reg_foggy_forest');
 
   const allEntries = inventory
-    .map((entry) => ({ entry, item: ITEM_MAP[entry.itemId] }))
-    .filter((pair) => pair.item && pair.entry.quantity > 0);
+    .map((entry) => ({ entry, item: resolveItemById(entry.itemId) }))
+    .filter((pair): pair is { entry: { itemId: string; quantity: number }; item: Item } =>
+      Boolean(pair.item && pair.entry.quantity > 0)
+    );
 
   const equipmentCount = allEntries.filter(({ item }) => Boolean(getItemEquipSlot(item))).length;
   const usableCount = allEntries.filter(({ item }) => isUsableItem(item)).length;
@@ -37,13 +65,32 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
   const setBonuses = getEquippedSetBonuses(player);
   const equippedIds = [player.weaponId, player.armorId, player.accessoryId].filter((id): id is string => Boolean(id));
 
-  const entries = allEntries.filter(({ item }) => {
-    if (tab === 'EQUIPMENT') return Boolean(getItemEquipSlot(item));
-    if (tab === 'USABLE') return isUsableItem(item);
-    if (tab === 'MATERIAL') return item.type === 'material';
-    if (tab === 'LOOT') return item.type === 'loot';
-    return true;
+  const commonSellableCount = allEntries.filter(
+    ({ item }) =>
+      (item.rarity ?? 'COMMON') === 'COMMON' &&
+      (item.type === 'loot' || item.type === 'weapon' || item.type === 'armor' || item.type === 'accessory') &&
+      !equippedIds.includes(item.id)
+  ).length;
+
+  const filteredEntries = allEntries.filter(({ item }) => {
+    const matchesTab =
+      tab === 'ALL'
+        ? true
+        : tab === 'EQUIPMENT'
+          ? Boolean(getItemEquipSlot(item))
+          : tab === 'USABLE'
+            ? isUsableItem(item)
+            : tab === 'MATERIAL'
+              ? item.type === 'material'
+              : item.type === 'loot';
+    const matchesRarity = rarityFilter === 'ALL' || (item.rarity ?? 'COMMON') === rarityFilter;
+    return matchesTab && matchesRarity;
   });
+
+  const entries =
+    sortMode === 'POWER_DESC'
+      ? [...filteredEntries].sort((a, b) => b.item.power - a.item.power)
+      : filteredEntries;
 
   const unlockedRegions = REGIONS.filter((r) => player.heroLevel >= r.unlockLevel);
 
@@ -59,7 +106,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
               Inventori
             </h1>
             <p className="text-sm text-[#a8a49c]">
-              Pasang perlengkapan, gunakan ramuan atau gulungan, kelola bahan bengkel, dan jual jarahan.
+              Pasang perlengkapan, serap Kristal Energi, pakai ramuan atau gulungan, dan kelola jarahan.
             </p>
           </div>
           <div className="rounded-xl bg-[#0f0f14] border border-white/[0.06] px-3 py-2 text-right font-mono shrink-0">
@@ -70,6 +117,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
           </div>
         </div>
 
+        {/* Type filter tabs */}
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0f0f14] border border-white/[0.06] w-fit">
           {(
             [
@@ -94,6 +142,51 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
             </button>
           ))}
         </div>
+
+        {/* Rarity filter, sort toggle, and bulk sell commons */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label htmlFor="rarity-filter" className="text-xs text-[#9e9a91]">
+              Kelangkaan:
+            </label>
+            <select
+              id="rarity-filter"
+              value={rarityFilter}
+              onChange={(e) => setRarityFilter(e.target.value as RarityFilter)}
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#0f0f14] border border-white/[0.08] text-xs text-[#f3f1ec]"
+            >
+              <option value="ALL">Semua Kelangkaan</option>
+              {(Object.keys(ITEM_RARITY_META) as ItemRarity[]).map((rar) => (
+                <option key={rar} value={rar}>
+                  {ITEM_RARITY_META[rar].label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setSortMode((prev) => (prev === 'DEFAULT' ? 'POWER_DESC' : 'DEFAULT'))}
+              className={`press-scale min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                sortMode === 'POWER_DESC'
+                  ? 'bg-[#8b5cf6]/20 border-[#8b5cf6] text-[#e9d5ff]'
+                  : 'bg-[#0f0f14] border-white/[0.08] text-[#cbc6bc]'
+              }`}
+            >
+              <ArrowDownWideNarrow className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{sortMode === 'POWER_DESC' ? 'Urutan: Kekuatan Tertinggi' : 'Urutkan Kekuatan'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={commonSellableCount === 0}
+            onClick={onBulkSellCommons}
+            className="press-scale min-h-[36px] px-3 py-1.5 rounded-lg bg-[#242433] hover:bg-[#ef4444] disabled:opacity-45 text-xs font-semibold text-[#f3f1ec] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Jual Massal Umum ({commonSellableCount})</span>
+          </button>
+        </div>
       </section>
 
       {/* Item Sets Progress Card */}
@@ -109,6 +202,27 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
             </span>
           )}
         </div>
+        {setBonuses.activeSets.some((s) => s.set.id.startsWith('tier_set_')) && (
+          <div className="space-y-2">
+            {setBonuses.activeSets
+              .filter((s) => s.set.id.startsWith('tier_set_'))
+              .map((active) => (
+                <div
+                  key={active.set.id}
+                  className="rounded-xl bg-[#0f0f14] border border-[#c084fc]/55 p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between font-semibold text-[#f3f1ec]">
+                    <span>{active.set.name}</span>
+                    <span className="font-mono text-[#c084fc]">{active.equippedCount}/3</span>
+                  </div>
+                  <p className="text-[#4ade80]">{active.set.twoPieceLabel}</p>
+                  <p className={active.threePieceActive ? 'text-[#c084fc]' : 'text-[#8e8a82]'}>
+                    {active.set.threePieceLabel}
+                  </p>
+                </div>
+              ))}
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           {ITEM_SETS.map((set) => {
             const count = set.pieceIds.filter((id) => equippedIds.includes(id)).length;
@@ -136,7 +250,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
           <Backpack className="w-8 h-8 text-[#8e8a82] mx-auto" aria-hidden="true" />
           <h2 className="text-base font-semibold text-[#f3f1ec]">Tas Masih Kosong</h2>
           <p className="text-sm text-[#a8a49c] max-w-sm mx-auto">
-            Belum ada barang pada kategori ini. Kunjungi toko di Dunia Nyata atau jelajahi wilayah di tab Fantasi.
+            Belum ada barang pada kategori atau filter ini. Kunjungi toko di Dunia Nyata atau jelajahi wilayah di tab Fantasi.
           </p>
         </div>
       ) : (
@@ -196,8 +310,13 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
                       <span className="text-[11px] font-semibold" style={{ color: rarity.colorHex }}>
                         {rarity.label}
                       </span>
+                      {item.tier && (
+                        <span className="text-[11px] font-mono text-[#9e9a91]">
+                          Tier {item.tier}
+                        </span>
+                      )}
                       <span className="text-xs font-mono tabular-nums text-[#cbc6bc]">
-                        ×{entry.quantity}
+                        ×{formatCompactNumber(entry.quantity)}
                       </span>
                       {reqLv > 1 && (
                         <span className="text-[11px] font-mono text-[#a78bfa]">
@@ -213,7 +332,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
                     <p className="text-sm text-[#a8a49c]">{item.description}</p>
                     <p className="text-xs text-[#9e9a91] font-mono tabular-nums">
                       {item.effectPreview ? `${item.effectPreview} · ` : ''}
-                      Nilai jual: {formatRupiah(effectiveSell)}
+                      Kekuatan {formatCompactNumber(item.power)} · Nilai jual: {formatRupiah(effectiveSell)}
                     </p>
                     {isMapFragment && (
                       <div className="pt-1 flex items-center gap-2">
@@ -255,7 +374,7 @@ export function InventoryView({ save, onEquipItem, onUseItem, onSellItem }: Inve
                       onClick={() => onUseItem(item.id, isMapFragment ? fragmentRegionId : undefined)}
                       className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-sm font-semibold whitespace-nowrap"
                     >
-                      {isMapFragment ? 'Buka Rahasia' : 'Gunakan'}
+                      {isMapFragment ? 'Buka Rahasia' : item.effectType === 'ENERGY_CRYSTAL' ? 'Serap' : 'Gunakan'}
                     </button>
                   )}
 

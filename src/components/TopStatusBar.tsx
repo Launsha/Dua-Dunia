@@ -4,6 +4,7 @@ import {
   CloudFog,
   CloudRain,
   Coins,
+  Crown,
   Flame,
   Moon,
   RotateCcw,
@@ -17,8 +18,13 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import { GameConfig } from '../game/config';
-import { formatCompactRupiah, formatRupiah, getWeatherMeta } from '../game/engine';
+import {
+  formatCompactRupiah,
+  formatRupiah,
+  getHeroTier,
+  getPlayerMaxEnergy,
+  getWeatherMeta,
+} from '../game/engine';
 import type { GameTab, PlayerState } from '../game/types';
 
 interface TopStatusBarProps {
@@ -37,9 +43,11 @@ export function TopStatusBar({
   onRequestNewGame,
 }: TopStatusBarProps) {
   const { day, energy, money } = player;
+  const maxEnergy = getPlayerMaxEnergy(player);
+  const heroTier = getHeroTier(player.heroLevel);
   const isFantasy = activeTab === 'FANTASY';
   const accentHex = isFantasy ? '#8b5cf6' : '#f59e0b';
-  const energyPct = Math.max(0, Math.min(100, Math.round((energy / GameConfig.MAX_ENERGY) * 100)));
+  const energyPct = Math.max(0, Math.min(100, Math.round((energy / Math.max(1, maxEnergy)) * 100)));
   const isLowEnergy = energy <= 20;
 
   const activeBuffs: Array<{ id: string; label: string; color: string; Icon: typeof Flame }> = [];
@@ -139,14 +147,22 @@ export function TopStatusBar({
   return (
     <header className="sticky top-0 z-30 bg-[#0f0f14] border-b border-white/[0.07]">
       <div className="max-w-6xl mx-auto px-2.5 min-[400px]:px-3 sm:px-6 h-14 flex items-center justify-between gap-1.5 min-[400px]:gap-2.5 sm:gap-4">
-        {/* Left: Day + Energy Bar */}
-        <div className="flex items-center gap-2 min-[400px]:gap-2.5 sm:gap-5 flex-1 min-w-0">
+        {/* Left: Day + Tier/Lv + Energy Bar */}
+        <div className="flex items-center gap-2 min-[400px]:gap-2.5 sm:gap-4 flex-1 min-w-0">
           <div className="flex items-center gap-1 min-[400px]:gap-1.5 shrink-0">
             <Calendar className="w-3.5 h-3.5 min-[400px]:w-4 min-[400px]:h-4 shrink-0" style={{ color: accentHex }} aria-hidden="true" />
             <span className="text-sm sm:text-base font-semibold text-[#f3f1ec] tabular-nums whitespace-nowrap">
               Hari {day}
             </span>
           </div>
+
+          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1a1a24] border border-white/[0.07] text-[11px] font-mono text-[#a78bfa] shrink-0 whitespace-nowrap">
+            {(player.rebirthCount ?? 0) > 0 && <Crown className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />}
+            <span>
+              T{heroTier} · Lv {player.heroLevel}
+              {(player.rebirthCount ?? 0) > 0 ? ` · R${player.rebirthCount}` : ''}
+            </span>
+          </span>
 
           <div className="flex items-center gap-1 min-[400px]:gap-1.5 sm:gap-2 flex-1 min-w-0 max-w-[180px]">
             <Zap
@@ -158,7 +174,7 @@ export function TopStatusBar({
               <div className="flex items-center justify-between text-[11px] font-medium leading-none mb-1 tabular-nums">
                 <span className="hidden min-[400px]:inline text-[#9e9a91] whitespace-nowrap">Energi</span>
                 <span className={`${isLowEnergy ? 'text-[#ef4444]' : 'text-[#f3f1ec]'} whitespace-nowrap`}>
-                  {energy}/{GameConfig.MAX_ENERGY}
+                  {energy}/{maxEnergy}
                 </span>
               </div>
               <div
@@ -167,7 +183,7 @@ export function TopStatusBar({
                 aria-label="Energi"
                 aria-valuenow={energy}
                 aria-valuemin={0}
-                aria-valuemax={GameConfig.MAX_ENERGY}
+                aria-valuemax={maxEnergy}
               >
                 <div
                   className="h-full rounded-full transition-[width,background-color] duration-200"
@@ -183,7 +199,7 @@ export function TopStatusBar({
           {/* Desktop inline active quest buff icons */}
           {activeBuffs.length > 0 && (
             <div className="hidden md:flex items-center gap-1.5" aria-label="Buff Misi Aktif">
-              {activeBuffs.map(({ id, label, color, Icon }) => (
+              {activeBuffs.slice(0, 3).map(({ id, label, color, Icon }) => (
                 <span
                   key={id}
                   title={`Buff 1 misi: ${label}`}
@@ -235,7 +251,7 @@ export function TopStatusBar({
         </div>
       </div>
 
-      {/* Mobile compact buff bar (only shown when buffs are active so phone header never overflows) */}
+      {/* Mobile compact buff bar */}
       {activeBuffs.length > 0 && (
         <div
           className="md:hidden border-t border-white/[0.05] px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto"

@@ -1,6 +1,7 @@
 package com.duadunia.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.GoalType
+import com.duadunia.app.config.formatCompactNumber
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.getLastDailyIncomeSummary
 import com.duadunia.app.ui.components.EmptyStateCard
@@ -60,6 +62,8 @@ private enum class LogSectionTab {
 fun LogScreen(
     uiState: GameUiState,
     engine: GameEngine,
+    versionTapCount: Int,
+    onVersionTap: () -> Unit,
     onRequestNewGame: () -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale("id", "ID")) }
@@ -149,7 +153,7 @@ fun LogScreen(
                     val progressLabel = if (activeGoal.type == GoalType.SAVE_MONEY) {
                         "${engine.formatRupiah(progress.current)} / ${engine.formatRupiah(progress.target)}"
                     } else {
-                        "${progress.current} / ${progress.target}"
+                        "${formatCompactNumber(progress.current)} / ${formatCompactNumber(progress.target)}"
                     }
 
                     Surface(
@@ -208,8 +212,8 @@ fun LogScreen(
                 } else {
                     EmptyStateCard(
                         icon = Icons.Default.EmojiEvents,
-                        title = "Semua Tujuan Selesai!",
-                        message = "Kamu telah menaklukkan seluruh rantai tujuan Dua Dunia dan mengalahkan Raja Bayangan."
+                        title = "Semua Tujuan Utama Selesai!",
+                        message = "Kamu telah menaklukkan seluruh rantai tujuan Dua Dunia hingga Kaisar Kosmos di Level 1000."
                     )
                 }
             }
@@ -425,7 +429,7 @@ fun LogScreen(
                                 color = DuaDuniaColors.TextSecondary
                             )
                             Text(
-                                text = "+${battle.xpGained} XP • -${battle.damageTaken} HP • Jarahan: ${battle.lootSummary}",
+                                text = "+${formatCompactNumber(battle.xpGained)} XP • -${formatCompactNumber(battle.damageTaken)} HP • Jarahan: ${battle.lootSummary}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DuaDuniaColors.RealWorldAccent
                             )
@@ -479,6 +483,23 @@ fun LogScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onVersionTap() }
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                val hint = if (versionTapCount in 3..6) " · (${7 - versionTapCount}× lagi)" else ""
+                Text(
+                    text = "Versi 6.0.0 · Dua Dunia (Level 1–1000)$hint",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DuaDuniaColors.TextSecondary
+                )
             }
         }
 

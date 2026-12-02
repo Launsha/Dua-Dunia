@@ -21,6 +21,7 @@ import {
   ITEMS,
   JOBS,
   QUESTS,
+  QUEST_MAP,
   RANDOM_EVENT_MAP,
   RANDOM_EVENTS,
   REAL_ACTIVITIES,
@@ -36,11 +37,13 @@ import {
   getActiveCompanion,
   getBusinessDailyFinance,
   getBusinessDef,
+  getBusinessFranchiseCost,
   getBusinessUpgradeCost,
   getEffectiveBankInterestCap,
   getEquippedSetBonuses,
   getHomeBonuses,
   getHomeComfortScore,
+  getHomeLuxuryCost,
   getHomeTierDef,
   getInventoryCapacity,
   getOwnedBusinessPerks,
@@ -50,7 +53,35 @@ import {
   getTrainerBoostCost,
   getVillageMerchantStock,
   getWeatherMeta,
+  resolveItemById,
 } from './fantasyLife';
+import {
+  ENERGY_CRYSTAL_ITEMS,
+  ScaleConfig,
+  TIER_METAS,
+  createProceduralGearId,
+  formatCompactNumber,
+  formatCompactRupiahScaled,
+  formatRupiahScaled,
+  generateRegionDailyQuests,
+  getCareerRankMeta,
+  getCrystalActivationCost,
+  getCrystalMaxEnergyGain,
+  getEconomyScaleMultiplier,
+  getEnergyConsumableDailySurchargeFactor,
+  getEnergyCrystalItem,
+  getEnergyCrystalPrice,
+  getHeroBaseAttackAtLevel,
+  getHeroBaseDefenseAtLevel,
+  getHeroBaseMaxHpAtLevel,
+  getHeroTier,
+  getMaxEnergyBreakdown,
+  getScaledXpToNextLevel,
+  getTierMeta,
+  getTierShopStock,
+  resolveDynamicItem,
+  resolveDynamicQuest,
+} from './scaling';
 import type {
   ActionResult,
   BattleReport,
@@ -78,24 +109,50 @@ import type {
 } from './types';
 
 export {
+  ENERGY_CRYSTAL_ITEMS,
+  ScaleConfig,
+  TIER_METAS,
+  createProceduralGearId,
+  formatCompactNumber,
   generateQuickTasks,
+  generateRegionDailyQuests,
   getActiveCompanion,
   getBusinessDailyFinance,
   getBusinessDef,
+  getBusinessFranchiseCost,
   getBusinessUpgradeCost,
+  getCareerRankMeta,
+  getCrystalActivationCost,
+  getCrystalMaxEnergyGain,
+  getEconomyScaleMultiplier,
   getEffectiveBankInterestCap,
+  getEnergyConsumableDailySurchargeFactor,
+  getEnergyCrystalItem,
+  getEnergyCrystalPrice,
   getEquippedSetBonuses,
+  getHeroBaseAttackAtLevel,
+  getHeroBaseDefenseAtLevel,
+  getHeroBaseMaxHpAtLevel,
+  getHeroTier,
   getHomeBonuses,
   getHomeComfortScore,
+  getHomeLuxuryCost,
   getHomeTierDef,
   getInventoryCapacity,
+  getMaxEnergyBreakdown,
   getOwnedBusinessPerks,
   getQuestAccessStatus,
   getRoomUpgradeCost,
+  getScaledXpToNextLevel,
   getSkillMilestoneBonuses,
+  getTierMeta,
+  getTierShopStock,
   getTrainerBoostCost,
   getVillageMerchantStock,
   getWeatherMeta,
+  resolveDynamicItem,
+  resolveDynamicQuest,
+  resolveItemById,
 };
 
 export type RandomFn = () => number;
@@ -117,27 +174,30 @@ export interface GearUpgradeSpec {
   slot: 'weapon' | 'armor';
   currentTier: number;
   nextTier: number;
+  maxTier: number;
   moneyCost: number;
   energyCost: number;
+  failureRiskPct: number;
   ingredients: Array<{ itemId: string; quantity: number }>;
   powerGain: number;
 }
 
 export function formatRupiah(amount: number): string {
-  return `Rp ${Math.max(0, Math.round(amount)).toLocaleString('id-ID')}`;
+  return formatRupiahScaled(amount);
 }
 
 export function formatCompactRupiah(amount: number): string {
-  const safe = Math.max(0, Math.round(amount));
-  if (safe >= 1_000_000) {
-    const whole = Math.floor(safe / 1_000_000);
-    const tenth = Math.floor((safe % 1_000_000) / 100_000);
-    return tenth === 0 ? `Rp ${whole}jt` : `Rp ${whole},${tenth}jt`;
-  }
-  if (safe >= 1_000) {
-    return `Rp ${Math.floor(safe / 1_000)}rb`;
-  }
-  return `Rp ${safe}`;
+  return formatCompactRupiahScaled(amount);
+}
+
+export function resolveQuestById(questId: string, player: PlayerState): QuestDefinition | null {
+  return QUEST_MAP[questId] ?? resolveDynamicQuest(questId, REGIONS, player.day, player.rebirthCount ?? 0);
+}
+
+export function getPlayerMaxEnergy(player: PlayerState): number {
+  const home = getHomeBonuses(player);
+  const bedroomLv = player.home?.rooms?.bedroom ?? 0;
+  return getMaxEnergyBreakdown(player, bedroomLv, home.comfortBonusPct, home.active).total;
 }
 
 export function getSkillXpToNextLevel(level: number): number {
@@ -171,15 +231,15 @@ export function getBestiaryBonuses(player: PlayerState): {
 }
 
 export function getEquippedWeapon(player: PlayerState): Item | null {
-  return player.weaponId ? ITEM_MAP[player.weaponId] ?? null : null;
+  return player.weaponId ? resolveItemById(player.weaponId) : null;
 }
 
 export function getEquippedArmor(player: PlayerState): Item | null {
-  return player.armorId ? ITEM_MAP[player.armorId] ?? null : null;
+  return player.armorId ? resolveItemById(player.armorId) : null;
 }
 
 export function getEquippedAccessory(player: PlayerState): Item | null {
-  return player.accessoryId ? ITEM_MAP[player.accessoryId] ?? null : null;
+  return player.accessoryId ? resolveItemById(player.accessoryId) : null;
 }
 
 export function getAccessoryLuckBonus(player: PlayerState): number {
@@ -216,8 +276,8 @@ export function getNegotiationBonusPct(player: PlayerState): number {
   return Math.round((level - 1) * GameConfig.NEGOTIATION_BONUS_PER_LEVEL * 100) + extraLv15;
 }
 
-export function getMaxHp(heroLevel: number, accessoryHpBonus: number = 0): number {
-  return GameConfig.BASE_MAX_HP + (heroLevel - 1) * GameConfig.HP_PER_LEVEL + accessoryHpBonus;
+export function getMaxHp(heroLevel: number, accessoryHpBonus: number = 0, rebirthCount: number = 0): number {
+  return getHeroBaseMaxHpAtLevel(heroLevel, rebirthCount) + accessoryHpBonus;
 }
 
 export function getPlayerMaxHp(player: PlayerState): number {
@@ -225,11 +285,17 @@ export function getPlayerMaxHp(player: PlayerState): number {
   const skillPerkHp = getSkillMilestoneBonuses(player).fitnessHpBonus;
   const bestiaryBonus = getBestiaryBonuses(player).maxHpBonus;
   const setHpBonus = getEquippedSetBonuses(player).maxHp;
-  return getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player)) + fitnessBonus + skillPerkHp + bestiaryBonus + setHpBonus;
+  return (
+    getMaxHp(player.heroLevel, getAccessoryMaxHpBonus(player), player.rebirthCount ?? 0) +
+    fitnessBonus +
+    skillPerkHp +
+    bestiaryBonus +
+    setHpBonus
+  );
 }
 
 export function getXpToNextLevel(heroLevel: number): number {
-  return heroLevel * GameConfig.XP_PER_LEVEL_MULTIPLIER;
+  return getScaledXpToNextLevel(heroLevel);
 }
 
 export function getHeroPower(player: PlayerState): number {
@@ -326,41 +392,59 @@ export function getItemEquipSlot(item: Item): EquipSlot | null {
 }
 
 export function isUsableItem(item: Item): boolean {
-  return item.type === 'potion' || item.type === 'scroll' || item.type === 'food';
+  return (
+    item.type === 'potion' ||
+    item.type === 'scroll' ||
+    item.type === 'food' ||
+    item.effectType === 'ENERGY_CRYSTAL'
+  );
 }
 
 export function getGearUpgradeSpec(player: PlayerState, slot: 'weapon' | 'armor'): GearUpgradeSpec | null {
   const currentTier = slot === 'weapon' ? (player.weaponUpgrade ?? 0) : (player.armorUpgrade ?? 0);
-  if (currentTier >= GameConfig.MAX_GEAR_UPGRADE) return null;
+  const maxTier = GameConfig.MAX_GEAR_UPGRADE_EXPANDED;
+  if (currentTier >= maxTier) return null;
   const nextTier = currentTier + 1;
   const craftingLv = getSkillLevel(player, 'crafting');
+  const heroTier = getHeroTier(player.heroLevel);
+
   const ingredients: Array<{ itemId: string; quantity: number }> =
     slot === 'weapon'
-      ? [{ itemId: 'mat_ancient_ore', quantity: nextTier >= 3 ? 2 : 1 }]
-      : [{ itemId: 'mat_beast_hide', quantity: nextTier >= 3 ? 2 : 1 }];
+      ? [{ itemId: 'mat_ancient_ore', quantity: nextTier >= 3 ? Math.min(5, Math.ceil(nextTier / 2)) : 1 }]
+      : [{ itemId: 'mat_beast_hide', quantity: nextTier >= 3 ? Math.min(5, Math.ceil(nextTier / 2)) : 1 }];
 
   if (nextTier >= 3) {
-    ingredients.push({ itemId: 'mat_rune_shard', quantity: 1 });
+    ingredients.push({ itemId: 'mat_rune_shard', quantity: nextTier >= 8 ? 2 : 1 });
   }
   if (nextTier >= 4) {
-    ingredients.push({ itemId: 'mat_shadow_dust', quantity: 1 });
+    ingredients.push({ itemId: 'mat_shadow_dust', quantity: nextTier >= 10 ? 2 : 1 });
+  }
+  if (nextTier >= 11 && heroTier >= 9) {
+    ingredients.push({ itemId: `mat_tier_${Math.min(20, heroTier)}`, quantity: 1 });
   }
 
-  const baseMoneyCost = nextTier * 20_000;
+  const baseMoneyCost =
+    nextTier <= 5
+      ? nextTier * 20_000
+      : Math.round((20_000 * nextTier * Math.pow(1.45, nextTier - 5)) / 500) * 500;
   const craftDiscount = getSkillMilestoneBonuses(player).craftingCostDiscountPct;
   const smithDiscount = (player.friends?.smith ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 15 : 0;
   const bizDiscount = getOwnedBusinessPerks(player).gearUpgradeDiscountPct;
   const totalDiscountPct = Math.min(50, craftDiscount + smithDiscount + bizDiscount);
   const finalMoneyCost = Math.max(4_000, Math.round((baseMoneyCost * (100 - totalDiscountPct)) / 100 / 500) * 500);
+  const failureRiskPct = nextTier <= 5 ? 0 : Math.min(60, (nextTier - 5) * 6);
+  const tierPowerBoost = nextTier >= 6 ? (nextTier - 5) * Math.max(2, heroTier) : 0;
 
   return {
     slot,
     currentTier,
     nextTier,
+    maxTier,
     moneyCost: finalMoneyCost,
     energyCost: 12 + nextTier * 2,
+    failureRiskPct,
     ingredients,
-    powerGain: getGearUpgradePowerPerTier(craftingLv),
+    powerGain: getGearUpgradePowerPerTier(craftingLv) + tierPowerBoost,
   };
 }
 
@@ -484,7 +568,7 @@ export function getGoalProgress(
         Boolean(player.weaponId) ||
         inventory.some((entry) => {
           if (entry.quantity <= 0) return false;
-          const item = ITEM_MAP[entry.itemId];
+          const item = resolveItemById(entry.itemId);
           return item ? getItemEquipSlot(item) === 'weapon' : false;
         });
       current = hasWeapon ? 1 : 0;
@@ -504,6 +588,9 @@ export function getGoalProgress(
       break;
     case 'DEFEAT_BOSS':
       current = player.lastBossClearedTier >= 1 ? 1 : 0;
+      break;
+    case 'DEFEAT_FINAL_BOSS':
+      current = player.regionBossCleared?.['reg_tier_20'] || player.lastBossClearedTier >= 20 ? 1 : 0;
       break;
   }
   return {
@@ -548,6 +635,8 @@ export function createInitialSaveData(now: number = Date.now()): GameSaveData {
       ownedCompanionIds: [],
       completedQuestIds: {},
       dailyQuestsCompletedIds: [],
+      energyCrystalsUsed: {},
+      quickBarSlots: [...INITIAL_PLAYER.quickBarSlots],
     },
     inventory: [{ itemId: 'pot_healing', quantity: 1 }],
     logs: [
@@ -581,6 +670,10 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
     player: {
       ...base.player,
       ...parsedPlayer,
+      money: Number(parsedPlayer.money ?? base.player.money) || 0,
+      xp: Number(parsedPlayer.xp ?? base.player.xp) || 0,
+      totalMoneyEarned: Number(parsedPlayer.totalMoneyEarned ?? base.player.totalMoneyEarned) || 0,
+      bankBalance: Number(parsedPlayer.bankBalance ?? base.player.bankBalance) || 0,
       skills: {
         fitness: { ...INITIAL_SKILLS.fitness, ...(parsedPlayer.skills?.fitness ?? {}) },
         cooking: { ...INITIAL_SKILLS.cooking, ...(parsedPlayer.skills?.cooking ?? {}) },
@@ -625,6 +718,24 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
         parsedPlayer.dailyQuestsCompletedDay === day && Array.isArray(parsedPlayer.dailyQuestsCompletedIds)
           ? parsedPlayer.dailyQuestsCompletedIds
           : [],
+      careerRank: parsedPlayer.careerRank ?? 1,
+      daysWorkedTotal: parsedPlayer.daysWorkedTotal ?? 0,
+      charityDonatedTotal: Number(parsedPlayer.charityDonatedTotal ?? 0) || 0,
+      charityRepBonusPct: parsedPlayer.charityRepBonusPct ?? 0,
+      rebirthCount: parsedPlayer.rebirthCount ?? 0,
+      rebirthTitle: parsedPlayer.rebirthTitle ?? null,
+      homeLuxuryLevel: parsedPlayer.homeLuxuryLevel ?? 0,
+      businessFranchiseLevel: parsedPlayer.businessFranchiseLevel ?? 0,
+      energyCrystalsUsed: { ...(parsedPlayer.energyCrystalsUsed ?? {}) },
+      totalEnergyCrystalsUsed: parsedPlayer.totalEnergyCrystalsUsed ?? 0,
+      permanentCrystalMaxEnergy: parsedPlayer.permanentCrystalMaxEnergy ?? 0,
+      dailyEnergyConsumablesUsed: parsedPlayer.dailyEnergyConsumablesUsed ?? 0,
+      dailyFieldRestUsed: parsedPlayer.dailyFieldRestUsed ?? 0,
+      quickBarSlots:
+        Array.isArray(parsedPlayer.quickBarSlots) && parsedPlayer.quickBarSlots.length === 4
+          ? parsedPlayer.quickBarSlots
+          : [...base.player.quickBarSlots],
+      quickBarCollapsed: Boolean(parsedPlayer.quickBarCollapsed),
     },
     inventory: Array.isArray(parsed.inventory) ? parsed.inventory : base.inventory,
     logs: Array.isArray(parsed.logs) ? parsed.logs : base.logs,
@@ -785,23 +896,31 @@ function applyXpAndLevelUp(
   player: PlayerState,
   xpGained: number
 ): { player: PlayerState; leveledUp: boolean; unlockToasts: string[] } {
-  let nextLevel = player.heroLevel;
+  let nextLevel = Math.min(ScaleConfig.MAX_HERO_LEVEL, player.heroLevel);
   let nextXp = player.xp + xpGained;
   let nextAttack = player.attack;
   let nextDefense = player.defense;
   let nextHp = player.hp;
   let leveledUp = false;
   const unlockToasts: string[] = [];
+  const rebirthMult = 1 + (player.rebirthCount ?? 0) * (ScaleConfig.REBIRTH_STAT_BONUS_PCT / 100);
 
-  while (nextXp >= getXpToNextLevel(nextLevel)) {
+  while (nextLevel < ScaleConfig.MAX_HERO_LEVEL && nextXp >= getXpToNextLevel(nextLevel)) {
     nextXp -= getXpToNextLevel(nextLevel);
     const prevLevel = nextLevel;
     nextLevel += 1;
-    nextAttack += GameConfig.ATTACK_PER_LEVEL;
-    nextDefense += GameConfig.DEFENSE_PER_LEVEL;
+    nextAttack += Math.round(GameConfig.ATTACK_PER_LEVEL * rebirthMult);
+    nextDefense += Math.round(GameConfig.DEFENSE_PER_LEVEL * rebirthMult);
     const tempPlayer = { ...player, heroLevel: nextLevel };
     nextHp = getPlayerMaxHp(tempPlayer);
     leveledUp = true;
+
+    const prevTier = getHeroTier(prevLevel);
+    const newTier = getHeroTier(nextLevel);
+    if (newTier > prevTier) {
+      const meta = getTierMeta(newTier);
+      unlockToasts.push(`Tier ${newTier} Terbuka: ${meta.name} (Wilayah ${meta.regionTheme})!`);
+    }
 
     if (prevLevel < 2 && nextLevel >= 2) {
       unlockToasts.push('Terbuka: Misi baru "Perkemahan Perampok Goblin" (Level 2)!');
@@ -836,6 +955,12 @@ function applyXpAndLevelUp(
     if (prevLevel < 16 && nextLevel >= 16) {
       unlockToasts.push('Terbuka: Wilayah Puncak "Kepulauan Langit" (Level 16)!');
     }
+    if (prevLevel < ScaleConfig.MAX_HERO_LEVEL && nextLevel >= ScaleConfig.MAX_HERO_LEVEL) {
+      unlockToasts.push('Level Maksimal 1000 Tercapai! Tantang "Kaisar Kosmos" untuk Reinkarnasi!');
+    }
+  }
+  if (nextLevel >= ScaleConfig.MAX_HERO_LEVEL) {
+    nextXp = Math.min(nextXp, getXpToNextLevel(ScaleConfig.MAX_HERO_LEVEL));
   }
 
   const finalPlayer: PlayerState = {
@@ -872,9 +997,10 @@ function applyDailyActionStreak(
   let nextCosmetic = player.streakCosmeticUnlocked;
   let nextLogs = logs;
   const unlockToasts: string[] = [];
+  const maxEnergy = getPlayerMaxEnergy(player);
 
   if (nextStreak >= GameConfig.STREAK_THRESHOLD_DAYS) {
-    nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextEnergy + GameConfig.STREAK_ENERGY_BONUS);
+    nextEnergy = Math.min(maxEnergy, nextEnergy + GameConfig.STREAK_ENERGY_BONUS);
     if (!nextCosmetic) {
       nextCosmetic = true;
       const msg = `Runtun ${GameConfig.STREAK_THRESHOLD_DAYS} Hari tercapai! Gelar kosmetik "${GameConfig.STREAK_COSMETIC_TITLE}" terbuka & bonus +${GameConfig.STREAK_ENERGY_BONUS} Energi harian aktif.`;
@@ -932,7 +1058,7 @@ function evaluateGoalsAndEnding(
     if (goal.reward.itemId) {
       const qty = goal.reward.itemQty ?? 1;
       nextInventory = addInventoryItem(nextInventory, goal.reward.itemId, qty);
-      const rewardItem = ITEM_MAP[goal.reward.itemId];
+      const rewardItem = resolveItemById(goal.reward.itemId);
       if (rewardItem) {
         const slot = getItemEquipSlot(rewardItem);
         if (slot === 'weapon' && !nextPlayer.weaponId) {
@@ -1013,6 +1139,13 @@ export const GameEngine = {
         message: `Pekerjaan ${job.name} baru terbuka di Hari ke-${job.unlockDay}.`,
       };
     }
+    if (job.minCareerRank && (state.player.careerRank ?? 1) < job.minCareerRank) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh Peringkat Karier ${job.minCareerRank} untuk bekerja sebagai ${job.name}.`,
+      };
+    }
     if (job.requiredSkillId && job.requiredSkillLevel) {
       const curLv = getSkillLevel(state.player, job.requiredSkillId);
       if (curLv < job.requiredSkillLevel) {
@@ -1032,15 +1165,19 @@ export const GameEngine = {
       };
     }
 
+    const careerMeta = getCareerRankMeta(state.player.careerRank ?? 1);
+    const actualPay = Math.round(job.pay * careerMeta.payMultiplier);
+
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - job.energyCost),
-      money: state.player.money + job.pay,
-      totalMoneyEarned: state.player.totalMoneyEarned + job.pay,
+      money: state.player.money + actualPay,
+      totalMoneyEarned: state.player.totalMoneyEarned + actualPay,
+      daysWorkedTotal: (state.player.daysWorkedTotal ?? 0) + 1,
     };
     nextPlayer = incrementQuickTask(nextPlayer, 'WORK_JOB');
 
-    const msg = `Menyelesaikan ${job.name}: +${formatRupiah(job.pay)} (-${job.energyCost} Energi).`;
+    const msg = `Menyelesaikan ${job.name}: +${formatRupiah(actualPay)} (-${job.energyCost} Energi).`;
     let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
 
     const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
@@ -1064,10 +1201,17 @@ export const GameEngine = {
     };
   },
 
-  performRecovery(state: GameSaveData, actionId: 'EAT' | 'REST', now: number = Date.now()): ActionResult {
+  performRecovery(state: GameSaveData, actionId: string, now: number = Date.now()): ActionResult {
     const action = RECOVERY_ACTIONS.find((item) => item.id === actionId);
     if (!action) {
       return { state, ok: false, message: 'Aksi pemulihan tidak ditemukan.' };
+    }
+    if (action.minLevel && state.player.heroLevel < action.minLevel) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh Pahlawan Level ${action.minLevel} untuk ${action.name}.`,
+      };
     }
     if (state.player.money < action.moneyCost) {
       return {
@@ -1079,15 +1223,17 @@ export const GameEngine = {
 
     const homeBonus = getHomeBonuses(state.player);
     const bizPerks = getOwnedBusinessPerks(state.player);
-    const extraEnergy = actionId === 'REST' ? homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy : 0;
-    const extraHp = actionId === 'REST' ? homeBonus.bedroomHpBonus + bizPerks.restExtraHp : 0;
+    const isRest = action.id === 'REST' || action.kind === 'REST';
+    const extraEnergy = isRest ? homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy : 0;
+    const extraHp = isRest ? homeBonus.bedroomHpBonus + bizPerks.restExtraHp : 0;
 
     const maxHp = getPlayerMaxHp(state.player);
-    const nextEnergy = Math.min(GameConfig.MAX_ENERGY, state.player.energy + action.energyRestore + extraEnergy);
+    const maxEnergy = getPlayerMaxEnergy(state.player);
+    const nextEnergy = Math.min(maxEnergy, state.player.energy + action.energyRestore + extraEnergy);
     const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore + extraHp);
     const energyGain = nextEnergy - state.player.energy;
     const hpGain = nextHp - state.player.hp;
-    const clearedRest = actionId === 'REST' || nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest;
+    const clearedRest = isRest || nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest;
 
     let nextPlayer: PlayerState = {
       ...state.player,
@@ -1249,7 +1395,7 @@ export const GameEngine = {
     }
     for (const ing of recipe.ingredients) {
       if (getItemQuantity(state.inventory, ing.itemId) < ing.quantity) {
-        const ingName = ITEM_MAP[ing.itemId]?.name ?? ing.itemId;
+        const ingName = resolveItemById(ing.itemId)?.name ?? ing.itemId;
         return {
           state,
           ok: false,
@@ -1276,7 +1422,7 @@ export const GameEngine = {
     const skillRes = applySkillXp(nextPlayer, 'crafting', recipe.skillXpReward);
     nextPlayer = skillRes.player;
 
-    const craftedName = ITEM_MAP[recipe.resultItemId]?.name ?? recipe.resultItemId;
+    const craftedName = resolveItemById(recipe.resultItemId)?.name ?? recipe.resultItemId;
     const msg =
       bonusYield > 0
         ? `Bengkel: Berhasil meracik ${totalYield}× ${craftedName} (termasuk +1 bonus Kerajinan Lv ${craftingLv})!`
@@ -1312,7 +1458,12 @@ export const GameEngine = {
     };
   },
 
-  upgradeGear(state: GameSaveData, slot: 'weapon' | 'armor', now: number = Date.now()): ActionResult {
+  upgradeGear(
+    state: GameSaveData,
+    slot: 'weapon' | 'armor',
+    now: number = Date.now(),
+    rng: RandomFn = Math.random
+  ): ActionResult {
     const equippedId = slot === 'weapon' ? state.player.weaponId : state.player.armorId;
     if (!equippedId) {
       return {
@@ -1323,7 +1474,11 @@ export const GameEngine = {
     }
     const spec = getGearUpgradeSpec(state.player, slot);
     if (!spec) {
-      return { state, ok: false, message: 'Perlengkapan ini sudah mencapai tingkat tempa maksimal (+5).' };
+      return {
+        state,
+        ok: false,
+        message: `Perlengkapan ini sudah mencapai tingkat tempa maksimal (+${GameConfig.MAX_GEAR_UPGRADE_EXPANDED}).`,
+      };
     }
     if (state.player.energy < spec.energyCost) {
       return { state, ok: false, message: `Energi tidak cukup! Butuh ${spec.energyCost} energi.` };
@@ -1333,7 +1488,7 @@ export const GameEngine = {
     }
     for (const ing of spec.ingredients) {
       if (getItemQuantity(state.inventory, ing.itemId) < ing.quantity) {
-        const ingName = ITEM_MAP[ing.itemId]?.name ?? ing.itemId;
+        const ingName = resolveItemById(ing.itemId)?.name ?? ing.itemId;
         return {
           state,
           ok: false,
@@ -1347,19 +1502,24 @@ export const GameEngine = {
       nextInventory = addInventoryItem(nextInventory, ing.itemId, -ing.quantity);
     }
 
+    const failedRoll = spec.failureRiskPct > 0 && rng() * 100 < spec.failureRiskPct;
+    const resultTier = failedRoll ? spec.currentTier : spec.nextTier;
+
     let nextPlayer: PlayerState = {
       ...state.player,
       energy: Math.max(0, state.player.energy - spec.energyCost),
       money: state.player.money - spec.moneyCost,
-      weaponUpgrade: slot === 'weapon' ? spec.nextTier : state.player.weaponUpgrade,
-      armorUpgrade: slot === 'armor' ? spec.nextTier : state.player.armorUpgrade,
+      weaponUpgrade: slot === 'weapon' ? resultTier : state.player.weaponUpgrade,
+      armorUpgrade: slot === 'armor' ? resultTier : state.player.armorUpgrade,
     };
 
-    const skillRes = applySkillXp(nextPlayer, 'crafting', 22);
+    const skillRes = applySkillXp(nextPlayer, 'crafting', failedRoll ? 12 : 22);
     nextPlayer = skillRes.player;
 
-    const itemName = ITEM_MAP[equippedId]?.name ?? equippedId;
-    const msg = `Tempa berhasil! ${itemName} kini +${spec.nextTier} (+${spec.powerGain} kekuatan tambahan).`;
+    const itemName = resolveItemById(equippedId)?.name ?? equippedId;
+    const msg = failedRoll
+      ? `Tempa gagal pada +${spec.nextTier} (risiko ${spec.failureRiskPct}%): ${itemName} tetap di +${spec.currentTier}.`
+      : `Tempa berhasil! ${itemName} kini +${spec.nextTier} (+${spec.powerGain} kekuatan tambahan).`;
     let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
     const unlockToasts: string[] = [];
     if (skillRes.leveledUp) {
@@ -1395,8 +1555,9 @@ export const GameEngine = {
     const nextDay = prevDay + 1;
     const homeBonus = getHomeBonuses(state.player);
     const maxHp = getPlayerMaxHp(state.player);
+    const maxEnergy = getPlayerMaxEnergy(state.player);
     const nextEnergy = Math.min(
-      GameConfig.MAX_ENERGY,
+      maxEnergy,
       state.player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE + homeBonus.bedroomEnergyBonus
     );
     const nextHp = Math.min(
@@ -1419,13 +1580,14 @@ export const GameEngine = {
       placedFurnitureIds: [...(state.player.home?.placedFurnitureIds ?? [])],
     };
 
-    // 1. Process Businesses Passive Income & Upkeep
+    // 1. Process Businesses Passive Income & Upkeep (Franchise-scaled & capped at 25M/day)
     let grossBusinessIncome = 0;
     let businessUpkeep = 0;
+    const franchiseLv = state.player.businessFranchiseLevel ?? 0;
     const businessBreakdown: DailyIncomeSummary['businessBreakdown'] = [];
     for (const biz of state.player.businesses ?? []) {
       const def = getBusinessDef(biz.id);
-      const finance = getBusinessDailyFinance(biz);
+      const finance = getBusinessDailyFinance(biz, franchiseLv);
       grossBusinessIncome += finance.gross;
       businessUpkeep += finance.upkeep;
       businessBreakdown.push({
@@ -1436,7 +1598,8 @@ export const GameEngine = {
         net: finance.net,
       });
     }
-    const netBusinessIncome = grossBusinessIncome - businessUpkeep;
+    const rawNetBusiness = grossBusinessIncome - businessUpkeep;
+    const netBusinessIncome = Math.min(GameConfig.DAILY_PASSIVE_INCOME_CAP, rawNetBusiness);
     nextMoney = Math.max(0, nextMoney + netBusinessIncome);
     if (netBusinessIncome > 0) {
       totalEarned += netBusinessIncome;
@@ -1489,7 +1652,7 @@ export const GameEngine = {
           }
         : null;
 
-    const baseMsg = `Memasuki Hari ke-${nextDay}. Energi pulih menjadi ${nextEnergy}/100.`;
+    const baseMsg = `Memasuki Hari ke-${nextDay}. Energi pulih menjadi ${nextEnergy}/${maxEnergy}.`;
     nextLogs = appendLog(nextLogs, 'REAL', baseMsg, nextDay, now);
 
     if (summary) {
@@ -1543,6 +1706,8 @@ export const GameEngine = {
       quickTasks: generateQuickTasks(nextDay),
       dailyQuestsCompletedDay: nextDay,
       dailyQuestsCompletedIds: [],
+      dailyEnergyConsumablesUsed: 0,
+      dailyFieldRestUsed: 0,
       weather: nextWeather,
     };
 
@@ -1565,7 +1730,7 @@ export const GameEngine = {
   },
 
   buyItem(state: GameSaveData, itemId: string, now: number = Date.now(), customPrice?: number): ActionResult {
-    const item = ITEM_MAP[itemId];
+    const item = resolveItemById(itemId);
     if (!item || item.type === 'loot' || item.type === 'material' || item.price <= 0) {
       return { state, ok: false, message: 'Barang tidak tersedia di toko.' };
     }
@@ -1586,7 +1751,9 @@ export const GameEngine = {
     }
 
     let computedPrice = item.price;
-    if (customPrice == null && (item.type === 'potion' || item.type === 'scroll')) {
+    if (item.effectType === 'ENERGY_CRYSTAL' && item.crystalTier) {
+      computedPrice = getEnergyCrystalPrice(item.crystalTier, state.player.totalEnergyCrystalsUsed ?? 0);
+    } else if (customPrice == null && (item.type === 'potion' || item.type === 'scroll')) {
       const herbDiscount = getOwnedBusinessPerks(state.player).potionScrollDiscountPct;
       if (herbDiscount > 0) {
         computedPrice = Math.max(1_000, Math.round((item.price * (100 - herbDiscount)) / 100 / 500) * 500);
@@ -1674,7 +1841,7 @@ export const GameEngine = {
   },
 
   equipItem(state: GameSaveData, itemId: string, now: number = Date.now()): ActionResult {
-    const item = ITEM_MAP[itemId];
+    const item = resolveItemById(itemId);
     const slot = item ? getItemEquipSlot(item) : null;
     if (!item || !slot) {
       return { state, ok: false, message: 'Item ini tidak dapat dipakai sebagai perlengkapan.' };
@@ -1730,7 +1897,7 @@ export const GameEngine = {
   },
 
   useItem(state: GameSaveData, itemId: string, now: number = Date.now(), targetRegionId?: string): ActionResult {
-    const item = ITEM_MAP[itemId];
+    const item = resolveItemById(itemId);
     if (!item || !isUsableItem(item)) {
       return { state, ok: false, message: 'Item ini tidak dapat digunakan.' };
     }
@@ -1745,12 +1912,72 @@ export const GameEngine = {
       return GameEngine.useMapFragment(state, regionId, now);
     }
 
-    const nextInventory = addInventoryItem(state.inventory, itemId, -1);
     const maxHp = getPlayerMaxHp(state.player);
+    const maxEnergy = getPlayerMaxEnergy(state.player);
     let nextPlayer: PlayerState = { ...state.player };
     let msg = '';
     const effType = item.effectType ?? (item.id === 'pot_healing' ? 'HEAL_HP' : 'FOCUS_WIN');
     const effVal = item.effectValue ?? item.power;
+
+    if (effType === 'ENERGY_CRYSTAL') {
+      const crystalTier = item.crystalTier ?? Math.max(1, Math.min(10, Number(item.id.replace('crys_energy_', '')) || 1));
+      const usedForTier = nextPlayer.energyCrystalsUsed?.[crystalTier] ?? 0;
+      if (usedForTier >= ScaleConfig.MAX_CRYSTALS_PER_TIER) {
+        return {
+          state,
+          ok: false,
+          message: `Batas maksimal ${ScaleConfig.MAX_CRYSTALS_PER_TIER} Kristal Energi Tier ${crystalTier} sudah tercapai.`,
+        };
+      }
+      if (maxEnergy >= ScaleConfig.HARD_MAX_ENERGY_CAP) {
+        return {
+          state,
+          ok: false,
+          message: `Kapasitas Max Energi sudah mencapai batas maksimal (${ScaleConfig.HARD_MAX_ENERGY_CAP}).`,
+        };
+      }
+      const totalUsed = nextPlayer.totalEnergyCrystalsUsed ?? 0;
+      const activationCost = getCrystalActivationCost(crystalTier, totalUsed);
+      if (nextPlayer.money < activationCost) {
+        return {
+          state,
+          ok: false,
+          message: `Butuh biaya aktivasi ${formatRupiah(activationCost)} untuk menyerap ${item.name}.`,
+        };
+      }
+      const nextInventory = addInventoryItem(state.inventory, itemId, -1);
+      const nextCrystalsMap = { ...(nextPlayer.energyCrystalsUsed ?? {}), [crystalTier]: usedForTier + 1 };
+      nextPlayer = {
+        ...nextPlayer,
+        money: nextPlayer.money - activationCost,
+        energyCrystalsUsed: nextCrystalsMap,
+        totalEnergyCrystalsUsed: totalUsed + 1,
+        permanentCrystalMaxEnergy: (nextPlayer.permanentCrystalMaxEnergy ?? 0) + effVal,
+      };
+      const updatedMaxEnergy = getPlayerMaxEnergy(nextPlayer);
+      nextPlayer.energy = Math.min(updatedMaxEnergy, nextPlayer.energy + effVal);
+      msg = `Menyerap ${item.name} (-${formatRupiah(activationCost)}): Max Energi permanen naik ke ${updatedMaxEnergy}/${ScaleConfig.HARD_MAX_ENERGY_CAP}!`;
+      let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+      const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+      nextPlayer = streakRes.player;
+      nextLogs = streakRes.logs;
+      const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
+      return {
+        ok: true,
+        message: msg,
+        unlockToasts: streakRes.unlockToasts,
+        completedGoalTitles: goalRes.completedGoalTitles,
+        endingTriggered: goalRes.endingTriggered,
+        state: {
+          ...state,
+          player: goalRes.player,
+          inventory: goalRes.inventory,
+          logs: goalRes.logs,
+        },
+      };
+    }
+
+    const nextInventory = addInventoryItem(state.inventory, itemId, -1);
 
     switch (effType) {
       case 'HEAL_HP': {
@@ -1762,6 +1989,18 @@ export const GameEngine = {
           mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
         };
         msg = `Menggunakan ${item.name}: memulihkan +${healed} HP (HP ${nextHp}/${maxHp}).`;
+        break;
+      }
+      case 'HEAL_PCT_HP': {
+        const amount = Math.max(1, Math.round((maxHp * effVal) / 100));
+        const nextHp = Math.min(maxHp, nextPlayer.hp + amount);
+        const healed = nextHp - nextPlayer.hp;
+        nextPlayer = {
+          ...nextPlayer,
+          hp: nextHp,
+          mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
+        };
+        msg = `Menggunakan ${item.name}: memulihkan +${healed} HP (${effVal}% Max HP).`;
         break;
       }
       case 'ANTIDOTE_CURE': {
@@ -1776,28 +2015,51 @@ export const GameEngine = {
         break;
       }
       case 'RESTORE_ENERGY': {
-        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
+        const usesToday = nextPlayer.dailyEnergyConsumablesUsed ?? 0;
+        const factor = getEnergyConsumableDailySurchargeFactor(usesToday);
+        const adjustedVal = usesToday > 0 ? Math.max(5, Math.round(effVal / factor)) : effVal;
+        const nextEnergy = Math.min(maxEnergy, nextPlayer.energy + adjustedVal);
         const gained = nextEnergy - nextPlayer.energy;
-        nextPlayer = { ...nextPlayer, energy: nextEnergy };
-        msg = `Menggunakan ${item.name}: memulihkan +${gained} Energi (${nextEnergy}/${GameConfig.MAX_ENERGY}).`;
+        nextPlayer = {
+          ...nextPlayer,
+          energy: nextEnergy,
+          dailyEnergyConsumablesUsed: usesToday + 1,
+        };
+        msg =
+          usesToday > 0
+            ? `Menggunakan ${item.name}: memulihkan +${gained} Energi (${nextEnergy}/${maxEnergy}, penalti pemakaian berulang harian).`
+            : `Menggunakan ${item.name}: memulihkan +${gained} Energi (${nextEnergy}/${maxEnergy}).`;
         break;
       }
       case 'FOOD_ENERGY': {
-        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effVal);
+        const usesToday = nextPlayer.dailyEnergyConsumablesUsed ?? 0;
+        const factor = getEnergyConsumableDailySurchargeFactor(usesToday);
+        const adjustedVal = usesToday > 0 ? Math.max(5, Math.round(effVal / factor)) : effVal;
+        const nextEnergy = Math.min(maxEnergy, nextPlayer.energy + adjustedVal);
         const energyGain = nextEnergy - nextPlayer.energy;
-        const hpBonus = item.id === 'food_bento' ? 10 : item.id === 'food_artisan_pie' ? 15 : 0;
+        const hpBonus =
+          item.id === 'food_bento'
+            ? 10
+            : item.id === 'food_artisan_pie'
+              ? 15
+              : item.id === 'food_cooked_meal'
+                ? 20
+                : item.id.startsWith('food_tier_meal_')
+                  ? effVal
+                  : 0;
         const nextHp = Math.min(maxHp, nextPlayer.hp + hpBonus);
         const hpGain = nextHp - nextPlayer.hp;
         nextPlayer = {
           ...nextPlayer,
           energy: nextEnergy,
           hp: nextHp,
+          dailyEnergyConsumablesUsed: usesToday + 1,
           mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : nextPlayer.mustRest,
         };
         msg =
           hpBonus > 0
             ? `Menyantap ${item.name}: +${energyGain} Energi, +${hpGain} HP.`
-            : `Menyantap ${item.name}: +${energyGain} Energi (${nextEnergy}/${GameConfig.MAX_ENERGY}).`;
+            : `Menyantap ${item.name}: +${energyGain} Energi (${nextEnergy}/${maxEnergy}).`;
         break;
       }
       case 'FOCUS_WIN': {
@@ -1818,7 +2080,7 @@ export const GameEngine = {
       }
       case 'REPAIR_KIT': {
         const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
-        const nextEnergy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 20);
+        const nextEnergy = Math.min(maxEnergy, nextPlayer.energy + 20);
         nextPlayer = {
           ...nextPlayer,
           hp: nextHp,
@@ -1875,7 +2137,7 @@ export const GameEngine = {
   },
 
   sellItem(state: GameSaveData, itemId: string, sellAll: boolean = false, now: number = Date.now()): ActionResult {
-    const item = ITEM_MAP[itemId];
+    const item = resolveItemById(itemId);
     const qty = getItemQuantity(state.inventory, itemId);
     if (!item || qty <= 0) {
       return { state, ok: false, message: 'Item tidak ditemukan di inventori.' };
@@ -1928,7 +2190,7 @@ export const GameEngine = {
   },
 
   sellLootOnline(state: GameSaveData, itemId: string, sellAll: boolean = false, now: number = Date.now()): ActionResult {
-    const item = ITEM_MAP[itemId];
+    const item = resolveItemById(itemId);
     const qty = getItemQuantity(state.inventory, itemId);
     if (!item || qty <= 0 || (item.type !== 'loot' && item.type !== 'material')) {
       return { state, ok: false, message: 'Hanya jarahan atau bahan yang dapat dijual di pasar online.' };
@@ -1981,7 +2243,7 @@ export const GameEngine = {
   },
 
   runQuest(state: GameSaveData, questId: string, rng: RandomFn = Math.random, now: number = Date.now()): ActionResult {
-    const quest = QUESTS.find((q) => q.id === questId);
+    const quest = resolveQuestById(questId, state.player);
     if (!quest) {
       return { state, ok: false, message: 'Misi tidak ditemukan.' };
     }
@@ -2028,6 +2290,7 @@ export const GameEngine = {
     const luckyCharmWasActive = state.player.luckyCharmActive;
     const mealHpBuff = state.player.mealHpBuff ?? 0;
     const libraryXpBonusPct = state.player.libraryXpBonusPct ?? 0;
+    const charityBonusPct = state.player.charityRepBonusPct ?? 0;
     const shieldTriggered = !won && shieldWasActive;
 
     const prevMealRem = state.player.mealBuffQuestsRemaining ?? (state.player.mealWinBonusPct > 0 || state.player.mealHpBuff > 0 ? 1 : 0);
@@ -2065,7 +2328,8 @@ export const GameEngine = {
     const studyXpPct = getHomeBonuses(state.player).studyXpPct;
     const nightXpPct = state.player.timeOfDay === 'NIGHT' ? 25 : 0;
     const homeComfortXp = getHomeBonuses(state.player).comfortBonusPct;
-    const totalXpMult = 1 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp) / 100;
+    const totalXpMult =
+      1 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp + charityBonusPct) / 100;
     const xpGained = Math.round(baseXp * totalXpMult);
 
     let lootDropped: Item | null = null;
@@ -2101,7 +2365,7 @@ export const GameEngine = {
         }
         if (quest.chainFinalRewardItemId) {
           nextInventory = addInventoryItem(nextInventory, quest.chainFinalRewardItemId, 1);
-          const cItem = ITEM_MAP[quest.chainFinalRewardItemId];
+          const cItem = resolveItemById(quest.chainFinalRewardItemId);
           if (cItem) gainedNames.push(`${cItem.name} [RANTAI]`);
         }
         unlockToasts.push(`Rantai Misi Selesai! Hadiah akhir diterima.`);
@@ -2109,7 +2373,7 @@ export const GameEngine = {
 
       if (quest.lootPool.length > 0) {
         const lootId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
-        lootDropped = ITEM_MAP[lootId] ?? null;
+        lootDropped = resolveItemById(lootId);
         if (lootDropped) {
           nextInventory = addInventoryItem(nextInventory, lootDropped.id, 1);
           gainedNames.push(lootDropped.name);
@@ -2124,7 +2388,7 @@ export const GameEngine = {
 
         if (extraDropChance > 0 && rng() < extraDropChance) {
           const extraId = quest.lootPool[Math.floor(rng() * quest.lootPool.length)] ?? quest.lootPool[0];
-          const extraItem = ITEM_MAP[extraId] ?? null;
+          const extraItem = resolveItemById(extraId);
           if (extraItem) {
             nextInventory = addInventoryItem(nextInventory, extraItem.id, 1);
             bonusLoot = extraItem;
@@ -2138,7 +2402,7 @@ export const GameEngine = {
           const fogRareBonus = getWeatherMeta(state.player.weather ?? 'CLEAR').rareBonusPct / 100;
           const effectiveRareChance = baseRareChance * (1 + extraDropChance + fogRareBonus) * nightRareMult;
           if (rng() < effectiveRareChance) {
-            const rareItem = ITEM_MAP[quest.rareDropId] ?? null;
+            const rareItem = resolveItemById(quest.rareDropId);
             if (rareItem) {
               nextInventory = addInventoryItem(nextInventory, rareItem.id, 1);
               rareLootDropped = rareItem;
@@ -2150,12 +2414,18 @@ export const GameEngine = {
 
       if (quest.difficulty === 'BOSS') {
         nextInventory = addInventoryItem(nextInventory, 'pot_healing', 1);
-        const bossPot = ITEM_MAP['pot_healing'] ?? null;
+        const bossPot = resolveItemById('pot_healing');
         if (bossPot) {
           if (!bonusLoot) bonusLoot = bossPot;
           gainedNames.push(bossPot.name);
         }
         nextPlayer.lastBossClearedTier = Math.max(nextPlayer.lastBossClearedTier, bossTier);
+        if (quest.regionId) {
+          nextPlayer.regionBossCleared = {
+            ...(nextPlayer.regionBossCleared ?? {}),
+            [quest.regionId]: true,
+          };
+        }
       }
     }
 
@@ -2318,7 +2588,7 @@ export const GameEngine = {
       const matId = region.materialIds[Math.floor(rng() * region.materialIds.length)] ?? region.materialIds[0];
       const bonusRoll = rng() < 0.35 + weatherMeta.materialBonusChance ? 2 : 1;
       nextInventory = addInventoryItem(nextInventory, matId, bonusRoll);
-      const matName = ITEM_MAP[matId]?.name ?? matId;
+      const matName = resolveItemById(matId)?.name ?? matId;
       title = 'Menemukan Bahan Alkimia & Tempa';
       description = `Kamu mengumpulkan ${bonusRoll}× ${matName} di ${region.name}.`;
     } else if (roll < 0.63) {
@@ -2334,7 +2604,7 @@ export const GameEngine = {
       const leveled = applyXpAndLevelUp(nextPlayer, xpGain);
       nextPlayer = leveled.player;
       unlockToasts.push(...leveled.unlockToasts);
-      const matName = ITEM_MAP[matId]?.name ?? 'Bahan';
+      const matName = resolveItemById(matId)?.name ?? 'Bahan';
       title = `Penghadangan ${ENEMY_LABELS[enemy]}`;
       description = `Kamu mengalahkan ${ENEMY_LABELS[enemy]} liar di ${region.name} (+${xpGain} XP, +1 ${matName}).`;
     } else if (roll < 0.78) {
@@ -2386,7 +2656,7 @@ export const GameEngine = {
       nextPlayer.money += region.exploreBonusMoney;
       nextPlayer.totalMoneyEarned += region.exploreBonusMoney;
       nextInventory = addInventoryItem(nextInventory, region.exploreBonusItemId, 1);
-      const bonusItemName = ITEM_MAP[region.exploreBonusItemId]?.name ?? region.exploreBonusItemId;
+      const bonusItemName = resolveItemById(region.exploreBonusItemId)?.name ?? region.exploreBonusItemId;
       const completeMsg = `Peta ${region.name} 100%! Bos Wilayah "${region.bossName}" terbuka + hadiah ${formatRupiah(region.exploreBonusMoney)} & 1× ${bonusItemName}!`;
       unlockToasts.push(completeMsg);
       nextLogs = appendLog(nextLogs, 'FANTASY', completeMsg, nextPlayer.day, now + 2);
@@ -2495,7 +2765,7 @@ export const GameEngine = {
       case 'CAVE': {
         const matId = region.materialIds[Math.floor(rng() * region.materialIds.length)] ?? region.materialIds[0];
         nextInventory = addInventoryItem(nextInventory, matId, 2);
-        const matName = ITEM_MAP[matId]?.name ?? matId;
+        const matName = resolveItemById(matId)?.name ?? matId;
         outcomeDesc = `Gua ${location.name}: Menemukan 2× ${matName} (+15 Reputasi)!`;
         break;
       }
@@ -2508,7 +2778,7 @@ export const GameEngine = {
       }
       case 'CAMP': {
         const xp = 18 + region.unlockLevel * 3;
-        nextPlayer.energy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 6);
+        nextPlayer.energy = Math.min(getPlayerMaxEnergy(nextPlayer), nextPlayer.energy + 6);
         const leveled = applyXpAndLevelUp(nextPlayer, xp);
         nextPlayer = leveled.player;
         unlockToasts.push(...leveled.unlockToasts);
@@ -2521,7 +2791,7 @@ export const GameEngine = {
         const bonusMoney = 16_000 + region.unlockLevel * 2_500;
         nextPlayer.money += bonusMoney;
         nextPlayer.totalMoneyEarned += bonusMoney;
-        const matName = ITEM_MAP[matId]?.name ?? matId;
+        const matName = resolveItemById(matId)?.name ?? matId;
         outcomeDesc = `Reruntuhan ${location.name}: +1 ${matName} & +${formatRupiah(bonusMoney)} (+15 Reputasi)!`;
         break;
       }
@@ -2707,7 +2977,7 @@ export const GameEngine = {
     let lootDropped: Item | null = null;
     if (won) {
       nextInventory = addInventoryItem(nextInventory, region.bossLootId, 1);
-      lootDropped = ITEM_MAP[region.bossLootId] ?? null;
+      lootDropped = resolveItemById(region.bossLootId);
       nextPlayer.regionBossCleared = {
         ...nextPlayer.regionBossCleared,
         [regionId]: true,
@@ -2826,7 +3096,7 @@ export const GameEngine = {
     const leveled = applyXpAndLevelUp(nextPlayer, target.rewardXp);
     nextPlayer = leveled.player;
 
-    const itemName = target.rewardItemId ? ITEM_MAP[target.rewardItemId]?.name : null;
+    const itemName = target.rewardItemId ? resolveItemById(target.rewardItemId)?.name : null;
     const msg = `Klaim Papan Guild (${target.title}): +${formatRupiah(target.rewardMoney)}, +${target.rewardXp} XP${itemName ? `, +1 ${itemName}` : ''}.`;
     let nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
 
@@ -3014,7 +3284,7 @@ export const GameEngine = {
       }
     }
     if (effect.energy) {
-      nextPlayer.energy = Math.max(0, Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + effect.energy));
+      nextPlayer.energy = Math.max(0, Math.min(getPlayerMaxEnergy(nextPlayer), nextPlayer.energy + effect.energy));
     }
     if (effect.hp) {
       const maxHp = getPlayerMaxHp(nextPlayer);
@@ -3419,7 +3689,7 @@ export const GameEngine = {
     let msg = '';
     if (mode === 'REST_BONUS') {
       const maxHp = getPlayerMaxHp(nextPlayer);
-      nextPlayer.energy = Math.min(GameConfig.MAX_ENERGY, nextPlayer.energy + 35);
+      nextPlayer.energy = Math.min(getPlayerMaxEnergy(nextPlayer), nextPlayer.energy + 35);
       nextPlayer.hp = Math.min(maxHp, nextPlayer.hp + 30);
       nextPlayer.mustRest = false;
       msg = 'Libur Akhir Pekan: Tidur siang nyenyak memulihkan +35 Energi & +30 HP gratis!';
@@ -3454,7 +3724,7 @@ export const GameEngine = {
       ...state.player,
       money: state.player.money + target.rewardMoney,
       totalMoneyEarned: state.player.totalMoneyEarned + target.rewardMoney,
-      energy: Math.min(GameConfig.MAX_ENERGY, state.player.energy + target.rewardEnergy),
+      energy: Math.min(getPlayerMaxEnergy(state.player), state.player.energy + target.rewardEnergy),
       quickTasks: tasks.map((t) => (t.id === taskId ? { ...t, claimed: true } : t)),
     };
     const skillToBoost: SkillId =
@@ -3567,6 +3837,414 @@ export const GameEngine = {
     }
     return GameEngine.buyItem(state, itemId, now, entry.price);
   },
+
+  // ==================== LEVEL 1-1000 & LATE-GAME EXPANSIONS ====================
+
+  autoRunQuest(
+    state: GameSaveData,
+    questId: string,
+    maxRuns: number = 10,
+    rng: RandomFn = Math.random,
+    now: number = Date.now()
+  ): ActionResult {
+    const safeRuns = Math.max(1, Math.min(25, Math.floor(maxRuns)));
+    let currentState = state;
+    let runs = 0;
+    let wins = 0;
+    let losses = 0;
+    let totalXp = 0;
+    let shieldUsed = 0;
+    let lastReport: BattleReport | undefined;
+    let pendingEvent: RandomEventDefinition | null = null;
+    let endingTriggered = false;
+    const allToasts: string[] = [];
+    const allGoalTitles: string[] = [];
+    let stopReason = '';
+
+    for (let i = 0; i < safeRuns; i++) {
+      const res = GameEngine.runQuest(currentState, questId, rng, now + i * 10);
+      if (!res.ok) {
+        stopReason = res.message;
+        break;
+      }
+      currentState = res.state;
+      runs += 1;
+      if (res.battleReport) {
+        lastReport = res.battleReport;
+        if (res.battleReport.won) wins += 1;
+        else losses += 1;
+        if (res.battleReport.shieldTriggered) shieldUsed += 1;
+        totalXp += res.battleReport.xpGained;
+      }
+      if (res.unlockToasts) allToasts.push(...res.unlockToasts);
+      if (res.completedGoalTitles) allGoalTitles.push(...res.completedGoalTitles);
+      if (res.endingTriggered) endingTriggered = true;
+      if (res.pendingEvent) pendingEvent = res.pendingEvent;
+      if (endingTriggered || pendingEvent || currentState.player.mustRest) {
+        break;
+      }
+    }
+
+    if (runs === 0) {
+      return {
+        state,
+        ok: false,
+        message: stopReason || 'Tidak dapat menjalankan misi otomatis saat ini.',
+      };
+    }
+
+    const summaryMsg = `Misi Otomatis (${runs}×): ${wins} menang, ${losses} kalah, +${formatCompactNumber(totalXp)} XP total.`;
+    return {
+      ok: true,
+      message: summaryMsg,
+      battleReport: lastReport,
+      autoRunSummary: { runs, wins, losses, totalXp, shieldUsed },
+      pendingEvent,
+      unlockToasts: Array.from(new Set(allToasts)),
+      completedGoalTitles: Array.from(new Set(allGoalTitles)),
+      endingTriggered,
+      state: currentState,
+    };
+  },
+
+  fieldRest(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const used = state.player.dailyFieldRestUsed ?? 0;
+    if (used >= ScaleConfig.DAILY_FIELD_REST_LIMIT) {
+      return {
+        state,
+        ok: false,
+        message: `Batas Istirahat Lapangan (${ScaleConfig.DAILY_FIELD_REST_LIMIT}×/hari) sudah habis.`,
+      };
+    }
+    const maxHp = getPlayerMaxHp(state.player);
+    const maxEnergy = getPlayerMaxEnergy(state.player);
+    const hpGain = Math.max(15, Math.round(maxHp * 0.3));
+    const energyGain = 25;
+    const nextHp = Math.min(maxHp, state.player.hp + hpGain);
+    const nextEnergy = Math.min(maxEnergy, state.player.energy + energyGain);
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      hp: nextHp,
+      energy: nextEnergy,
+      mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest,
+      dailyFieldRestUsed: used + 1,
+    };
+    const msg = `Istirahat Lapangan (${used + 1}/${ScaleConfig.DAILY_FIELD_REST_LIMIT}): +${nextHp - state.player.hp} HP & +${nextEnergy - state.player.energy} Energi!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return {
+      ok: true,
+      message: msg,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  bulkSellCommons(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const equippedSet = new Set(
+      [state.player.weaponId, state.player.armorId, state.player.accessoryId].filter((x): x is string => Boolean(x))
+    );
+    let soldCount = 0;
+    let totalEarned = 0;
+    const keptInventory: InventoryEntry[] = [];
+
+    for (const entry of state.inventory) {
+      if (entry.quantity <= 0) continue;
+      const item = resolveItemById(entry.itemId);
+      const isCommonSellable =
+        item &&
+        (item.rarity ?? 'COMMON') === 'COMMON' &&
+        (item.type === 'loot' || item.type === 'weapon' || item.type === 'armor' || item.type === 'accessory') &&
+        item.sellValue > 0;
+
+      if (!isCommonSellable) {
+        keptInventory.push({ ...entry });
+        continue;
+      }
+      const isEquipped = equippedSet.has(entry.itemId);
+      const qtyToSell = isEquipped ? Math.max(0, entry.quantity - 1) : entry.quantity;
+      if (qtyToSell <= 0) {
+        keptInventory.push({ ...entry });
+        continue;
+      }
+      const unitPrice = getEffectiveLootSellValue(item, state.player);
+      soldCount += qtyToSell;
+      totalEarned += unitPrice * qtyToSell;
+      if (isEquipped) {
+        keptInventory.push({ itemId: entry.itemId, quantity: 1 });
+      }
+    }
+
+    if (soldCount === 0) {
+      return { state, ok: false, message: 'Tidak ada jarahan atau gear Umum menganggur untuk dijual massal.' };
+    }
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money + totalEarned,
+      totalMoneyEarned: state.player.totalMoneyEarned + totalEarned,
+    };
+    const msg = `Jual Massal Umum: ${soldCount} barang terjual seharga ${formatRupiah(totalEarned)}!`;
+    let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, keptInventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: streakRes.unlockToasts,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: {
+        ...state,
+        player: goalRes.player,
+        inventory: goalRes.inventory,
+        logs: goalRes.logs,
+      },
+    };
+  },
+
+  setQuickBarSlot(state: GameSaveData, slotIndex: number, itemId: string | null): ActionResult {
+    if (slotIndex < 0 || slotIndex > 3) {
+      return { state, ok: false, message: 'Slot Bilah Cepat tidak valid.' };
+    }
+    const nextSlots = [...(state.player.quickBarSlots ?? [null, null, null, null])];
+    while (nextSlots.length < 4) nextSlots.push(null);
+    nextSlots[slotIndex] = itemId;
+    return {
+      ok: true,
+      message: itemId ? `Slot #${slotIndex + 1} diperbarui.` : `Slot #${slotIndex + 1} dikosongkan.`,
+      state: {
+        ...state,
+        player: { ...state.player, quickBarSlots: nextSlots },
+      },
+    };
+  },
+
+  toggleQuickBarCollapsed(state: GameSaveData): ActionResult {
+    return {
+      ok: true,
+      message: '',
+      state: {
+        ...state,
+        player: { ...state.player, quickBarCollapsed: !state.player.quickBarCollapsed },
+      },
+    };
+  },
+
+  promoteCareer(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const curRank = state.player.careerRank ?? 1;
+    if (curRank >= ScaleConfig.MAX_CAREER_RANK) {
+      return { state, ok: false, message: `Sudah mencapai Peringkat Karier puncak (${ScaleConfig.MAX_CAREER_RANK})!` };
+    }
+    const meta = getCareerRankMeta(curRank);
+    const daysWorked = state.player.daysWorkedTotal ?? 0;
+    const skillSum =
+      getSkillLevel(state.player, 'fitness') +
+      getSkillLevel(state.player, 'cooking') +
+      getSkillLevel(state.player, 'crafting') +
+      getSkillLevel(state.player, 'negotiation');
+
+    if (daysWorked < meta.daysNeededForNext || skillSum < meta.skillSumNeededForNext) {
+      return {
+        state,
+        ok: false,
+        message: `Butuh ${meta.daysNeededForNext} kerja (${daysWorked}/${meta.daysNeededForNext}) & total level keahlian ${meta.skillSumNeededForNext} (${skillSum}/${meta.skillSumNeededForNext}).`,
+      };
+    }
+
+    const nextRank = curRank + 1;
+    const nextMeta = getCareerRankMeta(nextRank);
+    const bonusMoney = Math.round((25_000 * Math.pow(1.2, curRank)) / 500) * 500;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      careerRank: nextRank,
+      money: state.player.money + bonusMoney,
+      totalMoneyEarned: state.player.totalMoneyEarned + bonusMoney,
+    };
+    const msg = `Promosi Karier! Naik menjadi ${nextMeta.title} (Gaji ×${nextMeta.payMultiplier.toFixed(2)}) + bonus ${formatRupiah(bonusMoney)}!`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: [msg],
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  donateCharity(state: GameSaveData, amount: number, now: number = Date.now()): ActionResult {
+    const safeAmount = Math.floor(amount);
+    if (safeAmount < 10_000) {
+      return { state, ok: false, message: 'Minimal donasi sosial adalah Rp 10.000.' };
+    }
+    if (state.player.money < safeAmount) {
+      return { state, ok: false, message: `Saldo tidak cukup untuk berdonasi ${formatRupiah(safeAmount)}.` };
+    }
+    const nextDonated = (state.player.charityDonatedTotal ?? 0) + safeAmount;
+    const nextBonusPct = Math.min(25, Math.floor(nextDonated / 50_000));
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - safeAmount,
+      charityDonatedTotal: nextDonated,
+      charityRepBonusPct: nextBonusPct,
+    };
+    const msg = `Donasi Sosial ${formatRupiah(safeAmount)} terkirim! Reputasi sosial kini memberi +${nextBonusPct}% XP Misi permanen.`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  upgradeHomeLuxury(state: GameSaveData, now: number = Date.now()): ActionResult {
+    if (!state.player.home?.tier) {
+      return { state, ok: false, message: 'Beli rumah terlebih dahulu sebelum meningkatkan kemewahan.' };
+    }
+    const curLv = state.player.homeLuxuryLevel ?? 0;
+    if (curLv >= 10) {
+      return { state, ok: false, message: 'Kemewahan Rumah sudah mencapai tingkat puncak (Lv 10).' };
+    }
+    const cost = getHomeLuxuryCost(curLv);
+    if (state.player.money < cost) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(cost)}).` };
+    }
+    const nextLv = curLv + 1;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - cost,
+      homeLuxuryLevel: nextLv,
+    };
+    const msg = `Renovasi Kemewahan Rumah ke Lv ${nextLv} (-${formatRupiah(cost)}): +8 Max Energi, +5% XP Belajar & +4 Slot Gudang!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  upgradeBusinessFranchise(state: GameSaveData, now: number = Date.now()): ActionResult {
+    if ((state.player.businesses ?? []).length === 0) {
+      return { state, ok: false, message: 'Bangun minimal 1 usaha desa sebelum membuka Jaringan Waralaba.' };
+    }
+    const curLv = state.player.businessFranchiseLevel ?? 0;
+    if (curLv >= 10) {
+      return { state, ok: false, message: 'Jaringan Waralaba sudah mencapai tingkat puncak (Lv 10).' };
+    }
+    const cost = getBusinessFranchiseCost(curLv);
+    if (state.player.money < cost) {
+      return { state, ok: false, message: `Uang tidak cukup (${formatRupiah(cost)}).` };
+    }
+    const nextLv = curLv + 1;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      money: state.player.money - cost,
+      businessFranchiseLevel: nextLv,
+    };
+    const msg = `Ekspansi Jaringan Waralaba ke Lv ${nextLv} (-${formatRupiah(cost)}): Pendapatan seluruh usaha +${nextLv * 35}%!`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return { ok: true, message: msg, state: { ...state, player: nextPlayer, logs: nextLogs } };
+  },
+
+  performRebirth(state: GameSaveData, now: number = Date.now()): ActionResult {
+    const canRebirth =
+      state.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+      (state.player.lastBossClearedTier >= 20 || Boolean(state.player.regionBossCleared?.['reg_tier_20']));
+    if (!canRebirth) {
+      return {
+        state,
+        ok: false,
+        message: 'Capai Level 1000 dan kalahkan Kaisar Kosmos (Bos Tier 20) untuk melakukan Reinkarnasi.',
+      };
+    }
+
+    const nextRebirth = (state.player.rebirthCount ?? 0) + 1;
+    const nextTitle = `Pahlawan Reinkarnasi #${nextRebirth}`;
+    const keepWeapon =
+      state.player.weaponId && (resolveItemById(state.player.weaponId)?.requiredLevel ?? 1) <= 1
+        ? state.player.weaponId
+        : null;
+    const keepArmor =
+      state.player.armorId && (resolveItemById(state.player.armorId)?.requiredLevel ?? 1) <= 1
+        ? state.player.armorId
+        : null;
+    const keepAcc =
+      state.player.accessoryId && (resolveItemById(state.player.accessoryId)?.requiredLevel ?? 1) <= 1
+        ? state.player.accessoryId
+        : null;
+
+    const trainerBonus = (state.player.trainerBoostCount ?? 0) * 2;
+    const nextPlayer: PlayerState = {
+      ...state.player,
+      heroLevel: 1,
+      xp: 0,
+      rebirthCount: nextRebirth,
+      rebirthTitle: nextTitle,
+      attack: getHeroBaseAttackAtLevel(1, nextRebirth) + trainerBonus,
+      defense: getHeroBaseDefenseAtLevel(1, nextRebirth) + trainerBonus,
+      hp: getHeroBaseMaxHpAtLevel(1, nextRebirth),
+      weaponId: keepWeapon,
+      armorId: keepArmor,
+      accessoryId: keepAcc,
+      mustRest: false,
+      lastBossClearedTier: 0,
+      endingShown: false,
+      regionProgress: { ...INITIAL_REGION_PROGRESS },
+      regionBossCleared: { ...INITIAL_REGION_BOSS_CLEARED },
+    };
+    nextPlayer.hp = getPlayerMaxHp(nextPlayer);
+
+    const msg = `Reinkarnasi #${nextRebirth} berhasil! Gelar "${nextTitle}" aktif (+${nextRebirth * ScaleConfig.REBIRTH_STAT_BONUS_PCT}% stat permanen).`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: [msg],
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  applyDebugOverride(
+    state: GameSaveData,
+    overrides: { heroLevel?: number; money?: number; energy?: number },
+    now: number = Date.now()
+  ): ActionResult {
+    const nextLevel =
+      overrides.heroLevel !== undefined
+        ? Math.max(1, Math.min(ScaleConfig.MAX_HERO_LEVEL, Math.floor(overrides.heroLevel)))
+        : state.player.heroLevel;
+    const nextMoney =
+      overrides.money !== undefined ? Math.max(0, Math.floor(overrides.money)) : state.player.money;
+    const rebirthCount = state.player.rebirthCount ?? 0;
+    const trainerBonus = (state.player.trainerBoostCount ?? 0) * 2;
+
+    const draftPlayer: PlayerState = {
+      ...state.player,
+      heroLevel: nextLevel,
+      xp: overrides.heroLevel !== undefined ? 0 : state.player.xp,
+      money: nextMoney,
+      attack: getHeroBaseAttackAtLevel(nextLevel, rebirthCount) + trainerBonus,
+      defense: getHeroBaseDefenseAtLevel(nextLevel, rebirthCount) + trainerBonus,
+    };
+    const nextMaxHp = getPlayerMaxHp(draftPlayer);
+    const nextMaxEnergy = getPlayerMaxEnergy(draftPlayer);
+    const nextEnergy =
+      overrides.energy !== undefined
+        ? Math.max(0, Math.min(nextMaxEnergy, Math.floor(overrides.energy)))
+        : Math.min(nextMaxEnergy, draftPlayer.energy);
+
+    const nextPlayer: PlayerState = {
+      ...draftPlayer,
+      hp: nextMaxHp,
+      energy: nextEnergy,
+      mustRest: false,
+    };
+    const tierMeta = getTierMeta(getHeroTier(nextLevel));
+    const msg = `Debug Diterapkan: Lv ${nextLevel} (Tier ${tierMeta.tier}: ${tierMeta.name}), Uang ${formatRupiah(nextMoney)}, Energi ${nextEnergy}/${nextMaxEnergy}.`;
+    const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    return {
+      ok: true,
+      message: msg,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
 };
 
 function resolveDungeonFloor(
@@ -3623,7 +4301,7 @@ function resolveDungeonFloor(
     nextLogs = bestiaryRes.logs;
     unlockToasts.push(...bestiaryRes.unlockToasts);
 
-    const dropName = ITEM_MAP[droppedId]?.name ?? droppedId;
+    const dropName = resolveItemById(droppedId)?.name ?? droppedId;
 
     if (floor >= 3) {
       const grandBonusMoney = 40_000;

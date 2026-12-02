@@ -59,15 +59,18 @@ import com.duadunia.app.config.ExpansionCatalog
 import com.duadunia.app.config.GameConfig
 import com.duadunia.app.config.HomeTierId
 import com.duadunia.app.config.RoomId
+import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.config.TimeOfDay
 import com.duadunia.app.config.WallThemeId
 import com.duadunia.app.config.WeatherType
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.getActiveCompanion
 import com.duadunia.app.engine.getBusinessDailyFinance
+import com.duadunia.app.engine.getBusinessFranchiseCost
 import com.duadunia.app.engine.getBusinessUpgradeCost
 import com.duadunia.app.engine.getHomeBonuses
 import com.duadunia.app.engine.getHomeComfortScore
+import com.duadunia.app.engine.getHomeLuxuryCost
 import com.duadunia.app.engine.getHomeState
 import com.duadunia.app.engine.getHomeTierDef
 import com.duadunia.app.engine.getInventoryCapacity
@@ -92,15 +95,19 @@ fun FantasyHomeSection(
     onUpgradeRoom: (RoomId) -> Unit,
     onBuyFurniture: (String) -> Unit,
     onCustomizeHome: (String?, WallThemeId?, String?, Boolean) -> Unit,
-    onPayHomeUpkeep: () -> Unit
+    onPayHomeUpkeep: () -> Unit,
+    onUpgradeHomeLuxury: () -> Unit
 ) {
     val player = uiState.player
     val home = remember(player.homeJson) { engine.getHomeState(player) }
     val currentTier = engine.getHomeTierDef(home.tier)
     val currentTierIdx = ExpansionCatalog.homeTiers.indexOfFirst { it.id == home.tier }
     val comfort = remember(player.homeJson) { engine.getHomeComfortScore(player) }
-    val homeBonuses = remember(player.homeJson) { engine.getHomeBonuses(player) }
-    val invCap = remember(player.homeJson) { engine.getInventoryCapacity(player) }
+    val homeBonuses = remember(player.homeJson, player.homeLuxuryLevel) { engine.getHomeBonuses(player) }
+    val invCap = remember(player.homeJson, player.homeLuxuryLevel) { engine.getInventoryCapacity(player) }
+    val luxuryLv = player.homeLuxuryLevel.coerceIn(0, 10)
+    val luxuryCost = engine.getHomeLuxuryCost(luxuryLv)
+    val canUpgradeLuxury = currentTier != null && luxuryLv < 10 && player.money >= luxuryCost
     val activeTheme = home.wallTheme
     val activeAccent = Color(activeTheme.accentHex)
     val surfaceTint = Color(activeTheme.surfaceTintHex)
@@ -218,6 +225,42 @@ fun FantasyHomeSection(
                                 ) {
                                     Text("Lunasi Perawatan (${engine.formatRupiah(currentTier.weeklyUpkeep)})")
                                 }
+                            }
+                        }
+                    }
+
+                    // Home Luxury Level 0-10
+                    Surface(
+                        color = DuaDuniaColors.Background.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Tingkat Kemewahan Rumah: Lv $luxuryLv/10",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DuaDuniaColors.RealWorldAccent
+                            )
+                            Text(
+                                text = "Tiap tingkat menambah +8 Max Energi, +5% XP Belajar, +3 HP/+2 En istirahat, dan +4 Slot Gudang.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.TextSecondary
+                            )
+                            PressScaleButton(
+                                onClick = onUpgradeHomeLuxury,
+                                enabled = canUpgradeLuxury,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DuaDuniaColors.RealWorldAccent,
+                                    contentColor = DuaDuniaColors.Background,
+                                    disabledContainerColor = DuaDuniaColors.SurfaceVariant,
+                                    disabledContentColor = Color.Gray
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (luxuryLv >= 10) "Kemewahan Maksimal" else "Tingkatkan (${engine.formatRupiah(luxuryCost)})"
+                                )
                             }
                         }
                     }
@@ -475,12 +518,17 @@ fun FantasyBusinessSection(
     engine: GameEngine,
     onBuildBusiness: (BusinessId) -> Unit,
     onUpgradeBusiness: (BusinessId) -> Unit,
+    onUpgradeBusinessFranchise: () -> Unit,
     onHireManager: (BusinessId) -> Unit,
     onCustomizeBusiness: (BusinessId, String?, String?) -> Unit
 ) {
     val player = uiState.player
     val owned = remember(player.businessesJson) { engine.getOwnedBusinesses(player) }
-    val totalNetDaily = owned.sumOf { engine.getBusinessDailyFinance(it).net }
+    val franchiseLv = player.businessFranchiseLevel.coerceIn(0, 10)
+    val franchiseCost = engine.getBusinessFranchiseCost(franchiseLv)
+    val canUpgradeFranchise = owned.isNotEmpty() && franchiseLv < 10 && player.money >= franchiseCost
+    val rawNetDaily = owned.sumOf { engine.getBusinessDailyFinance(it, franchiseLv).net }
+    val totalNetDaily = min(ScaleConfig.DAILY_PASSIVE_INCOME_CAP, rawNetDaily)
     var editingBizId by remember { mutableStateOf<BusinessId?>(null) }
     var nameDraft by remember { mutableStateOf("") }
 
@@ -494,7 +542,7 @@ fun FantasyBusinessSection(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Ekonomi Desa Fantasi • Maksimal ${GameConfig.MAX_BUSINESSES} Usaha",
+                    text = "Ekonomi Desa Fantasi • Maksimal ${GameConfig.MAX_BUSINESSES} Usaha • Batas ${engine.formatCompactRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hr",
                     style = MaterialTheme.typography.labelSmall,
                     color = DuaDuniaColors.RealWorldAccent
                 )
@@ -518,6 +566,43 @@ fun FantasyBusinessSection(
                     style = MaterialTheme.typography.bodyMedium,
                     color = DuaDuniaColors.TextSecondary
                 )
+
+                if (owned.isNotEmpty()) {
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.FantasyAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Jaringan Waralaba Desa: Lv $franchiseLv/10 (+${franchiseLv * 35}% Omzet)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            Text(
+                                text = "Perluas cabang usaha untuk mendongkrak laba harian hingga batas maksimal ${engine.formatRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.TextSecondary
+                            )
+                            PressScaleButton(
+                                onClick = onUpgradeBusinessFranchise,
+                                enabled = canUpgradeFranchise,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DuaDuniaColors.FantasyAccent,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = DuaDuniaColors.SurfaceVariant,
+                                    disabledContentColor = Color.Gray
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (franchiseLv >= 10) "Waralaba Maksimal" else "Ekspansi (${engine.formatRupiah(franchiseCost)})"
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -525,12 +610,12 @@ fun FantasyBusinessSection(
         ExpansionCatalog.businesses.forEach { def ->
             val ownedBiz = owned.find { it.id == def.id }
             val canBuild = ownedBiz == null && owned.size < GameConfig.MAX_BUSINESSES && player.money >= def.buildCost
-            val finance = ownedBiz?.let { engine.getBusinessDailyFinance(it) }
-            val upgradeCost = ownedBiz?.let { engine.getBusinessUpgradeCost(it) } ?: 0
+            val finance = ownedBiz?.let { engine.getBusinessDailyFinance(it, franchiseLv) }
+            val upgradeCost = ownedBiz?.let { engine.getBusinessUpgradeCost(it) } ?: 0L
             val canUpgrade = ownedBiz != null && ownedBiz.level < GameConfig.MAX_BUSINESS_LEVEL && player.money >= upgradeCost
             val canHire = ownedBiz != null && !ownedBiz.hasManager && player.money >= def.managerCost
             val baseNet = def.baseDailyIncome - def.baseDailyUpkeep
-            val paybackDays = ceil(def.buildCost.toDouble() / max(1, baseNet)).toInt()
+            val paybackDays = ceil(def.buildCost.toDouble() / max(1L, baseNet)).toInt()
             val isEditing = editingBizId == def.id
 
             Surface(

@@ -1,28 +1,40 @@
-import { Award, Heart, Shield, Sword } from 'lucide-react';
+import { Award, Briefcase, Crown, Heart, Shield, Sword } from 'lucide-react';
 import { GameConfig, SKILLS } from '../game/config';
 import {
+  formatCompactNumber,
   getActiveCompanion,
   getBestiaryBonuses,
+  getCareerRankMeta,
   getEquippedAccessory,
   getEquippedArmor,
   getEquippedSetBonuses,
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
   getHeroPower,
+  getHeroTier,
   getPlayerMaxHp,
   getSkillLevel,
   getSkillMilestoneBonuses,
+  getTierMeta,
+  ScaleConfig,
 } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
 interface HeroSidebarProps {
   save: GameSaveData;
+  onVersionTap?: () => void;
 }
 
-export function HeroSidebar({ save }: HeroSidebarProps) {
+export function HeroSidebar({ save, onVersionTap }: HeroSidebarProps) {
   const { player, logs } = save;
   const maxHp = getPlayerMaxHp(player);
   const heroPower = getHeroPower(player);
+  const heroTier = getHeroTier(player.heroLevel);
+  const tierMeta = getTierMeta(heroTier);
+  const tierLevelProgress = ((player.heroLevel - 1) % ScaleConfig.LEVELS_PER_TIER) + 1;
+  const tierProgressPct = Math.min(100, Math.round((tierLevelProgress / ScaleConfig.LEVELS_PER_TIER) * 100));
+  const careerMeta = getCareerRankMeta(player.careerRank ?? 1);
+
   const weapon = getEquippedWeapon(player);
   const armor = getEquippedArmor(player);
   const accessory = getEquippedAccessory(player);
@@ -69,33 +81,65 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
               background: 'linear-gradient(180deg, transparent 40%, rgba(26,26,36,0.98) 100%)',
             }}
           />
-          <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between">
-            <div>
-              <p className="text-[11px] font-medium text-[#f59e0b] flex items-center gap-1">
-                {player.streakCosmeticUnlocked && <Award className="w-3.5 h-3.5" aria-hidden="true" />}
-                <span>
-                  {player.streakCosmeticUnlocked ? GameConfig.STREAK_COSMETIC_TITLE : 'Pengelana Dua Alam'}
+          <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-[#f59e0b] flex items-center gap-1 truncate">
+                {player.streakCosmeticUnlocked && <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                <span className="truncate">
+                  {player.rebirthCount > 0 && player.rebirthTitle
+                    ? player.rebirthTitle
+                    : player.streakCosmeticUnlocked
+                      ? GameConfig.STREAK_COSMETIC_TITLE
+                      : 'Pengelana Dua Alam'}
                 </span>
               </p>
               <h2 className="font-['Fraunces',Georgia,serif] text-lg font-semibold text-[#f3f1ec]">
                 Pahlawan Lv {player.heroLevel}
               </h2>
             </div>
-            <span className="text-xs font-mono tabular-nums text-[#a78bfa]">
-              Kekuatan {heroPower}
+            <span className="text-xs font-mono tabular-nums text-[#a78bfa] shrink-0">
+              Kekuatan {formatCompactNumber(heroPower)}
             </span>
           </div>
         </div>
 
         <div className="p-4 space-y-3 text-sm">
+          {/* Tier Progress */}
+          <div className="rounded-xl bg-[#0f0f14] p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium">
+              <span className="text-[#a78bfa] flex items-center gap-1 truncate">
+                <Crown className="w-3 h-3 shrink-0 text-[#f59e0b]" aria-hidden="true" />
+                <span className="truncate">
+                  Tier {heroTier}/20 · {tierMeta.name}
+                </span>
+              </span>
+              <span className="font-mono text-[#cbc6bc] shrink-0">
+                {tierLevelProgress}/{ScaleConfig.LEVELS_PER_TIER}
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-[#1a1a24] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#8b5cf6] transition-[width] duration-200"
+                style={{ width: `${tierProgressPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-[#9e9a91]">
+              <span className="flex items-center gap-1 truncate">
+                <Briefcase className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />
+                <span className="truncate">{careerMeta.title}</span>
+              </span>
+              <span className="font-mono text-[#f59e0b]">×{careerMeta.payMultiplier.toFixed(2)}</span>
+            </div>
+          </div>
+
           <div className="grid grid-cols-3 gap-2 text-center font-mono tabular-nums">
             <div className="rounded-xl bg-[#0f0f14] p-2">
               <div className="text-[11px] text-[#8e8a82] flex items-center justify-center gap-1">
                 <Heart className="w-3 h-3 text-[#ef4444]" aria-hidden="true" />
                 <span>HP</span>
               </div>
-              <div className="text-sm font-semibold text-[#f3f1ec]">
-                {player.hp}/{maxHp}
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                {formatCompactNumber(player.hp)}/{formatCompactNumber(maxHp)}
               </div>
             </div>
             <div className="rounded-xl bg-[#0f0f14] p-2">
@@ -103,8 +147,8 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 <Sword className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />
                 <span>ATK</span>
               </div>
-              <div className="text-sm font-semibold text-[#f3f1ec]">
-                {totalAttack}
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                {formatCompactNumber(totalAttack)}
               </div>
             </div>
             <div className="rounded-xl bg-[#0f0f14] p-2">
@@ -112,8 +156,8 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
                 <Shield className="w-3 h-3 text-[#8b5cf6]" aria-hidden="true" />
                 <span>DEF</span>
               </div>
-              <div className="text-sm font-semibold text-[#f3f1ec]">
-                {totalDefense}
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                {formatCompactNumber(totalDefense)}
               </div>
             </div>
           </div>
@@ -178,6 +222,16 @@ export function HeroSidebar({ save }: HeroSidebarProps) {
           ))}
         </ul>
       </div>
+
+      {onVersionTap && (
+        <button
+          type="button"
+          onClick={onVersionTap}
+          className="text-center text-[11px] font-mono text-[#7c7870] hover:text-[#a8a49c] py-1 select-none"
+        >
+          Dua Dunia v6.0.0 · Skala Level 1–1000
+        </button>
+      )}
     </aside>
   );
 }

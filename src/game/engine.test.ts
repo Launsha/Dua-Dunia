@@ -22,23 +22,33 @@ import {
 import {
   calculateWinChance,
   createInitialSaveData,
+  createProceduralGearId,
+  formatCompactNumber,
   formatCompactRupiah,
   GameEngine,
+  generateRegionDailyQuests,
   getAvailableBossTier,
   getBusinessDailyFinance,
   getDailyMarketDeals,
   getEquippedSetBonuses,
+  getGearUpgradeSpec,
   getGoalProgress,
   getHeroPower,
+  getHeroTier,
   getHomeBonuses,
   getHomeComfortScore,
   getInventoryCapacity,
   getOnlinePriceInfo,
+  getPlayerMaxEnergy,
   getPlayerMaxHp,
   getQuestAccessStatus,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
+  getTierMeta,
+  getTierShopStock,
+  getXpToNextLevel,
   hydrateSaveData,
+  resolveItemById,
 } from './engine';
 
 test('shared energy pool decreases on real-world job and increases money', () => {
@@ -236,7 +246,10 @@ test('progression unlocks jobs on day 5/10, quests on level 3/7, and boss goal t
   assert.equal(buyRes.state.player.activeGoalIndex, 1);
   assert.ok(buyRes.completedGoalTitles?.includes(GOALS[0].title));
 
-  const preBossState = {
+  const tier1BossGoalIdx = GOALS.findIndex((g) => g.id === 'goal_defeat_boss');
+  assert.ok(tier1BossGoalIdx >= 0);
+
+  const preTier1BossState = {
     ...buyRes.state,
     player: {
       ...buyRes.state.player,
@@ -249,18 +262,41 @@ test('progression unlocks jobs on day 5/10, quests on level 3/7, and boss goal t
       money: 350_000,
       questsWon: 5,
       lastBossClearedTier: 0,
+      activeGoalIndex: tier1BossGoalIdx,
+      endingShown: false,
+    },
+  };
+  const tier1BossRes = GameEngine.runQuest(preTier1BossState, 'quest_boss', () => 0.01, 6000);
+  assert.equal(tier1BossRes.ok, true);
+  assert.equal(tier1BossRes.battleReport?.won, true);
+  assert.equal(tier1BossRes.endingTriggered, false);
+
+  const preFinalBossState = {
+    ...tier1BossRes.state,
+    player: {
+      ...tier1BossRes.state.player,
+      heroLevel: 1000,
+      attack: 3600,
+      defense: 2400,
+      hp: 8000,
+      energy: 500,
+      mustRest: false,
       activeGoalIndex: GOALS.length - 1,
       endingShown: false,
     },
   };
-  const bossGoalProgressBefore = getGoalProgress(GOALS[GOALS.length - 1], preBossState.player, preBossState.inventory);
+  const bossGoalProgressBefore = getGoalProgress(
+    GOALS[GOALS.length - 1],
+    preFinalBossState.player,
+    preFinalBossState.inventory
+  );
   assert.equal(bossGoalProgressBefore.completed, false);
 
-  const bossRes = GameEngine.runQuest(preBossState, 'quest_boss', () => 0.01, 6000);
-  assert.equal(bossRes.ok, true);
-  assert.equal(bossRes.battleReport?.won, true);
-  assert.equal(bossRes.endingTriggered, true);
-  assert.equal(bossRes.state.player.endingShown, true);
+  const finalBossRes = GameEngine.runQuest(preFinalBossState, 'quest_boss_t20', () => 0.01, 7000);
+  assert.equal(finalBossRes.ok, true);
+  assert.equal(finalBossRes.battleReport?.won, true);
+  assert.equal(finalBossRes.endingTriggered, true);
+  assert.equal(finalBossRes.state.player.endingShown, true);
 });
 
 test('expanded items include >=3 tiered equipment per slot, 50% sellback, accessories, scrolls, food, and equippable rare loot', () => {
@@ -291,16 +327,18 @@ test('expanded items include >=3 tiered equipment per slot, 50% sellback, access
   assert.equal(vitEquip.ok, true);
   assert.equal(getPlayerMaxHp(vitEquip.state.player), getPlayerMaxHp(state.player) + 30);
 
-  // Stamina potion & cheap food restore energy
+  // Stamina potion & cheap food restore energy (2nd daily energy consumable applies fatigue factor 1.35)
   const foodBuy = GameEngine.buyItem(vitEquip.state, 'food_onigiri', 4000);
   const foodUse = GameEngine.useItem(foodBuy.state, 'food_onigiri', 4500);
   assert.equal(foodUse.ok, true);
   assert.equal(foodUse.state.player.energy, 55);
+  assert.equal(foodUse.state.player.dailyEnergyConsumablesUsed, 1);
 
   const stamBuy = GameEngine.buyItem(foodUse.state, 'pot_stamina', 5000);
   const stamUse = GameEngine.useItem(stamBuy.state, 'pot_stamina', 5500);
   assert.equal(stamUse.ok, true);
-  assert.equal(stamUse.state.player.energy, 90);
+  assert.equal(stamUse.state.player.energy, 55 + Math.round(35 / 1.35));
+  assert.equal(stamUse.state.player.dailyEnergyConsumablesUsed, 2);
 
   // Shield scroll survives defeat with 0 damage & no mustRest
   const shieldBuy = GameEngine.buyItem(stamUse.state, 'scr_shield', 6000);
@@ -440,8 +478,8 @@ test('Market daily discounts and Online Selling fluctuation + Negotiation bonus 
   assert.equal(sold.state.player.money, lv5NegState.player.money + lv5Price);
 });
 
-test('8 Fantasy Regions explore progress 0-100%, material gathering, and regional boss unlock', () => {
-  assert.equal(REGIONS.length, 8);
+test('20 Fantasy Regions explore progress 0-100%, material gathering, and regional boss unlock', () => {
+  assert.equal(REGIONS.length, 20);
   let state = createInitialSaveData(1000);
   state = { ...state, player: { ...state.player, energy: 100, heroLevel: 3, attack: 20, defense: 14 } };
 
@@ -719,14 +757,14 @@ test('Real World Support: Skill Lv 15 perks (Cooking 2 quests), Bank interest, F
   assert.equal(claimedTask.ok, true);
 });
 
-test('Fantasy Exploration: 8 regions, 5+ locations + hidden, Day/Night, Companions, Village NPCs, and legacy save hydration', () => {
+test('Fantasy Exploration: 20 regions, 5+ locations + hidden, Day/Night, Companions, Village NPCs, and legacy save hydration', () => {
   assert.equal(COMPANIONS.length, 3);
   for (const reg of REGIONS) {
     assert.ok(reg.locations.length >= 6, `Expected >=6 locations in ${reg.id}`);
   }
 
   let state = createInitialSaveData(1000);
-  state = { ...state, player: { ...state.player, heroLevel: 16, attack: 60, defense: 45, hp: 50, money: 900_000, energy: 100 } };
+  state = { ...state, player: { ...state.player, heroLevel: 360, attack: 1100, defense: 750, hp: 500, money: 900_000, energy: 100 } };
 
   // Day/Night toggle increases target difficulty
   const qEasy = QUESTS.find((q) => q.id === 'quest_easy')!;
@@ -754,7 +792,7 @@ test('Fantasy Exploration: 8 regions, 5+ locations + hidden, Day/Night, Companio
   assert.equal(trained.ok, true);
   assert.equal(trained.state.player.attack, healed.state.player.attack + 2);
 
-  // Legacy save hydration preserves progress without crashing
+  // Legacy save hydration preserves progress without crashing & initializes v6 fields
   const legacyHydrated = hydrateSaveData({
     player: { day: 12, money: 99_000, heroLevel: 4 } as unknown as GameSaveData['player'],
   });
@@ -762,5 +800,198 @@ test('Fantasy Exploration: 8 regions, 5+ locations + hidden, Day/Night, Companio
   assert.equal(legacyHydrated.player.home.tier, null);
   assert.equal(legacyHydrated.player.businesses.length, 0);
   assert.equal(legacyHydrated.player.quickTasks.length, 3);
+  assert.equal(legacyHydrated.player.careerRank, 1);
+  assert.equal(legacyHydrated.player.quickBarSlots.length, 4);
+  assert.equal(legacyHydrated.player.regionProgress.reg_tier_20, 0);
 });
+
+test('Level 1-1000 Scaling: 20 Tiers, XP curve, compact formatter, procedural gear/shop/set bonuses, and +6..+15 upgrades', () => {
+  assert.equal(getXpToNextLevel(1), 60);
+  assert.ok(getXpToNextLevel(1000) > 12_000_000);
+  assert.equal(getHeroTier(1), 1);
+  assert.equal(getHeroTier(51), 2);
+  assert.equal(getHeroTier(1000), 20);
+  assert.equal(getTierMeta(20).materialPrefix, 'Selestial');
+  assert.equal(formatCompactNumber(1_250_000_000), '1.3B');
+
+  // Procedural gear + tier set bonus + tier shop
+  const wpnId = createProceduralGearId('weapon', 5, 'EPIC', 1);
+  const armId = createProceduralGearId('armor', 5, 'RARE', 2);
+  const accId = createProceduralGearId('accessory', 5, 'LEGENDARY', 3);
+  const wpn = resolveItemById(wpnId);
+  assert.ok(wpn);
+  assert.equal(wpn!.tier, 5);
+  assert.equal(wpn!.setId, 'tier_set_5');
+  assert.equal(wpn!.sellValue, Math.round(wpn!.price * 0.5));
+
+  const shopStock = getTierShopStock(210, 4);
+  assert.ok(shopStock.some((i) => i.tier === 5));
+  assert.ok(shopStock.some((i) => i.effectType === 'ENERGY_CRYSTAL'));
+
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: {
+      ...state.player,
+      heroLevel: 210,
+      money: 5_000_000_000,
+      weaponId: wpnId,
+      armorId: armId,
+      accessoryId: accId,
+      weaponUpgrade: 5,
+    },
+    inventory: [
+      ...state.inventory,
+      { itemId: wpnId, quantity: 1 },
+      { itemId: armId, quantity: 1 },
+      { itemId: accId, quantity: 1 },
+      { itemId: 'mat_ancient_ore', quantity: 10 },
+      { itemId: 'mat_rune_shard', quantity: 10 },
+      { itemId: 'mat_shadow_dust', quantity: 10 },
+    ],
+  };
+
+  const setBonus = getEquippedSetBonuses(state.player);
+  assert.equal(setBonus.activeSets.length, 1);
+  assert.equal(setBonus.activeSets[0]?.threePieceActive, true);
+  assert.ok(setBonus.attack > 6);
+
+  // +6..+15 upgrades have risk and succeed when rng * 100 >= failureRiskPct
+  const spec5 = getGearUpgradeSpec(state.player, 'weapon');
+  assert.equal(spec5?.failureRiskPct, 6);
+  const upSuccess = GameEngine.upgradeGear(state, 'weapon', 2000, () => 0.99);
+  assert.equal(upSuccess.ok, true);
+  assert.equal(upSuccess.state.player.weaponUpgrade, 6);
+
+  const upFail = GameEngine.upgradeGear(upSuccess.state, 'weapon', 3000, () => 0.01);
+  assert.equal(upFail.ok, true);
+  assert.equal(upFail.state.player.weaponUpgrade, 6);
+});
+
+test('Max Energy 500 Cap, Energy Crystals, Field Rest, Auto-Run Quest, Quick Bar, and Bulk Sell Commons', () => {
+  let state = createInitialSaveData(1000);
+  state = {
+    ...state,
+    player: {
+      ...state.player,
+      heroLevel: 500,
+      attack: 1800,
+      defense: 1200,
+      hp: 3000,
+      energy: 150,
+      money: 50_000_000,
+      mustRest: true,
+    },
+    inventory: [
+      { itemId: 'crys_energy_1', quantity: 4 },
+      { itemId: 'pot_tier_heal_5', quantity: 1 },
+      { itemId: createProceduralGearId('weapon', 3, 'COMMON', 0), quantity: 2 },
+      { itemId: 'mat_forest_herb', quantity: 3 },
+    ],
+  };
+
+  const baseMax = getPlayerMaxEnergy(state.player);
+  const absorb1 = GameEngine.useItem(state, 'crys_energy_1', 2000);
+  assert.equal(absorb1.ok, true);
+  assert.equal(getPlayerMaxEnergy(absorb1.state.player), baseMax + 2);
+
+  // Field Rest clears mustRest up to 2x/day
+  const rest1 = GameEngine.fieldRest(absorb1.state, 2500);
+  assert.equal(rest1.ok, true);
+  assert.equal(rest1.state.player.mustRest, false);
+  assert.equal(rest1.state.player.dailyFieldRestUsed, 1);
+
+  // Bulk sell commons sells COMMON gear but leaves materials/crystals/potions
+  const moneyBeforeBulk = rest1.state.player.money;
+  const bulk = GameEngine.bulkSellCommons(rest1.state, 3000);
+  assert.equal(bulk.ok, true);
+  assert.ok(bulk.state.player.money > moneyBeforeBulk);
+  assert.equal(bulk.state.inventory.some((e) => e.itemId.startsWith('proc_weapon_t3_COMMON')), false);
+  assert.equal(bulk.state.inventory.some((e) => e.itemId === 'mat_forest_herb'), true);
+
+  // Auto-run daily quest & QuickBar slots
+  const dailyQ = generateRegionDailyQuests(REGIONS[0]!, bulk.state.player.day, 0)[0]!;
+  const autoRes = GameEngine.autoRunQuest(
+    { ...bulk.state, player: { ...bulk.state.player, energy: 120 } },
+    dailyQ.id,
+    3,
+    () => 0.4,
+    4000
+  );
+  assert.equal(autoRes.ok, true);
+  assert.equal(autoRes.autoRunSummary?.runs, 3);
+  assert.equal(autoRes.autoRunSummary?.wins, 3);
+
+  const qb = GameEngine.setQuickBarSlot(autoRes.state, 0, 'pot_tier_heal_5');
+  assert.equal(qb.ok, true);
+  assert.equal(qb.state.player.quickBarSlots[0], 'pot_tier_heal_5');
+});
+
+test('Career Rank, Charity, Home Luxury, Business Franchise 25M Cap, Debug Override, and Lv 1000 Rebirth', () => {
+  let state = createInitialSaveData(1000);
+  const debugged = GameEngine.applyDebugOverride(state, { heroLevel: 1000, money: 5_000_000_000, energy: 450 }, 2000);
+  assert.equal(debugged.ok, true);
+  assert.equal(debugged.state.player.heroLevel, 1000);
+  assert.equal(debugged.state.player.money, 5_000_000_000);
+
+  // Promote Career & Donate Charity
+  const promoReady = {
+    ...debugged.state,
+    player: {
+      ...debugged.state.player,
+      day: 10,
+      daysWorkedTotal: 4,
+      skills: {
+        fitness: { level: 3, xp: 0 },
+        cooking: { level: 3, xp: 0 },
+        crafting: { level: 3, xp: 0 },
+        negotiation: { level: 3, xp: 0 },
+      },
+    },
+  };
+  const promo = GameEngine.promoteCareer(promoReady, 2500);
+  assert.equal(promo.ok, true);
+  assert.equal(promo.state.player.careerRank, 2);
+
+  const charity = GameEngine.donateCharity(promo.state, 1_000_000, 3000);
+  assert.equal(charity.ok, true);
+  assert.equal(charity.state.player.charityDonatedTotal, 1_000_000);
+
+  // Home Luxury & Business Franchise cap 25M/day
+  const withHomeAndBiz = {
+    ...charity.state,
+    player: {
+      ...charity.state.player,
+      home: { ...charity.state.player.home, tier: 'manor' as const },
+      businesses: [
+        { id: 'caravan' as const, level: 5, customName: 'Karavan Kosmos', specialtyId: 'car_silk', hasManager: true },
+      ],
+    },
+  };
+  const lux = GameEngine.upgradeHomeLuxury(withHomeAndBiz, 3500);
+  assert.equal(lux.ok, true);
+  assert.equal(lux.state.player.homeLuxuryLevel, 1);
+
+  const fran = GameEngine.upgradeBusinessFranchise(lux.state, 4000);
+  assert.equal(fran.ok, true);
+  assert.equal(fran.state.player.businessFranchiseLevel, 1);
+  const cappedDay = GameEngine.advanceDay(
+    { ...fran.state, player: { ...fran.state.player, businessFranchiseLevel: 40 } },
+    () => 0.9,
+    4500
+  );
+  assert.ok((cappedDay.state.player.lastDailyIncomeSummary?.netBusinessIncome ?? 0) <= 25_000_000);
+
+  // Rebirth at Lv 1000 after Tier 20 boss cleared
+  const readyForRebirth = {
+    ...cappedDay.state,
+    player: { ...cappedDay.state.player, lastBossClearedTier: 20 },
+  };
+  const rebirthed = GameEngine.performRebirth(readyForRebirth, 5000);
+  assert.equal(rebirthed.ok, true);
+  assert.equal(rebirthed.state.player.heroLevel, 1);
+  assert.equal(rebirthed.state.player.rebirthCount, 1);
+  assert.ok((rebirthed.state.player.rebirthTitle ?? '').length > 0);
+});
+
 

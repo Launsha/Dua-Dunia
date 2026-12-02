@@ -2,18 +2,26 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BottomNav } from './components/BottomNav';
 import { ConfirmNewGameModal } from './components/ConfirmNewGameModal';
+import { DebugMenuModal } from './components/DebugMenuModal';
 import { EndingModal } from './components/EndingModal';
 import { FantasyView } from './components/FantasyView';
 import { HeroSidebar } from './components/HeroSidebar';
 import { InventoryView } from './components/InventoryView';
 import { LogView } from './components/LogView';
+import { QuickBar } from './components/QuickBar';
 import { RandomEventModal } from './components/RandomEventModal';
 import { RealWorldView } from './components/RealWorldView';
 import { TitleScreen } from './components/TitleScreen';
 import { TopStatusBar } from './components/TopStatusBar';
 import { soundFx } from './game/audio';
 import { RANDOM_EVENT_MAP } from './game/config';
-import { createInitialSaveData, GameEngine, hydrateSaveData } from './game/engine';
+import {
+  createInitialSaveData,
+  GameEngine,
+  getPlayerMaxEnergy,
+  hydrateSaveData,
+  ScaleConfig,
+} from './game/engine';
 import type { ActionResult, ExploreOutcome, GameSaveData, GameTab } from './game/types';
 
 const STORAGE_KEY = 'duadunia_save_v1';
@@ -54,6 +62,8 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
   const [endingOpen, setEndingOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [versionTapCount, setVersionTapCount] = useState(0);
   const [lastExploreOutcome, setLastExploreOutcome] = useState<ExploreOutcome | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -146,9 +156,20 @@ export default function App() {
     applyAction(GameEngine.advanceDay(save), 'day');
   }, [applyAction, save]);
 
+  const handleVersionTap = useCallback(() => {
+    setVersionTapCount((prev) => {
+      const next = prev + 1;
+      if (next >= 7) {
+        setDebugOpen(true);
+        return 0;
+      }
+      return next;
+    });
+  }, []);
+
   // Keyboard shortcuts during gameplay
   useEffect(() => {
-    if (screen !== 'playing' || confirmNewGameOpen || endingOpen || Boolean(pendingEvent)) return;
+    if (screen !== 'playing' || confirmNewGameOpen || endingOpen || debugOpen || Boolean(pendingEvent)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === '1') setActiveTab('REAL');
@@ -160,7 +181,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, confirmNewGameOpen, endingOpen, pendingEvent, handleAdvanceDay, handleToggleMute]);
+  }, [screen, confirmNewGameOpen, endingOpen, debugOpen, pendingEvent, handleAdvanceDay, handleToggleMute]);
 
   const handleConfirmNewGame = () => {
     const fresh = createInitialSaveData();
@@ -186,6 +207,9 @@ export default function App() {
   }
 
   const totalInventoryItems = save.inventory.reduce((sum, entry) => sum + entry.quantity, 0);
+  const canRebirthInEnding =
+    save.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+    (save.player.lastBossClearedTier >= 20 || Boolean(save.player.regionBossCleared?.reg_tier_20));
 
   return (
     <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] flex flex-col">
@@ -224,6 +248,14 @@ export default function App() {
               )}
             </AnimatePresence>
 
+            {/* Quick Bar (4 Consumable Slots) */}
+            <QuickBar
+              save={save}
+              onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
+              onSetSlot={(slotIdx, itemId) => applyAction(GameEngine.setQuickBarSlot(save, slotIdx, itemId), 'click')}
+              onToggleCollapse={() => applyAction(GameEngine.toggleQuickBarCollapsed(save), 'click')}
+            />
+
             {/* Tab Views */}
             <AnimatePresence mode="wait">
               <motion.div
@@ -251,6 +283,8 @@ export default function App() {
                     onChatFriend={(friendId) => applyAction(GameEngine.chatWithFriend(save, friendId), 'click')}
                     onClaimWeekend={(mode) => applyAction(GameEngine.claimWeekendActivity(save, mode), 'rest')}
                     onClaimQuickTask={(taskId) => applyAction(GameEngine.claimQuickTask(save, taskId), 'coin')}
+                    onPromoteCareer={() => applyAction(GameEngine.promoteCareer(save), 'coin')}
+                    onDonateCharity={(amount) => applyAction(GameEngine.donateCharity(save, amount), 'coin')}
                   />
                 )}
 
@@ -259,6 +293,11 @@ export default function App() {
                     save={save}
                     lastExploreOutcome={lastExploreOutcome}
                     onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
+                    onAutoRunQuest={(questId, maxRuns) =>
+                      applyAction(GameEngine.autoRunQuest(save, questId, maxRuns), 'battle')
+                    }
+                    onFieldRest={() => applyAction(GameEngine.fieldRest(save), 'rest')}
+                    onPerformRebirth={() => applyAction(GameEngine.performRebirth(save), 'day')}
                     onExploreRegion={(regionId) => applyAction(GameEngine.exploreRegion(save, regionId), 'click')}
                     onVisitLocation={(regionId, locationId) =>
                       applyAction(GameEngine.visitRegionLocation(save, regionId, locationId), 'click')
@@ -284,12 +323,14 @@ export default function App() {
                     onBuyFurniture={(furnId) => applyAction(GameEngine.buyAndPlaceFurniture(save, furnId), 'coin')}
                     onCustomizeHome={(updates) => applyAction(GameEngine.customizeHome(save, updates), 'click')}
                     onPayHomeUpkeep={() => applyAction(GameEngine.payHomeUpkeep(save), 'coin')}
+                    onUpgradeHomeLuxury={() => applyAction(GameEngine.upgradeHomeLuxury(save), 'coin')}
                     onBuildBusiness={(bizId) => applyAction(GameEngine.buildBusiness(save, bizId), 'coin')}
                     onUpgradeBusiness={(bizId) => applyAction(GameEngine.upgradeBusiness(save, bizId), 'coin')}
                     onHireManager={(bizId) => applyAction(GameEngine.hireBusinessManager(save, bizId), 'coin')}
                     onCustomizeBusiness={(bizId, updates) =>
                       applyAction(GameEngine.customizeBusiness(save, bizId, updates), 'click')
                     }
+                    onUpgradeBusinessFranchise={() => applyAction(GameEngine.upgradeBusinessFranchise(save), 'coin')}
                     onToggleTimeOfDay={() => applyAction(GameEngine.toggleTimeOfDay(save), 'click')}
                     onBuyCompanion={(compId) => applyAction(GameEngine.buyCompanion(save, compId), 'coin')}
                     onSetActiveCompanion={(compId) => applyAction(GameEngine.setActiveCompanion(save, compId), 'click')}
@@ -309,6 +350,7 @@ export default function App() {
                       applyAction(GameEngine.useItem(save, itemId, Date.now(), targetRegionId), 'rest')
                     }
                     onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
+                    onBulkSellCommons={() => applyAction(GameEngine.bulkSellCommons(save), 'coin')}
                   />
                 )}
 
@@ -316,13 +358,15 @@ export default function App() {
                   <LogView
                     save={save}
                     onRequestNewGame={() => setConfirmNewGameOpen(true)}
+                    onVersionTap={handleVersionTap}
+                    versionTapCount={versionTapCount}
                   />
                 )}
               </motion.div>
             </AnimatePresence>
           </div>
 
-          <HeroSidebar save={save} />
+          <HeroSidebar save={save} onVersionTap={handleVersionTap} />
         </div>
       </main>
 
@@ -346,6 +390,11 @@ export default function App() {
         totalDays={save.player.day}
         questsWon={save.player.questsWon}
         totalMoneyEarned={save.player.totalMoneyEarned}
+        canRebirth={canRebirthInEnding}
+        onPerformRebirth={() => {
+          setEndingOpen(false);
+          applyAction(GameEngine.performRebirth(save), 'day');
+        }}
         onPlayAgain={handleConfirmNewGame}
         onContinueExploring={() => setEndingOpen(false)}
       />
@@ -354,6 +403,16 @@ export default function App() {
         open={confirmNewGameOpen}
         onConfirm={handleConfirmNewGame}
         onCancel={() => setConfirmNewGameOpen(false)}
+      />
+
+      <DebugMenuModal
+        open={debugOpen}
+        currentLevel={save.player.heroLevel}
+        currentMoney={save.player.money}
+        currentEnergy={save.player.energy}
+        maxEnergy={getPlayerMaxEnergy(save.player)}
+        onApply={(overrides) => applyAction(GameEngine.applyDebugOverride(save, overrides), 'click')}
+        onClose={() => setDebugOpen(false)}
       />
     </div>
   );

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
-  Award,
   AlertCircle,
+  Award,
   BookOpen,
   Compass,
   Crown,
+  FastForward,
   Flame,
   Heart,
   Info,
@@ -20,20 +21,21 @@ import {
   Sun,
   Sword,
   Swords,
+  Tent,
   X,
 } from 'lucide-react';
 import {
   BESTIARY_MILESTONES,
   ENEMY_LABELS,
   GameConfig,
-  ITEM_MAP,
   QUESTS,
-  QUEST_MAP,
   REGIONS,
 } from '../game/config';
 import {
   calculateWinChance,
+  formatCompactNumber,
   formatRupiah,
+  generateRegionDailyQuests,
   getAccessoryLuckBonus,
   getActiveCompanion,
   getBestiaryBonuses,
@@ -43,6 +45,7 @@ import {
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
   getHeroPower,
+  getHeroTier,
   getPlayerMaxHp,
   getPlayerQuestExtraWinBonusPct,
   getQuestAccessStatus,
@@ -50,8 +53,12 @@ import {
   getQuestTargetDifficulty,
   getSkillLevel,
   getSkillMilestoneBonuses,
+  getTierMeta,
   getWeatherMeta,
   getXpToNextLevel,
+  resolveItemById,
+  resolveQuestById,
+  ScaleConfig,
 } from '../game/engine';
 import type {
   BusinessId,
@@ -59,6 +66,7 @@ import type {
   ExploreOutcome,
   GameSaveData,
   HomeTierId,
+  QuestDefinition,
   QuestDifficulty,
   RoomId,
   WallThemeId,
@@ -71,6 +79,9 @@ interface FantasyViewProps {
   save: GameSaveData;
   lastExploreOutcome: ExploreOutcome | null;
   onRunQuest: (questId: string) => void;
+  onAutoRunQuest: (questId: string, maxRuns: number) => void;
+  onFieldRest: () => void;
+  onPerformRebirth: () => void;
   onExploreRegion: (regionId: string) => void;
   onVisitLocation: (regionId: string, locationId: string) => void;
   onUseMapFragment: (regionId: string) => void;
@@ -87,10 +98,12 @@ interface FantasyViewProps {
   onBuyFurniture: (furnitureId: string) => void;
   onCustomizeHome: (updates: { customName?: string; wallTheme?: WallThemeId; favoriteDecorId?: string | null }) => void;
   onPayHomeUpkeep: () => void;
+  onUpgradeHomeLuxury: () => void;
   onBuildBusiness: (businessId: BusinessId) => void;
   onUpgradeBusiness: (businessId: BusinessId) => void;
   onHireManager: (businessId: BusinessId) => void;
   onCustomizeBusiness: (businessId: BusinessId, updates: { customName?: string; specialtyId?: string }) => void;
+  onUpgradeBusinessFranchise: () => void;
   onToggleTimeOfDay: () => void;
   onBuyCompanion: (companionId: string) => void;
   onSetActiveCompanion: (companionId: string | null) => void;
@@ -114,6 +127,9 @@ export function FantasyView({
   save,
   lastExploreOutcome,
   onRunQuest,
+  onAutoRunQuest,
+  onFieldRest,
+  onPerformRebirth,
   onExploreRegion,
   onVisitLocation,
   onUseMapFragment,
@@ -130,10 +146,12 @@ export function FantasyView({
   onBuyFurniture,
   onCustomizeHome,
   onPayHomeUpkeep,
+  onUpgradeHomeLuxury,
   onBuildBusiness,
   onUpgradeBusiness,
   onHireManager,
   onCustomizeBusiness,
+  onUpgradeBusinessFranchise,
   onToggleTimeOfDay,
   onBuyCompanion,
   onSetActiveCompanion,
@@ -143,6 +161,7 @@ export function FantasyView({
 }: FantasyViewProps) {
   const [subTab, setSubTab] = useState<FantasySubTab>('MAP');
   const [selectedRegionId, setSelectedRegionId] = useState<string>('ALL');
+  const [showAllRegions, setShowAllRegions] = useState<boolean>(false);
   const [infoQuestId, setInfoQuestId] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
 
@@ -150,6 +169,11 @@ export function FantasyView({
   const maxHp = getPlayerMaxHp(player);
   const xpNeeded = getXpToNextLevel(player.heroLevel);
   const heroPower = getHeroPower(player);
+  const heroTier = getHeroTier(player.heroLevel);
+  const tierMeta = getTierMeta(heroTier);
+  const tierLevelProgress = ((player.heroLevel - 1) % ScaleConfig.LEVELS_PER_TIER) + 1;
+  const tierProgressPct = Math.min(100, Math.round((tierLevelProgress / ScaleConfig.LEVELS_PER_TIER) * 100));
+
   const weapon = getEquippedWeapon(player);
   const armor = getEquippedArmor(player);
   const accessory = getEquippedAccessory(player);
@@ -178,10 +202,13 @@ export function FantasyView({
   const mapFragmentCount = inventory.find((e) => e.itemId === 'item_map_fragment')?.quantity ?? 0;
 
   const isInjured = player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST;
-  const hpPct = Math.max(0, Math.min(100, Math.round((player.hp / maxHp) * 100)));
-  const xpPct = Math.max(0, Math.min(100, Math.round((player.xp / xpNeeded) * 100)));
+  const hpPct = Math.max(0, Math.min(100, Math.round((player.hp / Math.max(1, maxHp)) * 100)));
+  const xpPct = Math.max(0, Math.min(100, Math.round((player.xp / Math.max(1, xpNeeded)) * 100)));
+  const fieldRestsLeft = Math.max(0, ScaleConfig.DAILY_FIELD_REST_LIMIT - (player.dailyFieldRestUsed ?? 0));
 
-  const lastQuest = player.lastCompletedQuestId ? QUEST_MAP[player.lastCompletedQuestId] ?? null : null;
+  const lastQuest = player.lastCompletedQuestId
+    ? resolveQuestById(player.lastCompletedQuestId, player)
+    : null;
   const lastQuestAccess = lastQuest ? getQuestAccessStatus(lastQuest, player) : null;
   const lastQuestCost = lastQuest
     ? player.teleportScrollActive
@@ -194,16 +221,40 @@ export function FantasyView({
     player.energy >= lastQuestCost &&
     !isInjured;
 
-  const visibleQuests = QUESTS.filter(
-    (q) =>
-      (tierFilter === 'ALL' || q.difficulty === tierFilter) &&
-      (selectedRegionId === 'ALL' || q.regionId === selectedRegionId)
+  // Combine static quests + daily procedural quests for current hero tier region (or selected region)
+  const targetRegionForDaily =
+    selectedRegionId !== 'ALL'
+      ? REGIONS.find((r) => r.id === selectedRegionId) ?? REGIONS[0]
+      : REGIONS.find((r) => (r.tier ?? 1) === heroTier) ?? REGIONS[0];
+
+  const dynamicQuestsForRegion = targetRegionForDaily
+    ? generateRegionDailyQuests(targetRegionForDaily, player.day, player.rebirthCount ?? 0)
+    : [];
+
+  const combinedQuestsMap = new Map<string, QuestDefinition>();
+  for (const q of QUESTS) {
+    if (selectedRegionId === 'ALL' || q.regionId === selectedRegionId) {
+      combinedQuestsMap.set(q.id, q);
+    }
+  }
+  for (const dq of dynamicQuestsForRegion) {
+    combinedQuestsMap.set(dq.id, dq);
+  }
+  const visibleQuests = Array.from(combinedQuestsMap.values()).filter(
+    (q) => tierFilter === 'ALL' || q.difficulty === tierFilter
   );
+
+  const visibleRegions = showAllRegions
+    ? REGIONS
+    : REGIONS.filter((r) => player.heroLevel >= r.unlockLevel || (r.tier ?? 1) <= heroTier + 1);
 
   const bounties = player.bounties ?? [];
   const dungeon = player.dungeon;
   const weather = getWeatherMeta(player.weather ?? 'CLEAR');
   const extraWinPct = getPlayerQuestExtraWinBonusPct(player);
+  const canRebirth =
+    player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+    (player.lastBossClearedTier >= 20 || Boolean(player.regionBossCleared?.reg_tier_20));
 
   useEffect(() => {
     if (!infoQuestId) return;
@@ -225,8 +276,16 @@ export function FantasyView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="text-[11px] font-medium text-[#8b5cf6] tracking-wide flex flex-wrap items-center gap-2">
-              <span>Dunia Pedang &amp; Sihir · Level {player.heroLevel}</span>
-              {player.streakCosmeticUnlocked && (
+              <span>
+                Tier {heroTier}/20 ({tierMeta.name}) · Level {player.heroLevel}/1000
+              </span>
+              {player.rebirthCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[#f59e0b] font-semibold">
+                  <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{player.rebirthTitle}</span>
+                </span>
+              )}
+              {player.streakCosmeticUnlocked && !player.rebirthCount && (
                 <span className="inline-flex items-center gap-1 text-[#f59e0b]">
                   <Award className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{GameConfig.STREAK_COSMETIC_TITLE}</span>
@@ -238,11 +297,34 @@ export function FantasyView({
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-sm font-mono tabular-nums text-[#e6e2d8]">
-            <span className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-mono tabular-nums text-[#e6e2d8]">
+            <span className="flex items-center gap-1.5 mr-2">
               <Sword className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
-              <span>Kekuatan {heroPower}</span>
+              <span>Kekuatan {formatCompactNumber(heroPower)}</span>
             </span>
+            <button
+              type="button"
+              disabled={fieldRestsLeft <= 0}
+              onClick={onFieldRest}
+              className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0f0f14] hover:bg-[#8b5cf6]/20 disabled:opacity-45 border border-[#8b5cf6]/35 text-xs font-semibold text-[#e9d5ff] flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Tent className="w-3.5 h-3.5 text-[#a78bfa]" aria-hidden="true" />
+              <span>Istirahat Lapangan ({fieldRestsLeft}/{ScaleConfig.DAILY_FIELD_REST_LIMIT})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Tier Progress Bar */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-mono text-[#9e9a91]">
+            <span>Progres Tier {heroTier}: {tierMeta.regionTheme}</span>
+            <span>{tierLevelProgress}/{ScaleConfig.LEVELS_PER_TIER} Lv ({tierProgressPct}%)</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#f59e0b] transition-[width] duration-200"
+              style={{ width: `${tierProgressPct}%` }}
+            />
           </div>
         </div>
 
@@ -255,7 +337,7 @@ export function FantasyView({
                 <span>HP Pahlawan</span>
               </span>
               <span className="font-mono text-[#f3f1ec]">
-                {player.hp}/{maxHp}
+                {formatCompactNumber(player.hp)}/{formatCompactNumber(maxHp)}
               </span>
             </div>
             <div
@@ -283,7 +365,7 @@ export function FantasyView({
                 <span>Pengalaman (XP)</span>
               </span>
               <span className="font-mono text-[#f3f1ec]">
-                {player.xp}/{xpNeeded}
+                {formatCompactNumber(player.xp)}/{formatCompactNumber(xpNeeded)}
               </span>
             </div>
             <div
@@ -305,11 +387,11 @@ export function FantasyView({
         {/* Equipped summary */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#a8a49c] pt-1 border-t border-white/[0.06] tabular-nums">
           <span>
-            Serangan: <strong className="text-[#f3f1ec]">{totalAttack}</strong>
+            Serangan: <strong className="text-[#f3f1ec]">{formatCompactNumber(totalAttack)}</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Pertahanan: <strong className="text-[#f3f1ec]">{totalDefense}</strong>
+            Pertahanan: <strong className="text-[#f3f1ec]">{formatCompactNumber(totalDefense)}</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
@@ -358,6 +440,31 @@ export function FantasyView({
         </div>
       </section>
 
+      {/* Level 1000 Rebirth Panel */}
+      {(player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL || player.rebirthCount > 0) && (
+        <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/45 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold text-[#f59e0b] flex items-center gap-1.5">
+              <Crown className="w-4 h-4" aria-hidden="true" />
+              <span>Reinkarnasi Abadi (Rebirth #{player.rebirthCount})</span>
+            </h2>
+            <p className="text-xs text-[#cbc6bc]">
+              {canRebirth
+                ? `Level 1000 & Kaisar Kosmos telah tercapai! Lakukan Reinkarnasi untuk memulai lagi di Lv 1 dengan +${ScaleConfig.REBIRTH_STAT_BONUS_PCT}% stat permanen kumulatif.`
+                : `Bonus permanen aktif: +${(player.rebirthCount ?? 0) * ScaleConfig.REBIRTH_STAT_BONUS_PCT}% stat. Capai Level 1000 & kalahkan Kaisar Kosmos untuk Reinkarnasi berikutnya.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!canRebirth}
+            onClick={onPerformRebirth}
+            className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
+          >
+            {canRebirth ? 'Lakukan Reinkarnasi' : 'Belum Memenuhi Syarat'}
+          </button>
+        </section>
+      )}
+
       {/* Rest Warning Banner when injured / defeated */}
       {isInjured && (
         <section
@@ -371,12 +478,21 @@ export function FantasyView({
                 Pahlawan Terluka &amp; Harus Istirahat
               </h2>
               <p className="text-sm text-[#e6e2d8]">
-                Setelah kekalahan atau HP kritis, pahlawan wajib beristirahat di Dunia Nyata atau meminum Ramuan Penyembuh sebelum misi berikutnya.
+                Setelah kekalahan atau HP kritis, gunakan Istirahat Lapangan, minum Ramuan Penyembuh, atau beristirahat di Dunia Nyata.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {fieldRestsLeft > 0 && (
+              <button
+                type="button"
+                onClick={onFieldRest}
+                className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
+              >
+                Istirahat Lapangan ({fieldRestsLeft})
+              </button>
+            )}
             {healingCount > 0 && (
               <button
                 type="button"
@@ -447,11 +563,11 @@ export function FantasyView({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
                 <div className="rounded-xl bg-[#0f0f14] p-2.5">
                   <div className="text-[#8e8a82]">Kerusakan</div>
-                  <div className="text-sm font-semibold text-[#ef4444]">-{lastBattleReport.damageTaken} HP</div>
+                  <div className="text-sm font-semibold text-[#ef4444]">-{formatCompactNumber(lastBattleReport.damageTaken)} HP</div>
                 </div>
                 <div className="rounded-xl bg-[#0f0f14] p-2.5">
                   <div className="text-[#8e8a82]">XP Didapat</div>
-                  <div className="text-sm font-semibold text-[#a78bfa]">+{lastBattleReport.xpGained} XP</div>
+                  <div className="text-sm font-semibold text-[#a78bfa]">+{formatCompactNumber(lastBattleReport.xpGained)} XP</div>
                 </div>
                 <div className="rounded-xl bg-[#0f0f14] p-2.5">
                   <div className="text-[#8e8a82]">Jarahan</div>
@@ -479,35 +595,44 @@ export function FantasyView({
             </section>
           )}
 
-          {/* World Map (8 Regions + 6 Locations + Explore + Reputation + Regional Boss) */}
+          {/* World Map (20 Scaled Regions) */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
                   <MapIcon className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
-                  <span>Peta Dunia ({REGIONS.length} Wilayah &amp; Lokasi)</span>
+                  <span>Peta Dunia ({REGIONS.length} Wilayah Tier 1–20)</span>
                 </h2>
                 <p className="text-xs text-[#9e9a91]">
                   Cuaca: <strong className="text-[#f3f1ec]">{weather.label}</strong> ·{' '}
                   {player.timeOfDay === 'NIGHT' ? 'Malam (+6 sulit, +25% XP)' : 'Siang (Normal)'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onToggleTimeOfDay}
-                className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#e6e2d8] flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {player.timeOfDay === 'NIGHT' ? (
-                  <Sun className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
-                ) : (
-                  <Moon className="w-3.5 h-3.5 text-[#a78bfa]" aria-hidden="true" />
-                )}
-                <span>{player.timeOfDay === 'NIGHT' ? 'Ubah Siang' : 'Mode Malam'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAllRegions((prev) => !prev)}
+                  className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#a78bfa] whitespace-nowrap"
+                >
+                  {showAllRegions ? 'Tampilkan Sesuai Level' : `Semua ${REGIONS.length} Wilayah`}
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleTimeOfDay}
+                  className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#e6e2d8] flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {player.timeOfDay === 'NIGHT' ? (
+                    <Sun className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-[#a78bfa]" aria-hidden="true" />
+                  )}
+                  <span>{player.timeOfDay === 'NIGHT' ? 'Ubah Siang' : 'Mode Malam'}</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {REGIONS.map((region) => {
+              {visibleRegions.map((region) => {
                 const unlocked = player.heroLevel >= region.unlockLevel;
                 const progress = player.regionProgress?.[region.id] ?? 0;
                 const rep = player.regionReputation?.[region.id] ?? 0;
@@ -519,7 +644,7 @@ export function FantasyView({
                 const canExplore = unlocked && player.energy >= region.exploreEnergyCost;
                 const canChallengeBoss = bossReady && !isInjured && player.energy >= 25;
                 const isFiltered = selectedRegionId === region.id;
-                const matNames = region.materialIds.map((id) => ITEM_MAP[id]?.name ?? id).join(', ');
+                const matNames = region.materialIds.map((id) => resolveItemById(id)?.name ?? id).join(', ');
 
                 return (
                   <div
@@ -532,7 +657,10 @@ export function FantasyView({
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5">
                           {!unlocked && <Lock className="w-4 h-4 text-[#8e8a82]" aria-hidden="true" />}
-                          <span>{region.name}</span>
+                          <span>
+                            {region.tier ? `T${region.tier} · ` : ''}
+                            {region.name}
+                          </span>
                         </h3>
                         <span className="text-xs font-mono text-[#a78bfa]">
                           Lv {region.unlockLevel}+ · Rep {rep}
@@ -659,14 +787,16 @@ export function FantasyView({
             </div>
           </section>
 
-          {/* Quest List */}
+          {/* Quest List (Static + Procedural Tier Quests + Auto-Run) */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
                 <Swords className="w-4 h-4 text-[#8b5cf6]" aria-hidden="true" />
                 <span>
-                  Pilih Misi Otomatis ({visibleQuests.length})
-                  {selectedRegionId !== 'ALL' ? ` · ${REGIONS.find((r) => r.id === selectedRegionId)?.name ?? ''}` : ''}
+                  Daftar Misi ({visibleQuests.length})
+                  {selectedRegionId !== 'ALL'
+                    ? ` · ${REGIONS.find((r) => r.id === selectedRegionId)?.name ?? ''}`
+                    : ` · Misi Harian Tier ${heroTier}`}
                 </span>
               </h2>
 
@@ -735,8 +865,12 @@ export function FantasyView({
                 const isInfoOpen = infoQuestId === quest.id;
                 const powerDeficit = Math.max(0, suggestedMinPower - heroPower);
 
-                const commonDropNames = quest.lootPool.map((id) => ITEM_MAP[id]?.name ?? id).join(', ');
-                const rareDropName = quest.rareDropId ? ITEM_MAP[quest.rareDropId]?.name : null;
+                const commonDropNames = quest.lootPool
+                  .map((id) => resolveItemById(id)?.name ?? id)
+                  .join(', ');
+                const rareDropName = quest.rareDropId
+                  ? resolveItemById(quest.rareDropId)?.name ?? quest.rareDropId
+                  : null;
 
                 return (
                   <div
@@ -773,8 +907,11 @@ export function FantasyView({
                         </div>
                       </div>
 
-                      {(quest.chainId || quest.isDaily || quest.isHidden) && (
+                      {(quest.chainId || quest.isDaily || quest.isHidden || (quest.tier && quest.tier > 1)) && (
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                          {quest.tier && quest.tier > 1 && (
+                            <span className="text-[#a78bfa]">Tier {quest.tier}</span>
+                          )}
                           {quest.chainId && (
                             <span className="text-[#38bdf8]">Rantai Langkah {quest.chainStep}/3</span>
                           )}
@@ -807,12 +944,14 @@ export function FantasyView({
                             </button>
                           </div>
                           <p className="text-[#e6e2d8]">
-                            Kekuatan minimum disarankan: <strong className="font-mono text-[#f59e0b]">{suggestedMinPower}</strong>{' '}
-                            (peluang ≥50%; ideal <strong className="font-mono text-[#a78bfa]">{targetDiff}</strong> untuk 75%).
+                            Kekuatan minimum disarankan:{' '}
+                            <strong className="font-mono text-[#f59e0b]">{formatCompactNumber(suggestedMinPower)}</strong>{' '}
+                            (peluang ≥50%; ideal <strong className="font-mono text-[#a78bfa]">{formatCompactNumber(targetDiff)}</strong> untuk 75%).
                           </p>
                           <p className="text-[#9e9a91]">
-                            Musuh: {quest.enemies} · Kekuatanmu: <strong className="font-mono text-[#f3f1ec]">{heroPower}</strong>{' '}
-                            {powerDeficit > 0 ? `(butuh +${powerDeficit} lagi)` : '(memenuhi syarat)'}
+                            Musuh: {quest.enemies} · Kekuatanmu:{' '}
+                            <strong className="font-mono text-[#f3f1ec]">{formatCompactNumber(heroPower)}</strong>{' '}
+                            {powerDeficit > 0 ? `(butuh +${formatCompactNumber(powerDeficit)} lagi)` : '(memenuhi syarat)'}
                           </p>
                           <p className="text-[#9e9a91]">
                             Jarahan: {commonDropNames}
@@ -824,27 +963,42 @@ export function FantasyView({
                       <p className="text-sm text-[#a8a49c]">{quest.subtitle}</p>
 
                       <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-1">
-                        {TIER_LABELS[quest.difficulty]} · Rekomendasi Lv {quest.recommendedLevel} · -{effectiveEnergyCost} Energi · +{quest.xpReward} XP
+                        {TIER_LABELS[quest.difficulty]} · Rek. Lv {quest.recommendedLevel} · -{effectiveEnergyCost} Energi · +{formatCompactNumber(quest.xpReward)} XP
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={!canLaunch}
-                      onClick={() => onRunQuest(quest.id)}
-                      className="press-scale min-h-[48px] w-full px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
-                    >
-                      <Shield className="w-4 h-4" aria-hidden="true" />
-                      <span>
-                        {!levelUnlocked
-                          ? access.reason ?? `Buka di Level ${quest.unlockLevel}`
-                          : isInjured
-                            ? 'Butuh Istirahat'
-                            : !hasEnergy
-                              ? 'Energi Kurang'
-                              : 'Mulai Misi'}
-                      </span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!canLaunch}
+                        onClick={() => onRunQuest(quest.id)}
+                        className="press-scale min-h-[48px] flex-1 px-4 py-2.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <Shield className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {!levelUnlocked
+                            ? access.reason ?? `Buka di Level ${quest.unlockLevel}`
+                            : isInjured
+                              ? 'Butuh Istirahat'
+                              : !hasEnergy
+                                ? 'Energi Kurang'
+                                : 'Mulai Misi'}
+                        </span>
+                      </button>
+
+                      {levelUnlocked && !isBoss && (
+                        <button
+                          type="button"
+                          disabled={!canLaunch}
+                          onClick={() => onAutoRunQuest(quest.id, 5)}
+                          title="Jalankan otomatis hingga 5 kali beruntun"
+                          className="press-scale min-h-[48px] px-3 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-[#e6e2d8] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>5×</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -861,6 +1015,7 @@ export function FantasyView({
           onBuyFurniture={onBuyFurniture}
           onCustomizeHome={onCustomizeHome}
           onPayHomeUpkeep={onPayHomeUpkeep}
+          onUpgradeHomeLuxury={onUpgradeHomeLuxury}
         />
       )}
 
@@ -871,6 +1026,7 @@ export function FantasyView({
           onUpgradeBusiness={onUpgradeBusiness}
           onHireManager={onHireManager}
           onCustomizeBusiness={onCustomizeBusiness}
+          onUpgradeBusinessFranchise={onUpgradeBusinessFranchise}
         />
       )}
 
@@ -901,7 +1057,9 @@ export function FantasyView({
               {bounties.map((bounty) => {
                 const pct = Math.min(100, Math.round((bounty.currentCount / bounty.targetCount) * 100));
                 const canClaim = !bounty.claimed && bounty.currentCount >= bounty.targetCount;
-                const rewardItemName = bounty.rewardItemId ? ITEM_MAP[bounty.rewardItemId]?.name : null;
+                const rewardItemName = bounty.rewardItemId
+                  ? resolveItemById(bounty.rewardItemId)?.name ?? bounty.rewardItemId
+                  : null;
 
                 return (
                   <div
@@ -917,7 +1075,7 @@ export function FantasyView({
                       </div>
                       <p className="text-sm text-[#a8a49c]">{bounty.description}</p>
                       <p className="text-xs font-mono text-[#f59e0b]">
-                        Hadiah: {formatRupiah(bounty.rewardMoney)} · +{bounty.rewardXp} XP
+                        Hadiah: {formatRupiah(bounty.rewardMoney)} · +{formatCompactNumber(bounty.rewardXp)} XP
                         {rewardItemName ? ` · +1 ${rewardItemName}` : ''}
                       </p>
                       <div className="h-1.5 rounded-full bg-[#0f0f14] overflow-hidden">

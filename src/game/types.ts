@@ -1,6 +1,6 @@
 export type WorldType = 'REAL' | 'FANTASY';
 
-export type ItemRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC';
+export type ItemRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'MYTHIC';
 
 export type ItemType =
   | 'weapon'
@@ -22,7 +22,9 @@ export type ItemEffectType =
   | 'ACC_MAX_HP'
   | 'ACC_LOOT'
   | 'HEAL_HP'
+  | 'HEAL_PCT_HP'
   | 'RESTORE_ENERGY'
+  | 'ENERGY_CRYSTAL'
   | 'FOCUS_WIN'
   | 'SHIELD_SURVIVE'
   | 'TREASURE_LOOT'
@@ -298,6 +300,22 @@ export interface PlayerState {
   completedQuestIds: Record<string, boolean>;
   dailyQuestsCompletedDay: number;
   dailyQuestsCompletedIds: string[];
+  // Level 1-1000 scaling & late-game systems
+  careerRank: number;
+  daysWorkedTotal: number;
+  charityDonatedTotal: number;
+  charityRepBonusPct: number;
+  rebirthCount: number;
+  rebirthTitle: string | null;
+  homeLuxuryLevel: number;
+  businessFranchiseLevel: number;
+  energyCrystalsUsed: Record<number, number>;
+  totalEnergyCrystalsUsed: number;
+  permanentCrystalMaxEnergy: number;
+  dailyEnergyConsumablesUsed: number;
+  dailyFieldRestUsed: number;
+  quickBarSlots: Array<string | null>;
+  quickBarCollapsed: boolean;
 }
 
 export interface Item {
@@ -315,6 +333,9 @@ export interface Item {
   effectValue?: number;
   equipSlot?: EquipSlot | null;
   effectPreview?: string;
+  tier?: number;
+  crystalTier?: number;
+  affix?: string | null;
 }
 
 export interface InventoryEntry {
@@ -339,15 +360,19 @@ export interface JobDefinition {
   unlockDay: number;
   requiredSkillId?: SkillId;
   requiredSkillLevel?: number;
+  category?: string;
+  minCareerRank?: number;
 }
 
 export interface RecoveryActionDefinition {
-  id: 'EAT' | 'REST';
+  id: string;
   name: string;
   subtitle: string;
   moneyCost: number;
   energyRestore: number;
   hpRestore: number;
+  kind?: 'FOOD' | 'REST';
+  minLevel?: number;
 }
 
 export interface SkillDefinition {
@@ -387,9 +412,12 @@ export interface WorkshopRecipeDefinition {
 
 export interface RegionDefinition {
   id: string;
+  tier?: number;
   name: string;
   subtitle: string;
   unlockLevel: number;
+  maxLevel?: number;
+  prevRegionId?: string | null;
   exploreEnergyCost: number;
   enemyTypes: EnemyType[];
   materialIds: string[];
@@ -407,6 +435,7 @@ export interface RegionDefinition {
 export interface QuestDefinition {
   id: string;
   regionId?: string;
+  tier?: number;
   difficulty: QuestDifficulty;
   enemyType: EnemyType;
   name: string;
@@ -472,7 +501,8 @@ export type GoalType =
   | 'SAVE_MONEY'
   | 'SURVIVE_DAYS'
   | 'HERO_LEVEL'
-  | 'DEFEAT_BOSS';
+  | 'DEFEAT_BOSS'
+  | 'DEFEAT_FINAL_BOSS';
 
 export interface GoalReward {
   label: string;
@@ -533,11 +563,20 @@ export interface GameSaveData {
   battleHistory: BattleReport[];
 }
 
+export interface AutoRunSummary {
+  runs: number;
+  wins: number;
+  losses: number;
+  totalXp: number;
+  shieldUsed: number;
+}
+
 export interface ActionResult {
   state: GameSaveData;
   message: string;
   ok: boolean;
   battleReport?: BattleReport;
+  autoRunSummary?: AutoRunSummary;
   exploreOutcome?: ExploreOutcome;
   eventTriggered?: string | null;
   pendingEvent?: RandomEventDefinition | null;

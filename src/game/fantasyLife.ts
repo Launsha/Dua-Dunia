@@ -9,12 +9,14 @@ import {
   ITEM_SETS,
   ITEMS,
 } from './config';
+import { getTierMeta, resolveDynamicItem } from './scaling';
 import type {
   BusinessDefinition,
   BusinessId,
   CompanionDefinition,
   HomeTierDefinition,
   Item,
+  ItemSetDefinition,
   OwnedBusinessState,
   PlayerState,
   QuestDefinition,
@@ -22,6 +24,10 @@ import type {
   RoomId,
   WeatherType,
 } from './types';
+
+export function resolveItemById(id: string): Item | null {
+  return ITEM_MAP[id] ?? resolveDynamicItem(id);
+}
 
 export function getHomeTierDef(tierId: PlayerState['home']['tier']): HomeTierDefinition | null {
   if (!tierId) return null;
@@ -32,6 +38,14 @@ export function getRoomUpgradeCost(roomId: RoomId, currentLevel: number): number
   const def = HOME_ROOMS.find((r) => r.id === roomId);
   if (!def) return 50_000;
   return Math.round(def.baseCost * (1 + currentLevel * 0.65));
+}
+
+export function getHomeLuxuryCost(currentLuxuryLevel: number): number {
+  return Math.round((500_000 * Math.pow(2.2, Math.max(0, currentLuxuryLevel))) / 1000) * 1000;
+}
+
+export function getBusinessFranchiseCost(currentFranchiseLevel: number): number {
+  return Math.round((800_000 * Math.pow(2.3, Math.max(0, currentFranchiseLevel))) / 1000) * 1000;
 }
 
 export function getHomeComfortScore(player: PlayerState): { rawScore: number; bonusPct: number } {
@@ -75,15 +89,16 @@ export function getHomeBonuses(player: PlayerState): {
     };
   }
   const rooms = home.rooms ?? { bedroom: 0, kitchen: 0, study: 0, storage: 0, garden: 0 };
+  const luxuryLv = Math.max(0, player.homeLuxuryLevel ?? 0);
   const comfort = getHomeComfortScore(player);
   return {
     active: true,
-    bedroomHpBonus: (rooms.bedroom ?? 0) * 4,
-    bedroomEnergyBonus: (rooms.bedroom ?? 0) * 3,
+    bedroomHpBonus: (rooms.bedroom ?? 0) * 4 + luxuryLv * 3,
+    bedroomEnergyBonus: (rooms.bedroom ?? 0) * 3 + luxuryLv * 2,
     kitchenWinBonus: (rooms.kitchen ?? 0) * 2,
     kitchenHpBuffBonus: (rooms.kitchen ?? 0) * 4,
-    studyXpPct: (rooms.study ?? 0) * 5,
-    storageExtraSlots: (rooms.storage ?? 0) * GameConfig.STORAGE_SLOTS_PER_LEVEL,
+    studyXpPct: (rooms.study ?? 0) * 5 + luxuryLv * 5,
+    storageExtraSlots: (rooms.storage ?? 0) * GameConfig.STORAGE_SLOTS_PER_LEVEL + luxuryLv * 4,
     gardenHerbsDaily: rooms.garden ?? 0,
     comfortBonusPct: comfort.bonusPct,
   };
@@ -103,7 +118,10 @@ export function getBusinessUpgradeCost(biz: OwnedBusinessState): number {
   return Math.round(def.buildCost * (0.65 + biz.level * 0.45));
 }
 
-export function getBusinessDailyFinance(biz: OwnedBusinessState): {
+export function getBusinessDailyFinance(
+  biz: OwnedBusinessState,
+  franchiseLevel = 0
+): {
   gross: number;
   upkeep: number;
   net: number;
@@ -111,9 +129,11 @@ export function getBusinessDailyFinance(biz: OwnedBusinessState): {
   const def = getBusinessDef(biz.id);
   if (!def) return { gross: 0, upkeep: 0, net: 0 };
   const scale = 1 + Math.max(0, biz.level - 1) * 0.45;
+  const franchiseIncomeMult = 1 + Math.max(0, franchiseLevel) * 0.35;
+  const franchiseUpkeepMult = 1 + Math.max(0, franchiseLevel) * 0.15;
   const specialty = def.specialties.find((s) => s.id === biz.specialtyId) ?? def.specialties[0];
-  const gross = Math.round(def.baseDailyIncome * scale * specialty.incomeMultiplier);
-  const rawUpkeep = Math.round(def.baseDailyUpkeep * scale);
+  const gross = Math.round(def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult);
+  const rawUpkeep = Math.round(def.baseDailyUpkeep * scale * franchiseUpkeepMult);
   const upkeep = biz.hasManager
     ? Math.round(rawUpkeep * (1 - GameConfig.BUSINESS_MANAGER_UPKEEP_DISCOUNT))
     : rawUpkeep;
@@ -161,7 +181,7 @@ export function getOwnedBusinessPerks(player: PlayerState): {
 
 export function getEquippedSetBonuses(player: PlayerState): {
   activeSets: Array<{
-    set: (typeof ITEM_SETS)[number];
+    set: ItemSetDefinition;
     equippedCount: number;
     twoPieceActive: boolean;
     threePieceActive: boolean;
@@ -176,7 +196,7 @@ export function getEquippedSetBonuses(player: PlayerState): {
     (id): id is string => Boolean(id)
   );
   const activeSets: Array<{
-    set: (typeof ITEM_SETS)[number];
+    set: ItemSetDefinition;
     equippedCount: number;
     twoPieceActive: boolean;
     threePieceActive: boolean;
@@ -198,6 +218,44 @@ export function getEquippedSetBonuses(player: PlayerState): {
       maxHp += (set.twoPieceBonus.maxHp ?? 0) + (threePieceActive ? set.threePieceBonus.maxHp ?? 0 : 0);
       winPct += (set.twoPieceBonus.winPct ?? 0) + (threePieceActive ? set.threePieceBonus.winPct ?? 0 : 0);
       lootPct += (set.twoPieceBonus.lootPct ?? 0) + (threePieceActive ? set.threePieceBonus.lootPct ?? 0 : 0);
+    }
+  }
+
+  // Procedural Tier Sets (tier_set_1 .. tier_set_20)
+  const tierSetCounts = new Map<string, string[]>();
+  for (const id of equippedIds) {
+    const item = resolveItemById(id);
+    if (item?.setId && item.setId.startsWith('tier_set_')) {
+      const existing = tierSetCounts.get(item.setId) ?? [];
+      existing.push(id);
+      tierSetCounts.set(item.setId, existing);
+    }
+  }
+  for (const [setId, ids] of tierSetCounts.entries()) {
+    if (ids.length >= 2) {
+      const t = Math.max(1, Math.min(20, Number(setId.replace('tier_set_', '')) || 1));
+      const meta = getTierMeta(t);
+      const twoPieceBonus = { attack: 4 * t, defense: 4 * t, maxHp: 15 * t };
+      const threePieceBonus = { winPct: 6, lootPct: 15 };
+      const twoPieceActive = ids.length >= 2;
+      const threePieceActive = ids.length >= 3;
+      const syntheticSet: ItemSetDefinition = {
+        id: setId,
+        name: `Set Tier ${t} (${meta.materialPrefix})`,
+        pieceIds: ids,
+        twoPieceLabel: `2 Bagian: +${twoPieceBonus.attack} ATK, +${twoPieceBonus.defense} DEF, +${twoPieceBonus.maxHp} Max HP`,
+        threePieceLabel: `3 Bagian: +${threePieceBonus.winPct}% Menang & +${threePieceBonus.lootPct}% Jarahan`,
+        twoPieceBonus,
+        threePieceBonus,
+      };
+      activeSets.push({ set: syntheticSet, equippedCount: ids.length, twoPieceActive, threePieceActive });
+      attack += twoPieceBonus.attack;
+      defense += twoPieceBonus.defense;
+      maxHp += twoPieceBonus.maxHp;
+      if (threePieceActive) {
+        winPct += threePieceBonus.winPct;
+        lootPct += threePieceBonus.lootPct;
+      }
     }
   }
 
@@ -347,7 +405,9 @@ export function getVillageMerchantStock(day: number): Array<{ item: Item; price:
     'scr_teleport',
     'item_map_fragment',
   ];
-  const pool = poolIds.map((id) => ITEM_MAP[id] ?? ITEMS.find((i) => i.id === id)).filter((i): i is Item => Boolean(i));
+  const pool = poolIds
+    .map((id) => resolveItemById(id))
+    .filter((i): i is Item => Boolean(i));
   if (pool.length === 0) return [];
   const chosen: Array<{ item: Item; price: number }> = [];
   for (let i = 0; i < 3; i++) {

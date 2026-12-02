@@ -36,6 +36,8 @@ import com.duadunia.app.engine.payHomeUpkeep
 import com.duadunia.app.engine.setActiveCompanion
 import com.duadunia.app.engine.toggleTimeOfDay
 import com.duadunia.app.engine.upgradeBusiness
+import com.duadunia.app.engine.upgradeBusinessFranchise
+import com.duadunia.app.engine.upgradeHomeLuxury
 import com.duadunia.app.engine.upgradeHomeRoom
 import com.duadunia.app.engine.useMapFragment
 import com.duadunia.app.engine.useVillageHealer
@@ -224,6 +226,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.runQuest(state.player, state.inventoryMap(), state.itemsById, questId)
     }
 
+    fun autoRunQuest(questId: String, maxRuns: Int = 5) = executeMutation { state ->
+        engine.autoRunQuest(state.player, state.inventoryMap(), state.itemsById, questId, maxRuns)
+    }
+
+    fun fieldRest() = executeMutation { state ->
+        engine.fieldRest(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun bulkSellCommons() = executeMutation { state ->
+        engine.bulkSellCommons(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun setQuickBarSlot(slotIndex: Int, itemId: String?) = executeMutation { state ->
+        engine.setQuickBarSlot(state.player, state.inventoryMap(), slotIndex, itemId)
+    }
+
+    fun toggleQuickBarCollapsed() = executeMutation { state ->
+        engine.toggleQuickBarCollapsed(state.player, state.inventoryMap())
+    }
+
     fun exploreRegion(regionId: String) = executeMutation { state ->
         engine.exploreRegion(state.player, state.inventoryMap(), state.itemsById, regionId)
     }
@@ -279,12 +301,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.payHomeUpkeep(state.player, state.inventoryMap())
     }
 
+    fun upgradeHomeLuxury() = executeMutation { state ->
+        engine.upgradeHomeLuxury(state.player, state.inventoryMap())
+    }
+
     fun buildBusiness(businessId: BusinessId) = executeMutation { state ->
         engine.buildBusiness(state.player, state.inventoryMap(), businessId)
     }
 
     fun upgradeBusiness(businessId: BusinessId) = executeMutation { state ->
         engine.upgradeBusiness(state.player, state.inventoryMap(), businessId)
+    }
+
+    fun upgradeBusinessFranchise() = executeMutation { state ->
+        engine.upgradeBusinessFranchise(state.player, state.inventoryMap())
     }
 
     fun hireBusinessManager(businessId: BusinessId) = executeMutation { state ->
@@ -299,14 +329,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.customizeBusiness(state.player, state.inventoryMap(), businessId, customName, specialtyId)
     }
 
-    // ---- Real World: Bank, Friends, Weekend, Quick Tasks ----
+    // ---- Real World: Bank, Friends, Weekend, Quick Tasks, Career & Charity ----
 
-    fun depositBank(amount: Int) = executeMutation { state ->
+    fun depositBank(amount: Long) = executeMutation { state ->
         engine.depositBank(state.player, state.inventoryMap(), amount)
     }
 
-    fun withdrawBank(amount: Int) = executeMutation { state ->
+    fun withdrawBank(amount: Long) = executeMutation { state ->
         engine.withdrawBank(state.player, state.inventoryMap(), state.itemsById, amount)
+    }
+
+    fun promoteCareer() = executeMutation { state ->
+        engine.promoteCareer(state.player, state.inventoryMap(), state.itemsById)
+    }
+
+    fun donateCharity(amount: Long) = executeMutation { state ->
+        engine.donateCharity(state.player, state.inventoryMap(), amount)
     }
 
     fun chatWithFriend(friendId: FriendId) = executeMutation { state ->
@@ -357,6 +395,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun buyVillageMerchantItem(itemId: String) = executeMutation { state ->
         engine.buyVillageMerchantItem(state.player, state.inventoryMap(), state.itemsById, itemId)
+    }
+
+    fun performRebirth() = executeMutation { state ->
+        engine.performRebirth(state.player, state.inventoryMap(), state.itemsById).also { res ->
+            if (res.ok) showEndingDialog.value = false
+        }
+    }
+
+    fun applyDebugOverride(heroLevel: Int?, money: Long?, energy: Int?) = executeMutation { state ->
+        engine.applyDebugOverride(state.player, state.inventoryMap(), state.itemsById, heroLevel, money, energy)
     }
 
     private fun executeMutation(block: (GameUiState) -> EngineMutation) {

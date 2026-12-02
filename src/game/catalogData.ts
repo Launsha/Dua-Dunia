@@ -18,31 +18,49 @@ import type {
 
 export const ITEM_RARITY_META: Record<
   ItemRarity,
-  { label: string; colorHex: string; bgHex: string; borderHex: string }
+  { label: string; colorHex: string; bgHex: string; borderHex: string; mult: number }
 > = {
   COMMON: {
     label: 'Umum',
     colorHex: '#cbc6bc',
     bgHex: '#252329',
     borderHex: '#3e3b45',
+    mult: 1.0,
   },
   UNCOMMON: {
     label: 'Tak Umum',
     colorHex: '#4ade80',
     bgHex: '#132a1d',
     borderHex: '#245c3c',
+    mult: 1.35,
   },
   RARE: {
     label: 'Langka',
     colorHex: '#38bdf8',
     bgHex: '#122738',
     borderHex: '#1e5078',
+    mult: 1.85,
   },
   EPIC: {
     label: 'Epik',
     colorHex: '#c084fc',
     bgHex: '#28183b',
     borderHex: '#592e88',
+    mult: 2.6,
+  },
+  LEGENDARY: {
+    label: 'Legendaris',
+    colorHex: '#f59e0b',
+    bgHex: '#35220b',
+    borderHex: '#92400e',
+    mult: 3.6,
+  },
+  MYTHIC: {
+    label: 'Mitologis',
+    colorHex: '#fb7185',
+    bgHex: '#38101c',
+    borderHex: '#9f1239',
+    mult: 5.0,
   },
 };
 

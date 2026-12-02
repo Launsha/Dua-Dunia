@@ -4,12 +4,15 @@ enum class ItemRarity(
     val label: String,
     val colorHex: Long,
     val bgHex: Long,
-    val borderHex: Long
+    val borderHex: Long,
+    val mult: Double
 ) {
-    COMMON("Umum", 0xFFCBC6BC, 0xFF252329, 0xFF3E3B45),
-    UNCOMMON("Tak Umum", 0xFF4ADE80, 0xFF132A1D, 0xFF245C3C),
-    RARE("Langka", 0xFF38BDF8, 0xFF122738, 0xFF1E5078),
-    EPIC("Epik", 0xFFC084FC, 0xFF28183B, 0xFF592E88);
+    COMMON("Umum", 0xFFCBC6BC, 0xFF252329, 0xFF3E3B45, 1.0),
+    UNCOMMON("Tak Umum", 0xFF4ADE80, 0xFF132A1D, 0xFF245C3C, 1.35),
+    RARE("Langka", 0xFF38BDF8, 0xFF122738, 0xFF1E5078, 1.85),
+    EPIC("Epik", 0xFFC084FC, 0xFF28183B, 0xFF592E88, 2.6),
+    LEGENDARY("Legendaris", 0xFFF59E0B, 0xFF2B2010, 0xFF92400E, 3.6),
+    MYTHIC("Mitologis", 0xFFF43F5E, 0xFF2D1219, 0xFF9F1239, 5.0);
 
     companion object {
         fun fromKey(key: String?): ItemRarity = entries.find { it.name == key } ?: COMMON
@@ -108,8 +111,8 @@ data class HomeTierDefinition(
     val id: HomeTierId,
     val name: String,
     val subtitle: String,
-    val price: Int,
-    val weeklyUpkeep: Int,
+    val price: Long,
+    val weeklyUpkeep: Long,
     val unlockLevel: Int,
     val maxRoomLevel: Int,
     val furnitureSlots: Int
@@ -120,7 +123,7 @@ data class RoomDefinition(
     val name: String,
     val subtitle: String,
     val bonusPerLevelLabel: String,
-    val baseCost: Int,
+    val baseCost: Long,
     val maxLevel: Int
 )
 
@@ -128,7 +131,7 @@ data class FurnitureDefinition(
     val id: String,
     val name: String,
     val roomId: RoomId,
-    val price: Int,
+    val price: Long,
     val comfortPoints: Int,
     val description: String
 )
@@ -145,10 +148,10 @@ data class BusinessDefinition(
     val id: BusinessId,
     val name: String,
     val subtitle: String,
-    val buildCost: Int,
-    val baseDailyIncome: Int,
-    val baseDailyUpkeep: Int,
-    val managerCost: Int,
+    val buildCost: Long,
+    val baseDailyIncome: Long,
+    val baseDailyUpkeep: Long,
+    val managerCost: Long,
     val perkLabel: String,
     val specialties: List<BusinessSpecialtyDefinition>
 )
@@ -192,7 +195,7 @@ data class CompanionDefinition(
     val id: String,
     val name: String,
     val subtitle: String,
-    val price: Int,
+    val price: Long,
     val bonusLabel: String,
     val attackBonus: Int,
     val winPctBonus: Int,
@@ -223,18 +226,18 @@ data class OwnedBusinessState(
 data class BusinessIncomeBreakdown(
     val id: BusinessId,
     val name: String,
-    val gross: Int,
-    val upkeep: Int,
-    val net: Int
+    val gross: Long,
+    val upkeep: Long,
+    val net: Long
 )
 
 data class DailyIncomeSummary(
     val day: Int,
-    val grossBusinessIncome: Int,
-    val businessUpkeep: Int,
-    val netBusinessIncome: Int,
-    val bankInterest: Int,
-    val homeUpkeepCharged: Int,
+    val grossBusinessIncome: Long,
+    val businessUpkeep: Long,
+    val netBusinessIncome: Long,
+    val bankInterest: Long,
+    val homeUpkeepCharged: Long,
     val gardenHerbsGained: Int,
     val businessBreakdown: List<BusinessIncomeBreakdown>
 )
@@ -246,7 +249,7 @@ data class QuickTaskState(
     val type: QuickTaskType,
     val targetCount: Int,
     val currentCount: Int,
-    val rewardMoney: Int,
+    val rewardMoney: Long,
     val rewardEnergy: Int,
     val rewardSkillXp: Int,
     val claimed: Boolean
@@ -288,8 +291,8 @@ object ExpansionCatalog {
             id = HomeTierId.TENT,
             name = "Tenda Pengembara",
             subtitle = "Tempat singgah sederhana di pinggir desa fantasi",
-            price = 120_000,
-            weeklyUpkeep = 15_000,
+            price = 120_000L,
+            weeklyUpkeep = 15_000L,
             unlockLevel = 1,
             maxRoomLevel = 1,
             furnitureSlots = 2
@@ -298,8 +301,8 @@ object ExpansionCatalog {
             id = HomeTierId.COTTAGE,
             name = "Pondok Desa",
             subtitle = "Pondok kayu hangat dengan perapian dan pekarangan",
-            price = 320_000,
-            weeklyUpkeep = 35_000,
+            price = 320_000L,
+            weeklyUpkeep = 35_000L,
             unlockLevel = 3,
             maxRoomLevel = 3,
             furnitureSlots = 4
@@ -308,8 +311,8 @@ object ExpansionCatalog {
             id = HomeTierId.HOUSE,
             name = "Rumah Kayu Bertingkat",
             subtitle = "Rumah lapang dengan ruang belajar dan gudang pribadi",
-            price = 680_000,
-            weeklyUpkeep = 65_000,
+            price = 680_000L,
+            weeklyUpkeep = 65_000L,
             unlockLevel = 6,
             maxRoomLevel = 4,
             furnitureSlots = 6
@@ -318,8 +321,8 @@ object ExpansionCatalog {
             id = HomeTierId.MANOR,
             name = "Kediaman Bangsawan",
             subtitle = "Vila megah dengan taman herba dan fasilitas lengkap",
-            price = 1_350_000,
-            weeklyUpkeep = 110_000,
+            price = 1_350_000L,
+            weeklyUpkeep = 110_000L,
             unlockLevel = 10,
             maxRoomLevel = 5,
             furnitureSlots = 8
@@ -332,7 +335,7 @@ object ExpansionCatalog {
             name = "Kamar Tidur",
             subtitle = "Pemulihan HP & Energi lebih cepat saat Istirahat dan Ganti Hari",
             bonusPerLevelLabel = "+4 HP & +3 Energi pemulihan / level",
-            baseCost = 45_000,
+            baseCost = 45_000L,
             maxLevel = 5
         ),
         RoomDefinition(
@@ -340,7 +343,7 @@ object ExpansionCatalog {
             name = "Dapur Hangat",
             subtitle = "Memperkuat efek masakan untuk petualangan Fantasi",
             bonusPerLevelLabel = "+2% Menang & +4 Serap Luka masakan / level",
-            baseCost = 50_000,
+            baseCost = 50_000L,
             maxLevel = 5
         ),
         RoomDefinition(
@@ -348,7 +351,7 @@ object ExpansionCatalog {
             name = "Ruang Belajar",
             subtitle = "Menambah perolehan XP setiap menyelesaikan misi",
             bonusPerLevelLabel = "+5% XP Misi permanen / level",
-            baseCost = 55_000,
+            baseCost = 55_000L,
             maxLevel = 5
         ),
         RoomDefinition(
@@ -356,7 +359,7 @@ object ExpansionCatalog {
             name = "Gudang Barang",
             subtitle = "Memperluas kapasitas jenis barang di Inventori",
             bonusPerLevelLabel = "+8 slot kapasitas tumpukan / level",
-            baseCost = 40_000,
+            baseCost = 40_000L,
             maxLevel = 5
         ),
         RoomDefinition(
@@ -364,20 +367,20 @@ object ExpansionCatalog {
             name = "Taman Herba",
             subtitle = "Menumbuhkan Herba Hutan Kabut otomatis setiap Ganti Hari",
             bonusPerLevelLabel = "+1 Herba Hutan Kabut per hari / level",
-            baseCost = 60_000,
+            baseCost = 60_000L,
             maxLevel = 5
         )
     )
 
     val homeFurniture = listOf(
-        FurnitureDefinition("furn_wool_rug", "Karpet Rajut Hangat", RoomId.BEDROOM, 35_000, 2, "Menambah kenyamanan kamar (+2 Kenyamanan)"),
-        FurnitureDefinition("furn_oak_bed", "Ranjang Kayu Ek", RoomId.BEDROOM, 75_000, 3, "Tidur nyenyak pemulih tenaga (+3 Kenyamanan)"),
-        FurnitureDefinition("furn_copper_kettle", "Ketel Tembaga Klasik", RoomId.KITCHEN, 40_000, 2, "Menyeduh teh lebih nikmat (+2 Kenyamanan)"),
-        FurnitureDefinition("furn_herb_rack", "Rak Bumbu Alkimia", RoomId.KITCHEN, 68_000, 2, "Penyimpanan rempah rapi (+2 Kenyamanan)"),
-        FurnitureDefinition("furn_arcane_lamp", "Lampu Kristal Violet", RoomId.STUDY, 55_000, 2, "Penerangan lembut untuk membaca gulungan (+2 Kenyamanan)"),
-        FurnitureDefinition("furn_world_globe", "Bola Dunia Dua Alam", RoomId.STUDY, 95_000, 3, "Dekorasi peta antik (+3 Kenyamanan)"),
-        FurnitureDefinition("furn_iron_chest", "Peti Besi Berukir", RoomId.STORAGE, 50_000, 2, "Menyimpan relik dengan aman (+2 Kenyamanan)"),
-        FurnitureDefinition("furn_stone_lantern", "Lentera Taman Lumut", RoomId.GARDEN, 60_000, 2, "Memperindah taman herba malam hari (+2 Kenyamanan)")
+        FurnitureDefinition("furn_wool_rug", "Karpet Rajut Hangat", RoomId.BEDROOM, 35_000L, 2, "Menambah kenyamanan kamar (+2 Kenyamanan)"),
+        FurnitureDefinition("furn_oak_bed", "Ranjang Kayu Ek", RoomId.BEDROOM, 75_000L, 3, "Tidur nyenyak pemulih tenaga (+3 Kenyamanan)"),
+        FurnitureDefinition("furn_copper_kettle", "Ketel Tembaga Klasik", RoomId.KITCHEN, 40_000L, 2, "Menyeduh teh lebih nikmat (+2 Kenyamanan)"),
+        FurnitureDefinition("furn_herb_rack", "Rak Bumbu Alkimia", RoomId.KITCHEN, 68_000L, 2, "Penyimpanan rempah rapi (+2 Kenyamanan)"),
+        FurnitureDefinition("furn_arcane_lamp", "Lampu Kristal Violet", RoomId.STUDY, 55_000L, 2, "Penerangan lembut untuk membaca gulungan (+2 Kenyamanan)"),
+        FurnitureDefinition("furn_world_globe", "Bola Dunia Dua Alam", RoomId.STUDY, 95_000L, 3, "Dekorasi peta antik (+3 Kenyamanan)"),
+        FurnitureDefinition("furn_iron_chest", "Peti Besi Berukir", RoomId.STORAGE, 50_000L, 2, "Menyimpan relik dengan aman (+2 Kenyamanan)"),
+        FurnitureDefinition("furn_stone_lantern", "Lentera Taman Lumut", RoomId.GARDEN, 60_000L, 2, "Memperindah taman herba malam hari (+2 Kenyamanan)")
     )
 
     val businesses = listOf(
@@ -385,10 +388,10 @@ object ExpansionCatalog {
             id = BusinessId.TAVERN,
             name = "Kedai Minum Desa",
             subtitle = "Singgahan para petualang setelah pulang misi",
-            buildCost = 180_000,
-            baseDailyIncome = 24_000,
-            baseDailyUpkeep = 6_000,
-            managerCost = 65_000,
+            buildCost = 180_000L,
+            baseDailyIncome = 24_000L,
+            baseDailyUpkeep = 6_000L,
+            managerCost = 65_000L,
             perkLabel = "Bonus Istirahat (+10 HP & +8 Energi tambahan)",
             specialties = listOf(
                 BusinessSpecialtyDefinition("tav_ale", "Racikan Madu Hangat", "Fokus margin stabil (+10% pendapatan kedai)", 1.1, "+10% Pemasukan Kedai"),
@@ -399,10 +402,10 @@ object ExpansionCatalog {
             id = BusinessId.BLACKSMITH,
             name = "Pandai Besi Desa",
             subtitle = "Menempa peralatan baja untuk warga & penjaga gerbang",
-            buildCost = 250_000,
-            baseDailyIncome = 33_000,
-            baseDailyUpkeep = 9_000,
-            managerCost = 85_000,
+            buildCost = 250_000L,
+            baseDailyIncome = 33_000L,
+            baseDailyUpkeep = 9_000L,
+            managerCost = 85_000L,
             perkLabel = "Diskon -20% biaya uang tempa/upgrade gear",
             specialties = listOf(
                 BusinessSpecialtyDefinition("bs_blades", "Tempa Senjata Halus", "Pesanan pedang prajurit (+10% pendapatan)", 1.1, "+10% Pemasukan Pandai Besi"),
@@ -413,10 +416,10 @@ object ExpansionCatalog {
             id = BusinessId.HERB_SHOP,
             name = "Toko Herbal & Alkimia",
             subtitle = "Menjual teh penyembuh & salep luka ringan",
-            buildCost = 220_000,
-            baseDailyIncome = 29_000,
-            baseDailyUpkeep = 7_000,
-            managerCost = 75_000,
+            buildCost = 220_000L,
+            baseDailyIncome = 29_000L,
+            baseDailyUpkeep = 7_000L,
+            managerCost = 75_000L,
             perkLabel = "Diskon -15% beli Ramuan & Gulungan di toko",
             specialties = listOf(
                 BusinessSpecialtyDefinition("herb_potions", "Ekstrak Alkimia", "Ramuan konsentrasi tinggi (+10% pendapatan)", 1.1, "+10% Pemasukan Toko Herbal"),
@@ -427,10 +430,10 @@ object ExpansionCatalog {
             id = BusinessId.CARAVAN,
             name = "Karavan Dagang",
             subtitle = "Jalur pengiriman barang antar desa dan kota",
-            buildCost = 320_000,
-            baseDailyIncome = 42_000,
-            baseDailyUpkeep = 12_000,
-            managerCost = 110_000,
+            buildCost = 320_000L,
+            baseDailyIncome = 42_000L,
+            baseDailyUpkeep = 12_000L,
+            managerCost = 110_000L,
             perkLabel = "Bonus +10% harga jual jarahan Fantasi",
             specialties = listOf(
                 BusinessSpecialtyDefinition("car_silk", "Rute Sutra & Relik", "Barang mewah antarwilayah (+10% pendapatan)", 1.1, "+10% Pemasukan Karavan"),
@@ -441,10 +444,10 @@ object ExpansionCatalog {
             id = BusinessId.FARM,
             name = "Pertanian Desa",
             subtitle = "Lahan subur penghasil gandum dan herba segar",
-            buildCost = 200_000,
-            baseDailyIncome = 26_000,
-            baseDailyUpkeep = 6_000,
-            managerCost = 70_000,
+            buildCost = 200_000L,
+            baseDailyIncome = 26_000L,
+            baseDailyUpkeep = 6_000L,
+            managerCost = 70_000L,
             perkLabel = "Panen +1 Herba Hutan Kabut tiap Ganti Hari (+2 di Lv 3+)",
             specialties = listOf(
                 BusinessSpecialtyDefinition("farm_herbs", "Budidaya Herba Obat", "Pasokan tanaman alkimia (+10% pendapatan)", 1.1, "+10% Pemasukan Pertanian"),
@@ -465,18 +468,18 @@ object ExpansionCatalog {
                     label = "Turun Langsung Layani Ramai",
                     tradeoffHint = "-14 Energi • Dapat +Rp 42.000 ekstra",
                     successText = "Pelayanan cepat membuat tamu puas dan omzet melonjak (+Rp 42.000, -14 Energi).",
-                    successEffect = RandomEventEffect(energy = -14, money = 42_000)
+                    successEffect = RandomEventEffect(energy = -14, money = 42_000L)
                 ),
                 RandomEventChoice(
                     id = "biz_hire_temp",
                     label = "Bayar Asisten Harian",
                     tradeoffHint = "Modal Rp 12.000 • Peluang 75% laba +Rp 36.000",
-                    minMoneyCost = 12_000,
+                    minMoneyCost = 12_000L,
                     chance = 0.75,
                     successText = "Asisten bekerja sigap melayani antrean tamu! (+Rp 24.000 bersih).",
-                    successEffect = RandomEventEffect(money = 24_000),
+                    successEffect = RandomEventEffect(money = 24_000L),
                     failureText = "Pesanan agak lambat, hanya balik modal kecil (-Rp 5.000).",
-                    failureEffect = RandomEventEffect(money = -5_000)
+                    failureEffect = RandomEventEffect(money = -5_000L)
                 )
             )
         ),
@@ -492,17 +495,17 @@ object ExpansionCatalog {
                     tradeoffHint = "-12 HP • Peluang 70% selamatkan +Rp 25.000 & +20 XP",
                     chance = 0.70,
                     successText = "Pencuri kabur ketakutan dan menjatuhkan kantong koinnya! (+Rp 25.000, +20 XP, -12 HP).",
-                    successEffect = RandomEventEffect(hp = -12, money = 25_000, xp = 20),
+                    successEffect = RandomEventEffect(hp = -12, money = 25_000L, xp = 20L),
                     failureText = "Pencuri berhasil lolos membawa sedikit uang laci (-Rp 18.000, -12 HP).",
-                    failureEffect = RandomEventEffect(hp = -12, money = -18_000)
+                    failureEffect = RandomEventEffect(hp = -12, money = -18_000L)
                 ),
                 RandomEventChoice(
                     id = "biz_reinforce",
                     label = "Perkuat Kunci & Relakan Kerugian Kecil",
                     tradeoffHint = "Bayar Rp 15.000 • Aman tanpa luka",
-                    minMoneyCost = 15_000,
+                    minMoneyCost = 15_000L,
                     successText = "Kunci baja baru langsung dipasang dan usahamu kembali aman (-Rp 15.000).",
-                    successEffect = RandomEventEffect(money = -15_000)
+                    successEffect = RandomEventEffect(money = -15_000L)
                 )
             )
         ),
@@ -516,16 +519,16 @@ object ExpansionCatalog {
                     id = "biz_sponsor",
                     label = "Buka Stan Spesial Festival",
                     tradeoffHint = "Modal Rp 20.000 • Dapat +Rp 55.000 & -10 Energi",
-                    minMoneyCost = 20_000,
+                    minMoneyCost = 20_000L,
                     successText = "Stan spesial laris manis hingga malam! (+Rp 35.000 bersih, -10 Energi).",
-                    successEffect = RandomEventEffect(money = 35_000, energy = -10)
+                    successEffect = RandomEventEffect(money = 35_000L, energy = -10)
                 ),
                 RandomEventChoice(
                     id = "biz_free_samples",
                     label = "Bagikan Sampel Gratis",
                     tradeoffHint = "Gratis • +15 Energi semangat & +15 XP",
                     successText = "Suasana meriah memulihkan semangatmu sepanjang hari (+15 Energi, +15 XP).",
-                    successEffect = RandomEventEffect(energy = 15, xp = 15)
+                    successEffect = RandomEventEffect(energy = 15, xp = 15L)
                 )
             )
         )
@@ -561,20 +564,24 @@ object ExpansionCatalog {
             name = "Barista Kafe Spesialti",
             subtitle = "Racik kopi & camilan (Butuh Memasak Lv 2)",
             energyCost = 28,
-            pay = 62_000,
+            pay = 62_000L,
             unlockDay = 2,
             requiredSkillId = SkillId.COOKING,
-            requiredSkillLevel = 2
+            requiredSkillLevel = 2,
+            category = "Kafe",
+            minCareerRank = 1
         ),
         JobDefinition(
             id = "job_designer",
             name = "Desainer Produk Lepas",
             subtitle = "Rancang prototipe & grafis klien (Butuh Kerajinan Lv 4)",
             energyCost = 45,
-            pay = 165_000,
+            pay = 165_000L,
             unlockDay = 6,
             requiredSkillId = SkillId.CRAFTING,
-            requiredSkillLevel = 4
+            requiredSkillLevel = 4,
+            category = "Desain",
+            minCareerRank = 3
         )
     )
 
@@ -583,7 +590,7 @@ object ExpansionCatalog {
             id = "comp_wolf_pup",
             name = "Anak Serigala Kabut",
             subtitle = "Pendamping lincah penjelajah hutan & rawa",
-            price = 140_000,
+            price = 140_000L,
             bonusLabel = "+5 Serangan & +3% Peluang Menang",
             attackBonus = 5,
             winPctBonus = 3,
@@ -595,7 +602,7 @@ object ExpansionCatalog {
             id = "comp_rune_owl",
             name = "Burung Hantu Rune",
             subtitle = "Pengintai udara pencari relik dan jalur tersembunyi",
-            price = 260_000,
+            price = 260_000L,
             bonusLabel = "+15% XP Misi & +15% Peluang Jarahan",
             attackBonus = 0,
             winPctBonus = 0,
@@ -607,7 +614,7 @@ object ExpansionCatalog {
             id = "comp_sky_drake",
             name = "Naga Mini Langit",
             subtitle = "Teman bertarung elit penjaga serangan fatal",
-            price = 480_000,
+            price = 480_000L,
             bonusLabel = "+10 Serangan, +5% Menang & -4 Luka tempur",
             attackBonus = 10,
             winPctBonus = 5,
@@ -681,9 +688,9 @@ object ExpansionCatalog {
             bossName = "Leviathan Penjaga Kuil",
             bossEnemyType = EnemyType.BEAST,
             bossDifficulty = 80,
-            bossXpReward = 460,
+            bossXpReward = 460L,
             bossLootId = "loot_leviathan_scale",
-            exploreBonusMoney = 195_000,
+            exploreBonusMoney = 195_000L,
             exploreBonusItemId = "scr_treasure"
         ),
         RegionDefinition(
@@ -706,9 +713,9 @@ object ExpansionCatalog {
             bossName = "Ifrit Bara Purba",
             bossEnemyType = EnemyType.GOLEM,
             bossDifficulty = 94,
-            bossXpReward = 580,
+            bossXpReward = 580L,
             bossLootId = "loot_sun_scarab",
-            exploreBonusMoney = 250_000,
+            exploreBonusMoney = 250_000L,
             exploreBonusItemId = "scr_shield"
         ),
         RegionDefinition(
@@ -731,9 +738,9 @@ object ExpansionCatalog {
             bossName = "Penguasa Awan Astral",
             bossEnemyType = EnemyType.DRAGON,
             bossDifficulty = 108,
-            bossXpReward = 720,
+            bossXpReward = 720L,
             bossLootId = "loot_sky_sovereign_crown",
-            exploreBonusMoney = 320_000,
+            exploreBonusMoney = 320_000L,
             exploreBonusItemId = "pot_greater_healing"
         )
     )
@@ -751,7 +758,7 @@ object ExpansionCatalog {
             energyCost = 16,
             baseDifficulty = 22,
             recommendedLevel = 1,
-            xpReward = 34,
+            xpReward = 34L,
             unlockLevel = 1,
             minWinDamage = 6,
             maxWinDamage = 12,
@@ -772,7 +779,7 @@ object ExpansionCatalog {
             energyCost = 26,
             baseDifficulty = 34,
             recommendedLevel = 3,
-            xpReward = 75,
+            xpReward = 75L,
             unlockLevel = 3,
             minWinDamage = 11,
             maxWinDamage = 21,
@@ -794,7 +801,7 @@ object ExpansionCatalog {
             energyCost = 34,
             baseDifficulty = 45,
             recommendedLevel = 5,
-            xpReward = 135,
+            xpReward = 135L,
             unlockLevel = 5,
             minWinDamage = 15,
             maxWinDamage = 27,
@@ -806,7 +813,7 @@ object ExpansionCatalog {
             chainId = "chain_foggy_relic",
             chainStep = 3,
             prereqQuestId = "q_chain1_step2",
-            chainFinalRewardMoney = 120_000,
+            chainFinalRewardMoney = 120_000L,
             chainFinalRewardItemId = "wpn_wolf_fang_blade"
         ),
 
@@ -822,7 +829,7 @@ object ExpansionCatalog {
             energyCost = 42,
             baseDifficulty = 68,
             recommendedLevel = 10,
-            xpReward = 260,
+            xpReward = 260L,
             unlockLevel = 10,
             minWinDamage = 18,
             maxWinDamage = 32,
@@ -843,7 +850,7 @@ object ExpansionCatalog {
             energyCost = 50,
             baseDifficulty = 84,
             recommendedLevel = 13,
-            xpReward = 380,
+            xpReward = 380L,
             unlockLevel = 13,
             minWinDamage = 22,
             maxWinDamage = 36,
@@ -865,7 +872,7 @@ object ExpansionCatalog {
             energyCost = 56,
             baseDifficulty = 98,
             recommendedLevel = 16,
-            xpReward = 520,
+            xpReward = 520L,
             unlockLevel = 16,
             minWinDamage = 26,
             maxWinDamage = 42,
@@ -877,7 +884,7 @@ object ExpansionCatalog {
             chainId = "chain_sky_expedition",
             chainStep = 3,
             prereqQuestId = "q_chain2_step2",
-            chainFinalRewardMoney = 250_000,
+            chainFinalRewardMoney = 250_000L,
             chainFinalRewardItemId = "acc_sky_pendant"
         ),
 
@@ -893,7 +900,7 @@ object ExpansionCatalog {
             energyCost = 14,
             baseDifficulty = 21,
             recommendedLevel = 1,
-            xpReward = 32,
+            xpReward = 32L,
             unlockLevel = 1,
             minWinDamage = 5,
             maxWinDamage = 11,
@@ -901,7 +908,7 @@ object ExpansionCatalog {
             maxLossDamage = 32,
             lootPool = listOf("loot_goblin_fang", "mat_forest_herb"),
             isDaily = true,
-            dailyBonusMoney = 30_000
+            dailyBonusMoney = 30_000L
         ),
         QuestDefinition(
             id = "q_daily_ruins",
@@ -914,7 +921,7 @@ object ExpansionCatalog {
             energyCost = 26,
             baseDifficulty = 35,
             recommendedLevel = 4,
-            xpReward = 82,
+            xpReward = 82L,
             unlockLevel = 4,
             minWinDamage = 11,
             maxWinDamage = 20,
@@ -922,7 +929,7 @@ object ExpansionCatalog {
             maxLossDamage = 50,
             lootPool = listOf("loot_mana_shard", "mat_ancient_ore"),
             isDaily = true,
-            dailyBonusMoney = 55_000
+            dailyBonusMoney = 55_000L
         ),
         QuestDefinition(
             id = "q_daily_sunken",
@@ -935,7 +942,7 @@ object ExpansionCatalog {
             energyCost = 40,
             baseDifficulty = 64,
             recommendedLevel = 10,
-            xpReward = 245,
+            xpReward = 245L,
             unlockLevel = 10,
             minWinDamage = 18,
             maxWinDamage = 30,
@@ -943,7 +950,7 @@ object ExpansionCatalog {
             maxLossDamage = 72,
             lootPool = listOf("loot_coral_trident", "mat_sunken_pearl"),
             isDaily = true,
-            dailyBonusMoney = 95_000
+            dailyBonusMoney = 95_000L
         ),
 
         // 3 Hidden Quests
@@ -958,7 +965,7 @@ object ExpansionCatalog {
             energyCost = 24,
             baseDifficulty = 29,
             recommendedLevel = 2,
-            xpReward = 78,
+            xpReward = 78L,
             unlockLevel = 2,
             minWinDamage = 9,
             maxWinDamage = 18,
@@ -981,7 +988,7 @@ object ExpansionCatalog {
             energyCost = 46,
             baseDifficulty = 75,
             recommendedLevel = 11,
-            xpReward = 340,
+            xpReward = 340L,
             unlockLevel = 11,
             minWinDamage = 20,
             maxWinDamage = 34,
@@ -1004,7 +1011,7 @@ object ExpansionCatalog {
             energyCost = 56,
             baseDifficulty = 102,
             recommendedLevel = 16,
-            xpReward = 560,
+            xpReward = 560L,
             unlockLevel = 16,
             minWinDamage = 26,
             maxWinDamage = 42,
@@ -1029,7 +1036,7 @@ object ExpansionCatalog {
             energyCost = 42,
             baseDifficulty = 67,
             recommendedLevel = 10,
-            xpReward = 255,
+            xpReward = 255L,
             unlockLevel = 10,
             minWinDamage = 18,
             maxWinDamage = 31,
@@ -1048,7 +1055,7 @@ object ExpansionCatalog {
             energyCost = 48,
             baseDifficulty = 76,
             recommendedLevel = 12,
-            xpReward = 330,
+            xpReward = 330L,
             unlockLevel = 12,
             minWinDamage = 21,
             maxWinDamage = 35,
@@ -1067,7 +1074,7 @@ object ExpansionCatalog {
             energyCost = 50,
             baseDifficulty = 82,
             recommendedLevel = 13,
-            xpReward = 390,
+            xpReward = 390L,
             unlockLevel = 13,
             minWinDamage = 22,
             maxWinDamage = 36,
@@ -1086,7 +1093,7 @@ object ExpansionCatalog {
             energyCost = 54,
             baseDifficulty = 88,
             recommendedLevel = 14,
-            xpReward = 440,
+            xpReward = 440L,
             unlockLevel = 14,
             minWinDamage = 24,
             maxWinDamage = 39,
@@ -1105,7 +1112,7 @@ object ExpansionCatalog {
             energyCost = 56,
             baseDifficulty = 94,
             recommendedLevel = 16,
-            xpReward = 510,
+            xpReward = 510L,
             unlockLevel = 16,
             minWinDamage = 25,
             maxWinDamage = 40,
@@ -1124,7 +1131,7 @@ object ExpansionCatalog {
             energyCost = 60,
             baseDifficulty = 100,
             recommendedLevel = 17,
-            xpReward = 580,
+            xpReward = 580L,
             unlockLevel = 17,
             minWinDamage = 28,
             maxWinDamage = 44,

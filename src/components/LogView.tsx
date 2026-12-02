@@ -1,18 +1,20 @@
 import { useState } from 'react';
 import { BookOpen, CheckCircle2, Coins, Lock, RotateCcw, ScrollText, Swords, Target, Trophy } from 'lucide-react';
 import { GOALS } from '../game/config';
-import { formatRupiah, getGoalProgress } from '../game/engine';
+import { formatCompactNumber, formatRupiah, getGoalProgress } from '../game/engine';
 import type { GameSaveData, WorldType } from '../game/types';
 
 interface LogViewProps {
   save: GameSaveData;
   onRequestNewGame: () => void;
+  onVersionTap?: () => void;
+  versionTapCount?: number;
 }
 
 type LogSubTab = 'LOG' | 'GOALS';
 type WorldFilter = 'ALL' | WorldType;
 
-export function LogView({ save, onRequestNewGame }: LogViewProps) {
+export function LogView({ save, onRequestNewGame, onVersionTap, versionTapCount = 0 }: LogViewProps) {
   const [subTab, setSubTab] = useState<LogSubTab>('LOG');
   const [filter, setFilter] = useState<WorldFilter>('ALL');
 
@@ -32,7 +34,7 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
             Catatan &amp; Tujuan
           </h1>
           <p className="text-sm text-[#a8a49c]">
-            Pantau riwayat pertempuran, catatan harian, dan rantai tujuan jangka panjang.
+            Pantau riwayat pertempuran, catatan harian, dan rantai tujuan hingga Level 1000.
           </p>
         </div>
 
@@ -109,7 +111,6 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
 
       {subTab === 'GOALS' ? (
         <div className="space-y-4">
-          {/* Active Goal Highlight */}
           {activeGoal ? (
             (() => {
               const progress = getGoalProgress(activeGoal, player, inventory);
@@ -117,7 +118,7 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
               const progressLabel =
                 activeGoal.type === 'SAVE_MONEY'
                   ? `${formatRupiah(progress.current)} / ${formatRupiah(progress.target)}`
-                  : `${progress.current} / ${progress.target}`;
+                  : `${formatCompactNumber(progress.current)} / ${formatCompactNumber(progress.target)}`;
 
               return (
                 <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/40 p-5 space-y-3">
@@ -168,7 +169,7 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
               <Trophy className="w-8 h-8 text-[#f59e0b] mx-auto" aria-hidden="true" />
               <h2 className="text-lg font-semibold text-[#f3f1ec]">Semua Tujuan Utama Selesai!</h2>
               <p className="text-sm text-[#cbc6bc]">
-                Kamu telah menaklukkan seluruh rantai tujuan Dua Dunia dan mengalahkan Raja Bayangan.
+                Kamu telah menaklukkan seluruh rantai tujuan Dua Dunia hingga Kaisar Kosmos di Level 1000.
               </p>
             </section>
           )}
@@ -339,9 +340,9 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
                       </div>
                       <div className="font-mono tabular-nums">
                         <span className="text-[#8e8a82]">Hasil: </span>
-                        <span className="text-[#a78bfa]">+{battle.xpGained} XP</span>
+                        <span className="text-[#a78bfa]">+{formatCompactNumber(battle.xpGained)} XP</span>
                         <span className="text-[#8e8a82]"> · </span>
-                        <span className="text-[#ef4444]">-{battle.damageTaken} HP</span>
+                        <span className="text-[#ef4444]">-{formatCompactNumber(battle.damageTaken)} HP</span>
                       </div>
                       <div className="truncate">
                         <span className="text-[#8e8a82]">Jarahan: </span>
@@ -403,6 +404,18 @@ export function LogView({ save, onRequestNewGame }: LogViewProps) {
           </section>
         </div>
       )}
+
+      {/* Subtle clickable version footer (tap 7x for Debug Menu) */}
+      <footer className="pt-2 text-center">
+        <button
+          type="button"
+          onClick={onVersionTap}
+          className="text-xs font-mono text-[#7c7870] hover:text-[#cbc6bc] px-3 py-2 rounded-lg select-none"
+        >
+          Versi 6.0.0 · Dua Dunia (Level 1–1000)
+          {versionTapCount >= 3 && versionTapCount < 7 ? ` · (${7 - versionTapCount}× lagi)` : ''}
+        </button>
+      </footer>
     </div>
   );
 }

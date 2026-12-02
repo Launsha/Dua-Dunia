@@ -66,8 +66,14 @@ class GameRepository(private val db: DuaDuniaDatabase) {
                 )
             }
 
-            mutation.battleRecord?.let { record ->
-                dao.insertBattle(record)
+            if (mutation.battleRecords.isNotEmpty()) {
+                mutation.battleRecords.forEach { record ->
+                    dao.insertBattle(record)
+                }
+            } else {
+                mutation.battleRecord?.let { record ->
+                    dao.insertBattle(record)
+                }
             }
         }
     }

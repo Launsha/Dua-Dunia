@@ -1,17 +1,35 @@
 import { useState } from 'react';
-import { CalendarHeart, CheckCircle2, Landmark, MessageCircle, Sparkles, Users } from 'lucide-react';
+import {
+  Briefcase,
+  CalendarHeart,
+  CheckCircle2,
+  HeartHandshake,
+  Landmark,
+  MessageCircle,
+  Sparkles,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { FRIENDS, GameConfig } from '../game/config';
-import { formatRupiah, getEffectiveBankInterestCap } from '../game/engine';
+import {
+  formatRupiah,
+  getCareerRankMeta,
+  getEffectiveBankInterestCap,
+  getSkillLevel,
+  ScaleConfig,
+} from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
 interface RealWorldExtrasSectionProps {
   save: GameSaveData;
-  mode: 'WEEKEND' | 'BANK' | 'SOCIAL_TASKS';
+  mode: 'WEEKEND' | 'CAREER' | 'BANK' | 'SOCIAL_TASKS';
   onDepositBank?: (amount: number) => void;
   onWithdrawBank?: (amount: number) => void;
   onChatFriend?: (friendId: 'cook' | 'smith' | 'merchant') => void;
   onClaimWeekend?: (mode: 'REST_BONUS' | 'MARKET_FESTIVAL') => void;
   onClaimQuickTask?: (taskId: string) => void;
+  onPromoteCareer?: () => void;
+  onDonateCharity?: (amount: number) => void;
 }
 
 export function RealWorldExtrasSection({
@@ -22,6 +40,8 @@ export function RealWorldExtrasSection({
   onChatFriend,
   onClaimWeekend,
   onClaimQuickTask,
+  onPromoteCareer,
+  onDonateCharity,
 }: RealWorldExtrasSectionProps) {
   const { player } = save;
   const [bankInput, setBankInput] = useState('25000');
@@ -62,6 +82,54 @@ export function RealWorldExtrasSection({
             className="press-scale min-h-[46px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
           >
             Bazar Akhir Pekan (+Rp 35.000, +15 XP Negosiasi)
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (mode === 'CAREER') {
+    const rank = player.careerRank ?? 1;
+    const careerMeta = getCareerRankMeta(rank);
+    const daysWorked = player.daysWorkedTotal ?? 0;
+    const skillSum =
+      getSkillLevel(player, 'fitness') +
+      getSkillLevel(player, 'cooking') +
+      getSkillLevel(player, 'crafting') +
+      getSkillLevel(player, 'negotiation');
+    const isMax = rank >= ScaleConfig.MAX_CAREER_RANK;
+    const canPromote =
+      !isMax &&
+      daysWorked >= careerMeta.daysNeededForNext &&
+      skillSum >= careerMeta.skillSumNeededForNext;
+
+    return (
+      <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-[11px] font-semibold text-[#f59e0b] tracking-wide">
+              Jenjang Karier Dunia Nyata (Peringkat 1–{ScaleConfig.MAX_CAREER_RANK})
+            </p>
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>{careerMeta.title}</span>
+            </h2>
+            <p className="text-xs text-[#a8a49c]">
+              Pengali Gaji Aktif: <strong className="text-[#4ade80]">×{careerMeta.payMultiplier.toFixed(2)}</strong> ·{' '}
+              {isMax
+                ? 'Peringkat karier tertinggi tercapai!'
+                : `Syarat Promosi: Kerja ${daysWorked}/${careerMeta.daysNeededForNext}× · Total Keahlian ${skillSum}/${careerMeta.skillSumNeededForNext}`}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={!canPromote}
+            onClick={onPromoteCareer}
+            className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+          >
+            <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isMax ? 'Peringkat Puncak' : `Promosi ke Peringkat ${rank + 1}`}</span>
           </button>
         </div>
       </section>
@@ -128,7 +196,7 @@ export function RealWorldExtrasSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {[25_000, 50_000, 100_000].map((preset) => (
+          {[25_000, 100_000, 1_000_000].map((preset) => (
             <button
               key={preset}
               type="button"
@@ -154,8 +222,39 @@ export function RealWorldExtrasSection({
 
   // mode === 'SOCIAL_TASKS'
   const tasks = player.quickTasks ?? [];
+  const donatedTotal = player.charityDonatedTotal ?? 0;
+  const repBonus = player.charityRepBonusPct ?? 0;
+
   return (
     <div className="space-y-5">
+      {/* Charity / Donasi Sosial */}
+      <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+              <HeartHandshake className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <span>Donasi Sosial &amp; Reputasi (+25% XP Maks)</span>
+            </h2>
+            <p className="text-xs text-[#a8a49c]">
+              Setiap Rp 50.000 donasi memberi +1% XP Misi permanen (Total: {formatRupiah(donatedTotal)} · Bonus +{repBonus}% XP).
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {[50_000, 250_000, 1_000_000].map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                disabled={player.money < amt}
+                onClick={() => onDonateCharity?.(amt)}
+                className="press-scale min-h-[40px] px-3 py-1.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
+              >
+                Donasi {formatRupiah(amt)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* 3 Daily Quick Tasks */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
