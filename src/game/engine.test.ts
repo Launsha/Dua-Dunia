@@ -55,10 +55,14 @@ import {
   getQuestAccessStatus,
   getQuestSuggestedMinPower,
   getQuestTargetDifficulty,
+  getRelationshipBenefits,
+  getRelationshipStage,
   getTierMeta,
   getTierShopStock,
   getXpToNextLevel,
   hydrateSaveData,
+  RELATIONSHIP_CHARACTERS,
+  RelationshipConfig,
   resolveItemById,
 } from './engine';
 
@@ -1138,6 +1142,163 @@ test('Export/Import Save: filename format, SHA-256 integrity, v1 migration, roll
   const report = runExportImportSelfTest(rich, { muted: false, activeTab: 'REAL' });
   assert.equal(report.ok, true, report.details.join('\n'));
 });
+
+test('Romance & Relationship system: 12 adult characters, daily limits, gifts, dates, 5 chapters, confession, 5 partners max, mood, jealousy, decay, leave, & benefits', () => {
+  // 1. Catalog verification: 12 adults (6 REAL, 6 FANTASY), mixed genders, 5 chapters each
+  assert.equal(RELATIONSHIP_CHARACTERS.length, 12);
+  assert.equal(RELATIONSHIP_CHARACTERS.filter((c) => c.world === 'REAL').length, 6);
+  assert.equal(RELATIONSHIP_CHARACTERS.filter((c) => c.world === 'FANTASY').length, 6);
+  for (const c of RELATIONSHIP_CHARACTERS) {
+    assert.ok(c.age >= 18, `${c.id} must be adult 18+`);
+    assert.equal(c.chapters.length, 5, `${c.id} must have 5 story chapters`);
+  }
+
+  let save = createInitialSaveData(5000);
+  save = {
+    ...save,
+    player: { ...save.player, money: 5_000_000, energy: 100 },
+    inventory: [
+      { itemId: 'food_onigiri', quantity: 5 },
+      { itemId: 'wpn_iron_sword', quantity: 2 },
+      { itemId: 'pot_healing', quantity: 5 },
+    ],
+  };
+
+  // 2. Chat once per day enforcement
+  const chat1 = GameEngine.interactRelationshipChat(save, 'real_neighbor');
+  assert.equal(chat1.ok, true);
+  save = chat1.state;
+  assert.ok(save.player.relationships.real_neighbor.affection > 0);
+  const chatAgainSameDay = GameEngine.interactRelationshipChat(save, 'real_neighbor');
+  assert.equal(chatAgainSameDay.ok, false);
+
+  // 3. Disliked gift politely refused without consuming item
+  save = GameEngine.advanceDay(save).state;
+  const qtySwordBefore = save.inventory.find((i) => i.itemId === 'wpn_iron_sword')?.quantity ?? 0;
+  const dislikedGift = GameEngine.giveRelationshipGift(save, 'real_neighbor', 'wpn_iron_sword');
+  assert.equal(dislikedGift.ok, true);
+  save = dislikedGift.state;
+  assert.equal(save.inventory.find((i) => i.itemId === 'wpn_iron_sword')?.quantity ?? 0, qtySwordBefore);
+
+  // 4. Liked gift raises affection & mood cleanly
+  save = GameEngine.advanceDay(save).state;
+  const affBeforeGift = save.player.relationships.real_neighbor.affection;
+  const likedGift = GameEngine.giveRelationshipGift(save, 'real_neighbor', 'food_onigiri');
+  assert.equal(likedGift.ok, true);
+  save = likedGift.state;
+  assert.ok(save.player.relationships.real_neighbor.affection > affBeforeGift);
+  assert.equal(save.player.relationships.real_neighbor.mood, 'HAPPY');
+
+  // 5. Date activities + daily limit (max 2/day)
+  const d1 = GameEngine.goOnRelationshipDate(save, 'real_neighbor', 'picnic');
+  assert.equal(d1.ok, true);
+  save = d1.state;
+  const dSameChar = GameEngine.goOnRelationshipDate(save, 'real_neighbor', 'shopping');
+  assert.equal(dSameChar.ok, false);
+  const d2 = GameEngine.goOnRelationshipDate(save, 'fan_healer', 'festival');
+  assert.equal(d2.ok, true);
+  save = d2.state;
+  const d3Limit = GameEngine.goOnRelationshipDate(save, 'fan_knight', 'training');
+  assert.equal(d3Limit.ok, false);
+
+  // 6. Confession decline at low Close (40..54), then accept at >= 55
+  save.player.relationships.real_barista.affection = 45;
+  save.player.relationships.real_barista.mood = 'NEUTRAL';
+  const confDecline = GameEngine.proposeConfession(save, 'real_barista');
+  assert.equal(confDecline.ok, true);
+  save = confDecline.state;
+  assert.equal(save.player.relationships.real_barista.isPartner, false);
+  assert.equal(save.player.lastRelationshipScene?.kind, 'CONFESSION_DECLINE');
+
+  save.player.relationships.real_barista.affection = 60;
+  save.player.relationships.real_barista.mood = 'HAPPY';
+  const confAccept = GameEngine.proposeConfession(save, 'real_barista');
+  assert.equal(confAccept.ok, true);
+  save = confAccept.state;
+  assert.equal(save.player.relationships.real_barista.isPartner, true);
+  assert.equal(getRelationshipStage(save.player.relationships.real_barista.affection, true), 'PARTNER');
+
+  // 7. Max 5 partners enforcement
+  const partnerCandidates = ['real_neighbor', 'real_coworker', 'real_librarian', 'fan_knight', 'fan_mage'];
+  for (const cid of partnerCandidates.slice(0, 4)) {
+    save.player.relationships[cid].affection = 70;
+    save.player.relationships[cid].mood = 'HAPPY';
+    const res = GameEngine.proposeConfession(save, cid);
+    assert.equal(res.ok, true);
+    save = res.state;
+  }
+  assert.equal(getRelationshipBenefits(save.player).partnerCount, RelationshipConfig.MAX_PARTNERS);
+  // 6th partner attempt fails politely
+  save.player.relationships.fan_mage.affection = 80;
+  save.player.relationships.fan_mage.mood = 'HAPPY';
+  const sixthConfess = GameEngine.proposeConfession(save, 'fan_mage');
+  assert.equal(sixthConfess.ok, false);
+
+  // 8. Capped tier-scaled benefits & Knight defense + Healer HP + Merchant sell
+  save = GameEngine.applyDebugOverride(save, { heroLevel: 500, money: 50_000_000 }).state;
+  const relBen = getRelationshipBenefits(save.player);
+  assert.ok(relBen.hpRecoveryBonusPct > 0 && relBen.hpRecoveryBonusPct <= RelationshipConfig.HEALER_HP_RECOVERY_PCT_CAP);
+  assert.ok(relBen.sellPriceBonusPct > 0 && relBen.sellPriceBonusPct <= RelationshipConfig.MERCHANT_SELL_PCT_CAP);
+  assert.ok(relBen.defenseBonus > 0 && relBen.defenseBonus <= RelationshipConfig.KNIGHT_DEFENSE_CAP);
+  assert.ok(relBen.xpBonusPct > 0 && relBen.xpBonusPct <= RelationshipConfig.MAGE_XP_PCT_CAP);
+
+  // 9. Home living & Business help integration
+  save = GameEngine.buyHome(save, 'cottage').state;
+  const homeToggle = GameEngine.togglePartnerHomeLiving(save, 'real_neighbor');
+  assert.equal(homeToggle.ok, true);
+  save = homeToggle.state;
+  assert.equal(getRelationshipBenefits(save.player).homeLivingCount, 1);
+
+  save = GameEngine.buildBusiness(save, 'tavern').state;
+  const bizAssign = GameEngine.assignPartnerBusiness(save, 'real_coworker', 'tavern');
+  assert.equal(bizAssign.ok, true);
+  save = bizAssign.state;
+  const tavernObj = save.player.businesses.find((b) => b.id === 'tavern')!;
+  const noBonusFin = getBusinessDailyFinance(tavernObj, 0, 0);
+  const withBonusFin = getBusinessDailyFinance(tavernObj, 0, getRelationshipBenefits(save.player).businessBonusByBizId.tavern ?? 0);
+  assert.ok(withBonusFin.gross > noBonusFin.gross);
+
+  // 10. 5-chapter personal quest progression
+  save = GameEngine.advanceDay(save).state;
+  const q1 = GameEngine.helpRelationshipQuest(save, 'real_neighbor');
+  assert.equal(q1.ok, true);
+  save = q1.state;
+  assert.equal(save.player.relationships.real_neighbor.chapterUnlocked, 1);
+
+  // 11. Jealousy conflict trigger on attention gap & resolution
+  save.player.pendingRelationshipConflict = null;
+  save.player.relationships.real_barista.lastAttentionDay = 1;
+  save.player.relationships.real_neighbor.lastAttentionDay = save.player.day;
+  save = GameEngine.advanceDay(save, () => 0.99).state;
+  assert.ok(save.player.pendingRelationshipConflict !== null);
+  const resolvedConflict = GameEngine.resolveRelationshipConflict(save, 'TALK');
+  assert.equal(resolvedConflict.ok, true);
+  save = resolvedConflict.state;
+  assert.equal(save.player.pendingRelationshipConflict, null);
+
+  // 12. 7-day neglect decay & 14-day low affection departure + staying single valid
+  const affTrackChar = 'fan_tavern';
+  save.player.day = 15;
+  save.player.relationships[affTrackChar].affection = 30;
+  save.player.relationships[affTrackChar].lastAttentionDay = 5;
+  const afterDecay = GameEngine.advanceDay(save, () => 0.99).state;
+  assert.equal(
+    afterDecay.player.relationships[affTrackChar].affection,
+    30 - RelationshipConfig.DECAY_PER_DAY
+  );
+
+  save.player.relationships.fan_knight.affection = 10;
+  save.player.relationships.fan_knight.lowAffectionDays = RelationshipConfig.LEAVE_CONSECUTIVE_DAYS - 1;
+  save = GameEngine.advanceDay(save, () => 0.99).state;
+  assert.equal(save.player.relationships.fan_knight.isPartner, false);
+
+  // Breakup remaining partners leaves player safely Single
+  for (const p of Object.values(save.player.relationships).filter((r) => r.isPartner)) {
+    save = GameEngine.breakUpRelationship(save, p.characterId).state;
+  }
+  assert.equal(getRelationshipBenefits(save.player).partnerCount, 0);
+});
+
 
 
 

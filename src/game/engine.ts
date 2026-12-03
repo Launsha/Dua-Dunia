@@ -81,7 +81,22 @@ import {
   getTierShopStock,
   resolveDynamicItem,
   resolveDynamicQuest,
+  RelationshipConfig,
 } from './scaling';
+import {
+  DATE_ACTIVITIES,
+  DATE_ACTIVITY_MAP,
+  RELATIONSHIP_CHARACTERS,
+  RELATIONSHIP_CHARACTER_MAP,
+  createDefaultRelationshipProgress,
+  getActivePartnerProgressList,
+  getHomeMaxPartnerSlots,
+  getMoodLabel,
+  getRelationshipBenefits,
+  getRelationshipStage,
+  getRelationshipStageLabel,
+  hydrateRelationshipsMap,
+} from './relationshipData';
 import type {
   ActionResult,
   AutoRunOptions,
@@ -89,6 +104,7 @@ import type {
   BusinessId,
   DailyBountyState,
   DailyIncomeSummary,
+  DateActivityDefinition,
   EnemyType,
   EquipSlot,
   ExploreOutcome,
@@ -102,6 +118,11 @@ import type {
   QuestDefinition,
   RandomEventDefinition,
   RandomEventEffect,
+  RelationshipChapterDefinition,
+  RelationshipConflictChoice,
+  RelationshipConflictState,
+  RelationshipProgressState,
+  RelationshipSceneCard,
   RoomId,
   SkillId,
   WallThemeId,
@@ -154,6 +175,16 @@ export {
   resolveDynamicItem,
   resolveDynamicQuest,
   resolveItemById,
+  DATE_ACTIVITIES,
+  DATE_ACTIVITY_MAP,
+  RELATIONSHIP_CHARACTERS,
+  RELATIONSHIP_CHARACTER_MAP,
+  RelationshipConfig,
+  getHomeMaxPartnerSlots,
+  getMoodLabel,
+  getRelationshipBenefits,
+  getRelationshipStage,
+  getRelationshipStageLabel,
 };
 
 export type RandomFn = () => number;
@@ -313,6 +344,7 @@ export function getHeroPower(player: PlayerState): number {
   const companion = getActiveCompanion(player);
   const skillDef = getSkillMilestoneBonuses(player).fitnessDefBonus;
   const tonicBonus = player.strengthTonicBonus ?? 0;
+  const partnerDef = getRelationshipBenefits(player).defenseBonus;
   return (
     player.attack +
     player.defense +
@@ -324,7 +356,8 @@ export function getHeroPower(player: PlayerState): number {
     setBonuses.defense +
     (companion?.attackBonus ?? 0) +
     skillDef +
-    tonicBonus
+    tonicBonus +
+    partnerDef
   );
 }
 
@@ -492,7 +525,8 @@ export function getOnlinePriceInfo(item: Item, player: PlayerState): OnlinePrice
   const multiplier = Number((0.8 + step * 0.05).toFixed(2));
   const negotiationBonusPct = getNegotiationBonusPct(player);
   const caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct;
-  const negotiationMult = 1 + (negotiationBonusPct + caravanBonusPct) / 100;
+  const partnerMerchantPct = getRelationshipBenefits(player).sellPriceBonusPct;
+  const negotiationMult = 1 + (negotiationBonusPct + caravanBonusPct + partnerMerchantPct) / 100;
   const rawPrice = item.sellValue * multiplier * negotiationMult;
   const unitPrice = Math.max(500, Math.round(rawPrice / 500) * 500);
   const trend: 'UP' | 'DOWN' | 'NORMAL' =
@@ -501,10 +535,14 @@ export function getOnlinePriceInfo(item: Item, player: PlayerState): OnlinePrice
 }
 
 export function getEffectiveLootSellValue(item: Item, player: PlayerState): number {
+  const partnerMerchantPct = getRelationshipBenefits(player).sellPriceBonusPct;
   if (item.type === 'loot' || item.type === 'material') {
     const caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct;
-    const negotiationMult = 1 + (getNegotiationBonusPct(player) + caravanBonusPct) / 100;
+    const negotiationMult = 1 + (getNegotiationBonusPct(player) + caravanBonusPct + partnerMerchantPct) / 100;
     return Math.max(500, Math.round((item.sellValue * negotiationMult) / 500) * 500);
+  }
+  if (partnerMerchantPct > 0 && item.sellValue > 0) {
+    return Math.max(500, Math.round((item.sellValue * (1 + partnerMerchantPct / 100)) / 500) * 500);
   }
   return item.sellValue;
 }
@@ -638,6 +676,11 @@ export function createInitialSaveData(now: number = Date.now()): GameSaveData {
       dailyQuestsCompletedIds: [],
       energyCrystalsUsed: {},
       quickBarSlots: [...INITIAL_PLAYER.quickBarSlots],
+      relationships: hydrateRelationshipsMap(undefined),
+      dateDay: 1,
+      datesTodayCount: 0,
+      pendingRelationshipConflict: null,
+      lastRelationshipScene: null,
     },
     inventory: [{ itemId: 'pot_healing', quantity: 1 }],
     logs: [
@@ -743,6 +786,14 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
         10,
         Math.min(90, Number(parsedPlayer.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT) || ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT)
       ),
+      relationships: hydrateRelationshipsMap(parsedPlayer.relationships),
+      dateDay: Math.max(1, Number(parsedPlayer.dateDay ?? day) || day),
+      datesTodayCount:
+        (parsedPlayer.dateDay ?? day) === day
+          ? Math.max(0, Number(parsedPlayer.datesTodayCount ?? 0) || 0)
+          : 0,
+      pendingRelationshipConflict: parsedPlayer.pendingRelationshipConflict ?? null,
+      lastRelationshipScene: parsedPlayer.lastRelationshipScene ?? null,
     },
     inventory: Array.isArray(parsed.inventory) ? parsed.inventory : base.inventory,
     logs: Array.isArray(parsed.logs) ? parsed.logs : base.logs,
@@ -1244,15 +1295,25 @@ export const GameEngine = {
 
     const homeBonus = getHomeBonuses(state.player);
     const bizPerks = getOwnedBusinessPerks(state.player);
+    const relBenefits = getRelationshipBenefits(state.player);
     const isRest = action.id === 'REST' || action.kind === 'REST';
-    const extraEnergy = isRest ? homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy : 0;
-    const extraHp = isRest ? homeBonus.bedroomHpBonus + bizPerks.restExtraHp : 0;
+    const extraEnergy = isRest
+      ? homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy + relBenefits.homeLivingEnergyBonus
+      : 0;
+    const rawExtraHp = isRest
+      ? homeBonus.bedroomHpBonus + bizPerks.restExtraHp + relBenefits.homeLivingHpBonus
+      : 0;
+    const baseHpGain = action.hpRestore + rawExtraHp;
+    const effectiveHpGain =
+      baseHpGain > 0 && relBenefits.hpRecoveryBonusPct > 0
+        ? Math.round(baseHpGain * (1 + relBenefits.hpRecoveryBonusPct / 100))
+        : baseHpGain;
 
     const maxHp = getPlayerMaxHp(state.player);
     const maxEnergy = getPlayerMaxEnergy(state.player);
     const needsHp = state.player.hp < maxHp || state.player.mustRest;
     const needsEnergy = state.player.energy < maxEnergy;
-    const canHelp = (needsHp && (action.hpRestore + extraHp > 0 || isRest)) || (needsEnergy && action.energyRestore + extraEnergy > 0);
+    const canHelp = (needsHp && (effectiveHpGain > 0 || isRest)) || (needsEnergy && action.energyRestore + extraEnergy > 0);
     if (!canHelp) {
       return {
         state,
@@ -1262,7 +1323,7 @@ export const GameEngine = {
     }
 
     const nextEnergy = Math.min(maxEnergy, state.player.energy + action.energyRestore + extraEnergy);
-    const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore + extraHp);
+    const nextHp = Math.min(maxHp, state.player.hp + effectiveHpGain);
     const energyGain = nextEnergy - state.player.energy;
     const hpGain = nextHp - state.player.hp;
     const clearedRest = isRest || nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest;
@@ -1330,6 +1391,7 @@ export const GameEngine = {
 
     const homeBonuses = getHomeBonuses(nextPlayer);
     const skillPerks = getSkillMilestoneBonuses(nextPlayer);
+    const relBenefits = getRelationshipBenefits(nextPlayer);
     const cookFriendWinBonus = (nextPlayer.friends?.cook ?? 0) >= GameConfig.FRIEND_PERK_LEVEL ? 2 : 0;
 
     let effectDesc = '';
@@ -1344,7 +1406,8 @@ export const GameEngine = {
         getMealFocusWinBonusPct(cookingLv) +
         homeBonuses.kitchenWinBonus +
         skillPerks.cookingExtraWinPct +
-        cookFriendWinBonus;
+        cookFriendWinBonus +
+        relBenefits.mealWinBonusPct;
       nextPlayer.mealWinBonusPct = bonus;
       nextPlayer.mealBuffQuestsRemaining = skillPerks.cookingDurationQuests;
       nextPlayer = incrementQuickTask(nextPlayer, 'COOK_MEAL');
@@ -1354,7 +1417,8 @@ export const GameEngine = {
       const hpBuff =
         getMealVitalityHpBuff(cookingLv) +
         homeBonuses.kitchenHpBuffBonus +
-        skillPerks.cookingExtraHpBuff;
+        skillPerks.cookingExtraHpBuff +
+        relBenefits.mealHpBuffBonus;
       nextPlayer.mealHpBuff = hpBuff;
       nextPlayer.mealBuffQuestsRemaining = skillPerks.cookingDurationQuests;
       nextPlayer = incrementQuickTask(nextPlayer, 'COOK_MEAL');
@@ -1587,15 +1651,19 @@ export const GameEngine = {
     const prevDay = state.player.day;
     const nextDay = prevDay + 1;
     const homeBonus = getHomeBonuses(state.player);
+    const relBenefits = getRelationshipBenefits(state.player);
     const maxHp = getPlayerMaxHp(state.player);
     const maxEnergy = getPlayerMaxEnergy(state.player);
     const nextEnergy = Math.min(
       maxEnergy,
-      state.player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE + homeBonus.bedroomEnergyBonus
+      state.player.energy +
+        GameConfig.NEXT_DAY_ENERGY_RESTORE +
+        homeBonus.bedroomEnergyBonus +
+        relBenefits.homeLivingEnergyBonus
     );
     const nextHp = Math.min(
       maxHp,
-      state.player.hp + GameConfig.NEXT_DAY_HP_RESTORE + homeBonus.bedroomHpBonus
+      state.player.hp + GameConfig.NEXT_DAY_HP_RESTORE + homeBonus.bedroomHpBonus + relBenefits.homeLivingHpBonus
     );
 
     const missedYesterday = state.player.lastActionDay < prevDay;
@@ -1613,14 +1681,15 @@ export const GameEngine = {
       placedFurnitureIds: [...(state.player.home?.placedFurnitureIds ?? [])],
     };
 
-    // 1. Process Businesses Passive Income & Upkeep (Franchise-scaled & capped at 25M/day)
+    // 1. Process Businesses Passive Income & Upkeep (Franchise-scaled + Partner Help & capped at 25M/day)
     let grossBusinessIncome = 0;
     let businessUpkeep = 0;
     const franchiseLv = state.player.businessFranchiseLevel ?? 0;
     const businessBreakdown: DailyIncomeSummary['businessBreakdown'] = [];
     for (const biz of state.player.businesses ?? []) {
       const def = getBusinessDef(biz.id);
-      const finance = getBusinessDailyFinance(biz, franchiseLv);
+      const partnerBonusPct = relBenefits.businessBonusByBizId[biz.id] ?? 0;
+      const finance = getBusinessDailyFinance(biz, franchiseLv, partnerBonusPct);
       grossBusinessIncome += finance.gross;
       businessUpkeep += finance.upkeep;
       businessBreakdown.push({
@@ -1719,6 +1788,17 @@ export const GameEngine = {
 
     const nextWeather = rollWeather(nextDay, rng);
 
+    // 4. Daily Relationship Maintenance (decay after 7 ignored days, 14-day low affection departure, jealousy/clash conflicts)
+    const relTick = processDailyRelationshipsAdvance(
+      { ...state.player, home: nextHome },
+      nextDay,
+      nextLogs,
+      unlockToasts,
+      rng,
+      now
+    );
+    nextLogs = relTick.logs;
+
     const nextPlayer: PlayerState = {
       ...state.player,
       day: nextDay,
@@ -1742,6 +1822,10 @@ export const GameEngine = {
       dailyEnergyConsumablesUsed: 0,
       dailyFieldRestUsed: 0,
       weather: nextWeather,
+      relationships: relTick.relationships,
+      dateDay: nextDay,
+      datesTodayCount: 0,
+      pendingRelationshipConflict: relTick.pendingConflict,
     };
 
     const goalRes = evaluateGoalsAndEnding(nextPlayer, nextInventory, nextLogs, now);
@@ -2012,9 +2096,11 @@ export const GameEngine = {
 
     const nextInventory = addInventoryItem(state.inventory, itemId, -1);
 
+    const healBonusMult = 1 + getRelationshipBenefits(state.player).hpRecoveryBonusPct / 100;
     switch (effType) {
       case 'HEAL_HP': {
-        const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
+        const boostVal = Math.round(effVal * healBonusMult);
+        const nextHp = Math.min(maxHp, nextPlayer.hp + boostVal);
         const healed = nextHp - nextPlayer.hp;
         nextPlayer = {
           ...nextPlayer,
@@ -2025,7 +2111,8 @@ export const GameEngine = {
         break;
       }
       case 'HEAL_PCT_HP': {
-        const amount = Math.max(1, Math.round((maxHp * effVal) / 100));
+        const baseAmount = Math.max(1, Math.round((maxHp * effVal) / 100));
+        const amount = Math.round(baseAmount * healBonusMult);
         const nextHp = Math.min(maxHp, nextPlayer.hp + amount);
         const healed = nextHp - nextPlayer.hp;
         nextPlayer = {
@@ -2037,7 +2124,8 @@ export const GameEngine = {
         break;
       }
       case 'ANTIDOTE_CURE': {
-        const nextHp = Math.min(maxHp, nextPlayer.hp + effVal);
+        const boostVal = Math.round(effVal * healBonusMult);
+        const nextHp = Math.min(maxHp, nextPlayer.hp + boostVal);
         const healed = nextHp - nextPlayer.hp;
         nextPlayer = {
           ...nextPlayer,
@@ -2347,7 +2435,10 @@ export const GameEngine = {
       lastCompletedQuestId: quest.id,
     };
 
-    const armorReduction = Math.floor((getEquippedArmor(state.player)?.power ?? 0) * 0.2);
+    const relBenefits = getRelationshipBenefits(state.player);
+    const armorReduction =
+      Math.floor((getEquippedArmor(state.player)?.power ?? 0) * 0.2) +
+      Math.floor(relBenefits.defenseBonus * 0.15);
     const companionDr = getActiveCompanion(state.player)?.damageReduction ?? 0;
     const rawDamage = won
       ? quest.minWinDamage + Math.floor(rng() * (quest.maxWinDamage - quest.minWinDamage + 1))
@@ -2361,8 +2452,17 @@ export const GameEngine = {
     const studyXpPct = getHomeBonuses(state.player).studyXpPct;
     const nightXpPct = state.player.timeOfDay === 'NIGHT' ? 25 : 0;
     const homeComfortXp = getHomeBonuses(state.player).comfortBonusPct;
+    const partnerMageXpPct = relBenefits.xpBonusPct;
     const totalXpMult =
-      1 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp + charityBonusPct) / 100;
+      1 +
+      (libraryXpBonusPct +
+        companionXpPct +
+        studyXpPct +
+        nightXpPct +
+        homeComfortXp +
+        charityBonusPct +
+        partnerMageXpPct) /
+        100;
     const xpGained = Math.round(baseXp * totalXpMult);
 
     let lootDropped: Item | null = null;
@@ -4313,7 +4413,934 @@ export const GameEngine = {
       state: { ...state, player: nextPlayer, logs: nextLogs },
     };
   },
+
+  // ==================== ROMANCE & RELATIONSHIPS ====================
+
+  interactRelationshipChat(state: GameSaveData, characterId: string, now: number = Date.now()): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) {
+      return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId] ?? createDefaultRelationshipProgress(characterId);
+    if (entry.lastMetDay >= state.player.day) {
+      return { state, ok: false, message: `Kamu sudah bertemu ${char.name} hari ini. Kembali lagi besok!` };
+    }
+    if (state.player.energy < RelationshipConfig.CHAT_ENERGY_COST) {
+      return {
+        state,
+        ok: false,
+        message: `Energi tidak cukup! Butuh ${RelationshipConfig.CHAT_ENERGY_COST} energi untuk mengobrol.`,
+      };
+    }
+
+    const moodMod = entry.mood === 'HAPPY' ? 1 : entry.mood === 'UPSET' ? -2 : 0;
+    const gain = Math.max(3, RelationshipConfig.CHAT_AFFECTION_GAIN + moodMod);
+    const nextAffection = Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + gain);
+    const nextMood =
+      entry.mood === 'UPSET' ? 'NEUTRAL' : nextAffection >= 40 || entry.mood === 'HAPPY' ? 'HAPPY' : 'NEUTRAL';
+
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      affection: nextAffection,
+      mood: nextMood,
+      lastMetDay: state.player.day,
+      lastAttentionDay: state.player.day,
+      lowAffectionDays: nextAffection > RelationshipConfig.LEAVE_LOW_AFFECTION_THRESHOLD ? 0 : entry.lowAffectionDays,
+    };
+
+    const stage = getRelationshipStage(nextAffection, nextEntry.isPartner);
+    const greeting = char.greetings[stage];
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'CHAT',
+      title: `Obrolan dengan ${char.name} (${getRelationshipStageLabel(stage)})`,
+      text: `"${greeting}" (+${gain} Afeksi)`,
+      day: state.player.day,
+    };
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      energy: Math.max(0, state.player.energy - RelationshipConfig.CHAT_ENERGY_COST),
+      relationships: { ...rels, [char.id]: nextEntry },
+      lastRelationshipScene: scene,
+    };
+    const msg = `Mengobrol dengan ${char.name}: +${gain} Afeksi (${nextAffection}/100, ${getMoodLabel(nextMood)}).`;
+    let nextLogs = appendLog(state.logs, char.world, msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: streakRes.unlockToasts,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  giveRelationshipGift(
+    state: GameSaveData,
+    characterId: string,
+    itemId: string,
+    now: number = Date.now()
+  ): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) {
+      return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    }
+    const item = resolveItemById(itemId);
+    if (!item || getItemQuantity(state.inventory, itemId) <= 0) {
+      return { state, ok: false, message: 'Hadiah tidak ada di inventori.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId] ?? createDefaultRelationshipProgress(characterId);
+    if (entry.lastMetDay >= state.player.day) {
+      return { state, ok: false, message: `Kamu sudah bertemu ${char.name} hari ini.` };
+    }
+    if (state.player.energy < RelationshipConfig.GIFT_ENERGY_COST) {
+      return {
+        state,
+        ok: false,
+        message: `Energi tidak cukup! Butuh ${RelationshipConfig.GIFT_ENERGY_COST} energi.`,
+      };
+    }
+
+    const isLiked = char.likedGiftTypes.includes(item.type);
+    const isDisliked = char.dislikedGiftTypes.includes(item.type);
+
+    if (isDisliked) {
+      const nextAff = Math.max(0, entry.affection + RelationshipConfig.GIFT_DISLIKED_AFFECTION);
+      const nextEntry: RelationshipProgressState = {
+        ...entry,
+        affection: nextAff,
+        mood: entry.isPartner ? 'UPSET' : 'NEUTRAL',
+        lastMetDay: state.player.day,
+        lastAttentionDay: state.player.day,
+      };
+      const scene: RelationshipSceneCard = {
+        id: `rel_scene_${now}`,
+        characterId: char.id,
+        characterName: char.name,
+        avatarEmoji: char.avatarEmoji,
+        kind: 'GIFT',
+        title: `${char.name} Menolak dengan Sopan`,
+        text: `"Maaf ya, ${item.name} kurang sesuai dengan seleraku. Simpan saja untuk kebutuhanmu sendiri!" (Barang dikembalikan ke tasmu)`,
+        day: state.player.day,
+      };
+      const msg = `${char.name} menolak sopan ${item.name} karena kurang menyukainya (${RelationshipConfig.GIFT_DISLIKED_AFFECTION} Afeksi).`;
+      const nextLogs = appendLog(state.logs, char.world, msg, state.player.day, now);
+      return {
+        ok: true,
+        message: msg,
+        state: {
+          ...state,
+          player: {
+            ...state.player,
+            energy: Math.max(0, state.player.energy - RelationshipConfig.GIFT_ENERGY_COST),
+            relationships: { ...rels, [char.id]: nextEntry },
+            lastRelationshipScene: scene,
+          },
+          logs: nextLogs,
+        },
+      };
+    }
+
+    const gain = isLiked ? RelationshipConfig.GIFT_LIKED_AFFECTION : RelationshipConfig.GIFT_NEUTRAL_AFFECTION;
+    const nextAff = Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + gain);
+    const nextMood = isLiked ? 'HAPPY' : entry.mood === 'UPSET' ? 'NEUTRAL' : 'HAPPY';
+    const nextInventory = addInventoryItem(state.inventory, itemId, -1);
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      affection: nextAff,
+      mood: nextMood,
+      giftsGiven: entry.giftsGiven + 1,
+      lastMetDay: state.player.day,
+      lastAttentionDay: state.player.day,
+      lowAffectionDays: nextAff > RelationshipConfig.LEAVE_LOW_AFFECTION_THRESHOLD ? 0 : entry.lowAffectionDays,
+    };
+
+    const reaction = isLiked
+      ? `"Wah, aku suka sekali ${item.name}! Kamu benar-benar perhatian!" (+${gain} Afeksi)`
+      : `"Terima kasih untuk ${item.name}! Ini sangat berguna." (+${gain} Afeksi)`;
+
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'GIFT',
+      title: `Hadiah untuk ${char.name}`,
+      text: reaction,
+      day: state.player.day,
+    };
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      energy: Math.max(0, state.player.energy - RelationshipConfig.GIFT_ENERGY_COST),
+      weaponId: state.player.weaponId === itemId && getItemQuantity(nextInventory, itemId) <= 0 ? null : state.player.weaponId,
+      armorId: state.player.armorId === itemId && getItemQuantity(nextInventory, itemId) <= 0 ? null : state.player.armorId,
+      accessoryId: state.player.accessoryId === itemId && getItemQuantity(nextInventory, itemId) <= 0 ? null : state.player.accessoryId,
+      relationships: { ...rels, [char.id]: nextEntry },
+      lastRelationshipScene: scene,
+    };
+    const msg = isLiked
+      ? `${char.name} sangat menyukai hadiah ${item.name}! (+${gain} Afeksi)`
+      : `Memberi ${item.name} kepada ${char.name} (+${gain} Afeksi).`;
+    let nextLogs = appendLog(state.logs, char.world, msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: streakRes.unlockToasts,
+      state: { ...state, player: nextPlayer, inventory: nextInventory, logs: nextLogs },
+    };
+  },
+
+  goOnRelationshipDate(
+    state: GameSaveData,
+    characterId: string,
+    dateId: DateActivityDefinition['id'],
+    now: number = Date.now()
+  ): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    const dateDef = DATE_ACTIVITY_MAP[dateId];
+    if (!char || !dateDef) {
+      return { state, ok: false, message: 'Aktivitas kencan atau karakter tidak ditemukan.' };
+    }
+    const todayDates = state.player.dateDay === state.player.day ? state.player.datesTodayCount : 0;
+    if (todayDates >= RelationshipConfig.MAX_DATES_PER_DAY) {
+      return {
+        state,
+        ok: false,
+        message: `Batas kencan harian (${RelationshipConfig.MAX_DATES_PER_DAY}×/hari) sudah tercapai.`,
+      };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId] ?? createDefaultRelationshipProgress(characterId);
+    if (entry.lastDateDay >= state.player.day) {
+      return { state, ok: false, message: `Kamu sudah berkencan dengan ${char.name} hari ini.` };
+    }
+    if (state.player.energy < dateDef.energyCost) {
+      return { state, ok: false, message: `Energi tidak cukup! Butuh ${dateDef.energyCost} energi.` };
+    }
+    if (state.player.money < dateDef.moneyCost) {
+      return {
+        state,
+        ok: false,
+        message: `Uang tidak cukup! Butuh ${formatRupiah(dateDef.moneyCost)} untuk ${dateDef.name}.`,
+      };
+    }
+
+    const isDislikedDate = char.dislikedDateIds.includes(dateId);
+    if (isDislikedDate && entry.affection < 30) {
+      const scene: RelationshipSceneCard = {
+        id: `rel_scene_${now}`,
+        characterId: char.id,
+        characterName: char.name,
+        avatarEmoji: char.avatarEmoji,
+        kind: 'DATE',
+        title: `${char.name} Menolak Ajakan ${dateDef.name}`,
+        text: `"Maaf ya, aku kurang nyaman dengan aktivitas ${dateDef.name.toLowerCase()} saat ini. Bagaimana kalau pilih kegiatan lain?"`,
+        day: state.player.day,
+      };
+      return {
+        ok: false,
+        message: `${char.name} kurang cocok dengan ${dateDef.name} (coba aktivitas kesukaannya).`,
+        state: {
+          ...state,
+          player: {
+            ...state.player,
+            lastRelationshipScene: scene,
+          },
+        },
+      };
+    }
+
+    const isLikedDate = char.likedDateIds.includes(dateId);
+    const gain = isLikedDate
+      ? dateDef.baseAffection + dateDef.likedBonusAffection
+      : isDislikedDate
+        ? Math.max(4, dateDef.baseAffection - 4)
+        : dateDef.baseAffection;
+    const nextAff = Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + gain);
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      affection: nextAff,
+      mood: isDislikedDate && entry.mood === 'UPSET' ? 'NEUTRAL' : 'HAPPY',
+      datesCompleted: entry.datesCompleted + 1,
+      lastDateDay: state.player.day,
+      lastAttentionDay: state.player.day,
+      lowAffectionDays: nextAff > RelationshipConfig.LEAVE_LOW_AFFECTION_THRESHOLD ? 0 : entry.lowAffectionDays,
+    };
+
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'DATE',
+      title: `${dateDef.icon} Kencan ${dateDef.name} bersama ${char.name}`,
+      text: `${dateDef.sceneTemplate} ${
+        isLikedDate ? `${char.name} terlihat sangat menikmati momen ini!` : 'Kalian menikmati waktu santai yang berkesan.'
+      } (+${gain} Afeksi)`,
+      day: state.player.day,
+    };
+
+    let nextPlayer: PlayerState = {
+      ...state.player,
+      energy: Math.max(0, state.player.energy - dateDef.energyCost),
+      money: state.player.money - dateDef.moneyCost,
+      dateDay: state.player.day,
+      datesTodayCount: todayDates + 1,
+      relationships: { ...rels, [char.id]: nextEntry },
+      lastRelationshipScene: scene,
+    };
+
+    const msg = `Kencan ${dateDef.name} dengan ${char.name}: +${gain} Afeksi (-${formatRupiah(dateDef.moneyCost)}, -${dateDef.energyCost} Energi).`;
+    let nextLogs = appendLog(state.logs, char.world, msg, nextPlayer.day, now);
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: streakRes.unlockToasts,
+      state: { ...state, player: nextPlayer, logs: nextLogs },
+    };
+  },
+
+  helpRelationshipQuest(state: GameSaveData, characterId: string, now: number = Date.now()): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) {
+      return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId] ?? createDefaultRelationshipProgress(characterId);
+    if (entry.chapterUnlocked >= char.chapters.length) {
+      return { state, ok: false, message: `Semua 5 bab kisah pribadi ${char.name} telah selesai!` };
+    }
+    if (entry.lastMetDay >= state.player.day) {
+      return { state, ok: false, message: `Kamu sudah berinteraksi dengan ${char.name} hari ini.` };
+    }
+
+    const nextChapter = char.chapters[entry.chapterUnlocked];
+    const reqMinAff: Record<RelationshipChapterDefinition['requiredStage'], number> = {
+      STRANGER: 0,
+      FRIEND: RelationshipConfig.STAGE_FRIEND_MIN,
+      CLOSE: RelationshipConfig.STAGE_CLOSE_MIN,
+      SWEETHEART: RelationshipConfig.STAGE_SWEETHEART_MIN,
+      PARTNER: RelationshipConfig.STAGE_PARTNER_AFFECTION_MIN,
+    };
+    const needAff = reqMinAff[nextChapter.requiredStage];
+    const meetsStage =
+      nextChapter.requiredStage === 'PARTNER'
+        ? entry.isPartner || entry.affection >= needAff
+        : entry.affection >= needAff;
+
+    if (!meetsStage) {
+      return {
+        state,
+        ok: false,
+        message: `Bab ${nextChapter.chapter} (${nextChapter.title}) butuh tahap ${getRelationshipStageLabel(nextChapter.requiredStage)} (${needAff} Afeksi).`,
+      };
+    }
+    if (state.player.energy < nextChapter.questEnergyCost) {
+      return {
+        state,
+        ok: false,
+        message: `Energi tidak cukup! Butuh ${nextChapter.questEnergyCost} energi untuk membantu ${nextChapter.questTitle}.`,
+      };
+    }
+
+    const gain = RelationshipConfig.QUEST_CHAPTER_AFFECTION_GAIN;
+    const nextAff = Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + gain);
+    const nextChapterNum = entry.chapterUnlocked + 1;
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      affection: nextAff,
+      mood: 'HAPPY',
+      chapterUnlocked: nextChapterNum,
+      lastMetDay: state.player.day,
+      lastAttentionDay: state.player.day,
+      lowAffectionDays: nextAff > RelationshipConfig.LEAVE_LOW_AFFECTION_THRESHOLD ? 0 : entry.lowAffectionDays,
+    };
+
+    const tierBonusXp = 20 * getHeroTier(state.player.heroLevel);
+    const leveled = applyXpAndLevelUp(
+      {
+        ...state.player,
+        energy: Math.max(0, state.player.energy - nextChapter.questEnergyCost),
+      },
+      tierBonusXp
+    );
+
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'CHAPTER',
+      title: `Bab ${nextChapter.chapter}: ${nextChapter.title}`,
+      text: `${nextChapter.storyText} (+${gain} Afeksi, +${tierBonusXp} XP Pahlawan)`,
+      day: state.player.day,
+    };
+
+    let nextPlayer: PlayerState = {
+      ...leveled.player,
+      relationships: { ...rels, [char.id]: nextEntry },
+      lastRelationshipScene: scene,
+    };
+
+    const msg = `Misi Pribadi ${char.name} (Bab ${nextChapterNum}/5): ${nextChapter.title} selesai! (+${gain} Afeksi, +${tierBonusXp} XP)`;
+    let nextLogs = appendLog(state.logs, char.world, msg, nextPlayer.day, now);
+    const unlockToasts = [...leveled.unlockToasts];
+    const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
+    nextPlayer = streakRes.player;
+    nextLogs = streakRes.logs;
+    unlockToasts.push(...streakRes.unlockToasts);
+    const goalRes = evaluateGoalsAndEnding(nextPlayer, state.inventory, nextLogs, now);
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts,
+      completedGoalTitles: goalRes.completedGoalTitles,
+      endingTriggered: goalRes.endingTriggered,
+      state: { ...state, player: goalRes.player, inventory: goalRes.inventory, logs: goalRes.logs },
+    };
+  },
+
+  proposeConfession(state: GameSaveData, characterId: string, now: number = Date.now()): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) {
+      return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId] ?? createDefaultRelationshipProgress(characterId);
+    if (entry.isPartner) {
+      return { state, ok: false, message: `${char.name} sudah menjadi pasanganmu.` };
+    }
+    if (entry.affection < RelationshipConfig.CONFESSION_MIN_AFFECTION) {
+      return {
+        state,
+        ok: false,
+        message: `Capai tahap Dekat (${RelationshipConfig.CONFESSION_MIN_AFFECTION}+ Afeksi) terlebih dahulu untuk menyatakan perasaan.`,
+      };
+    }
+
+    const activePartners = getActivePartnerProgressList(state.player);
+    if (activePartners.length >= RelationshipConfig.MAX_PARTNERS) {
+      const scene: RelationshipSceneCard = {
+        id: `rel_scene_${now}`,
+        characterId: char.id,
+        characterName: char.name,
+        avatarEmoji: char.avatarEmoji,
+        kind: 'CONFESSION_DECLINE',
+        title: `Batas Pasangan Tercapai (${RelationshipConfig.MAX_PARTNERS}/${RelationshipConfig.MAX_PARTNERS})`,
+        text: `"Aku menghargai ketulusanmu, tetapi kamu sudah memiliki ${RelationshipConfig.MAX_PARTNERS} pasangan. Jaga komitmen yang sudah ada terlebih dahulu ya."`,
+        day: state.player.day,
+      };
+      return {
+        ok: false,
+        message: `Maksimal ${RelationshipConfig.MAX_PARTNERS} pasangan tercapai.`,
+        state: {
+          ...state,
+          player: { ...state.player, lastRelationshipScene: scene },
+        },
+      };
+    }
+
+    const willAccept =
+      entry.affection >= RelationshipConfig.CONFESSION_ACCEPT_AFFECTION && entry.mood !== 'UPSET';
+
+    if (!willAccept) {
+      const nextEntry: RelationshipProgressState = {
+        ...entry,
+        lastMetDay: state.player.day,
+        lastAttentionDay: state.player.day,
+      };
+      const reasonHint =
+        entry.mood === 'UPSET'
+          ? '(Perbaiki suasana hatinya terlebih dahulu)'
+          : `(Naikkan Afeksi minimal ${RelationshipConfig.CONFESSION_ACCEPT_AFFECTION} agar lebih siap)`;
+      const scene: RelationshipSceneCard = {
+        id: `rel_scene_${now}`,
+        characterId: char.id,
+        characterName: char.name,
+        avatarEmoji: char.avatarEmoji,
+        kind: 'CONFESSION_DECLINE',
+        title: `${char.name} Menjawab dengan Tulus`,
+        text: `"${char.confessionDeclineLine}" ${reasonHint}`,
+        day: state.player.day,
+      };
+      const msg = `${char.name} menunda penerimaan pernyataan perasaanmu. ${reasonHint}`;
+      const nextLogs = appendLog(state.logs, char.world, msg, state.player.day, now);
+      return {
+        ok: true,
+        message: msg,
+        state: {
+          ...state,
+          player: {
+            ...state.player,
+            relationships: { ...rels, [char.id]: nextEntry },
+            lastRelationshipScene: scene,
+          },
+          logs: nextLogs,
+        },
+      };
+    }
+
+    const nextAff = Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + RelationshipConfig.CONFESSION_ACCEPT_BONUS);
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      affection: nextAff,
+      isPartner: true,
+      mood: 'HAPPY',
+      lastMetDay: state.player.day,
+      lastAttentionDay: state.player.day,
+      lowAffectionDays: 0,
+    };
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'CONFESSION_ACCEPT',
+      title: `Resmi Menjadi Pasangan: ${char.name}!`,
+      text: `"${char.confessionAcceptLine}" (Bonus peran ${char.roleBenefitLabel} kini aktif!)`,
+      day: state.player.day,
+    };
+
+    const msg = `${char.name} menerima pernyataanmu dan resmi menjadi Pasangan!`;
+    const nextLogs = appendLog(state.logs, char.world, msg, state.player.day, now);
+
+    return {
+      ok: true,
+      message: msg,
+      unlockToasts: [msg],
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          relationships: { ...rels, [char.id]: nextEntry },
+          lastRelationshipScene: scene,
+        },
+        logs: nextLogs,
+      },
+    };
+  },
+
+  breakUpRelationship(state: GameSaveData, characterId: string, now: number = Date.now()): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) {
+      return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId];
+    if (!entry?.isPartner) {
+      return { state, ok: false, message: `${char.name} bukan pasanganmu saat ini.` };
+    }
+
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      isPartner: false,
+      livesInHome: false,
+      assignedBusinessId: null,
+      mood: 'NEUTRAL',
+      lowAffectionDays: 0,
+      affection: Math.max(10, entry.affection - 15),
+    };
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: char.id,
+      characterName: char.name,
+      avatarEmoji: char.avatarEmoji,
+      kind: 'BREAKUP',
+      title: `Mengakhiri Komitmen dengan ${char.name}`,
+      text: `"${char.breakupLine}"`,
+      day: state.player.day,
+    };
+    const msg = `Mengakhiri hubungan pasangan dengan ${char.name} secara baik-baik.`;
+    const nextLogs = appendLog(state.logs, char.world, msg, state.player.day, now);
+    const nextConflict =
+      state.player.pendingRelationshipConflict?.primaryCharId === char.id ||
+      state.player.pendingRelationshipConflict?.secondaryCharId === char.id
+        ? null
+        : state.player.pendingRelationshipConflict;
+
+    return {
+      ok: true,
+      message: msg,
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          relationships: { ...rels, [char.id]: nextEntry },
+          pendingRelationshipConflict: nextConflict,
+          lastRelationshipScene: scene,
+        },
+        logs: nextLogs,
+      },
+    };
+  },
+
+  togglePartnerHomeLiving(state: GameSaveData, characterId: string, now: number = Date.now()): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId];
+    if (!entry?.isPartner) {
+      return { state, ok: false, message: 'Hanya pasangan yang dapat tinggal bersama di Rumah.' };
+    }
+    if (!state.player.home?.tier) {
+      return { state, ok: false, message: 'Beli Rumah di tab Fantasi terlebih dahulu.' };
+    }
+    if (state.player.home.upkeepUnpaid) {
+      return { state, ok: false, message: 'Lunasi tunggakan perawatan Rumah terlebih dahulu.' };
+    }
+
+    const maxSlots = getHomeMaxPartnerSlots(state.player.home.tier);
+    const turningOn = !entry.livesInHome;
+    if (turningOn) {
+      const currentLiving = Object.values(rels).filter((r) => r.isPartner && r.livesInHome).length;
+      if (currentLiving >= maxSlots) {
+        return {
+          state,
+          ok: false,
+          message: `Kapasitas Rumah (${maxSlots} pasangan) penuh! Tingkatkan tipe Rumah untuk menampung lebih banyak pasangan.`,
+        };
+      }
+    }
+
+    const nextEntry: RelationshipProgressState = {
+      ...entry,
+      livesInHome: turningOn,
+    };
+    const msg = turningOn
+      ? `${char.name} kini tinggal di Rumah (+${RelationshipConfig.HOME_LIVING_HP_PER_PARTNER} HP & +${RelationshipConfig.HOME_LIVING_ENERGY_PER_PARTNER} Energi saat istirahat).`
+      : `${char.name} kembali ke tempat tinggalnya masing-masing.`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, state.player.day, now);
+    return {
+      ok: true,
+      message: msg,
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          relationships: { ...rels, [char.id]: nextEntry },
+        },
+        logs: nextLogs,
+      },
+    };
+  },
+
+  assignPartnerBusiness(
+    state: GameSaveData,
+    characterId: string,
+    businessId: BusinessId | null,
+    now: number = Date.now()
+  ): ActionResult {
+    const char = RELATIONSHIP_CHARACTER_MAP[characterId];
+    if (!char) return { state, ok: false, message: 'Karakter tidak ditemukan.' };
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const entry = rels[characterId];
+    if (!entry?.isPartner) {
+      return { state, ok: false, message: 'Hanya pasangan yang dapat membantu mengelola Usaha.' };
+    }
+
+    if (businessId !== null) {
+      const owned = (state.player.businesses ?? []).find((b) => b.id === businessId);
+      if (!owned) {
+        return { state, ok: false, message: 'Usaha tersebut belum kamu miliki di tab Fantasi.' };
+      }
+    }
+
+    const updatedRels: Record<string, RelationshipProgressState> = { ...rels };
+    if (businessId !== null) {
+      for (const [id, r] of Object.entries(updatedRels)) {
+        if (id !== characterId && r.assignedBusinessId === businessId) {
+          updatedRels[id] = { ...r, assignedBusinessId: null };
+        }
+      }
+    }
+    updatedRels[characterId] = { ...entry, assignedBusinessId: businessId };
+
+    const bizName =
+      businessId !== null
+        ? state.player.businesses.find((b) => b.id === businessId)?.customName ||
+          getBusinessDef(businessId)?.name ||
+          businessId
+        : null;
+    const msg = bizName
+      ? `${char.name} kini membantu mengelola ${bizName} (+${RelationshipConfig.BUSINESS_HELPER_INCOME_PCT}% pendapatan usaha).`
+      : `${char.name} dilepas dari tugas pengelolaan usaha.`;
+    const nextLogs = appendLog(state.logs, 'FANTASY', msg, state.player.day, now);
+
+    return {
+      ok: true,
+      message: msg,
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          relationships: updatedRels,
+        },
+        logs: nextLogs,
+      },
+    };
+  },
+
+  resolveRelationshipConflict(
+    state: GameSaveData,
+    choice: RelationshipConflictChoice,
+    now: number = Date.now()
+  ): ActionResult {
+    const conflict = state.player.pendingRelationshipConflict;
+    if (!conflict) {
+      return { state, ok: false, message: 'Tidak ada konflik hubungan yang perlu diselesaikan.' };
+    }
+    const rels = hydrateRelationshipsMap(state.player.relationships);
+    const primaryChar = RELATIONSHIP_CHARACTER_MAP[conflict.primaryCharId];
+    const entry = rels[conflict.primaryCharId];
+    if (!primaryChar || !entry) {
+      return {
+        ok: true,
+        message: 'Konflik diselesaikan.',
+        state: {
+          ...state,
+          player: { ...state.player, pendingRelationshipConflict: null },
+        },
+      };
+    }
+
+    let energyCost = 0;
+    let moneyCost = 0;
+    let affGain = 0;
+    let nextMood: RelationshipProgressState['mood'] = 'NEUTRAL';
+    let label = '';
+
+    if (choice === 'TALK') {
+      energyCost = RelationshipConfig.CONFLICT_TALK_ENERGY;
+      affGain = 6;
+      nextMood = entry.mood === 'UPSET' ? 'NEUTRAL' : 'HAPPY';
+      label = 'Bicara Baik-Baik';
+    } else if (choice === 'GIFT') {
+      moneyCost = RelationshipConfig.CONFLICT_GIFT_MONEY;
+      affGain = 12;
+      nextMood = 'HAPPY';
+      label = 'Beri Tanda Perhatian';
+    } else {
+      energyCost = RelationshipConfig.CONFLICT_APOLOGIZE_ENERGY;
+      affGain = 5;
+      nextMood = 'NEUTRAL';
+      label = 'Minta Maaf Tulus';
+    }
+
+    if (state.player.energy < energyCost) {
+      return { state, ok: false, message: `Energi tidak cukup! Butuh ${energyCost} energi.` };
+    }
+    if (state.player.money < moneyCost) {
+      return { state, ok: false, message: `Uang tidak cukup! Butuh ${formatRupiah(moneyCost)}.` };
+    }
+
+    const updatedRels: Record<string, RelationshipProgressState> = {
+      ...rels,
+      [primaryChar.id]: {
+        ...entry,
+        affection: Math.min(RelationshipConfig.MAX_AFFECTION, entry.affection + affGain),
+        mood: nextMood,
+        lastAttentionDay: state.player.day,
+        lowAffectionDays: 0,
+      },
+    };
+
+    if (conflict.secondaryCharId && updatedRels[conflict.secondaryCharId]) {
+      const sec = updatedRels[conflict.secondaryCharId];
+      updatedRels[conflict.secondaryCharId] = {
+        ...sec,
+        affection: Math.min(RelationshipConfig.MAX_AFFECTION, sec.affection + Math.floor(affGain / 2)),
+        mood: sec.mood === 'UPSET' ? 'NEUTRAL' : 'HAPPY',
+        lastAttentionDay: state.player.day,
+      };
+    }
+
+    const scene: RelationshipSceneCard = {
+      id: `rel_scene_${now}`,
+      characterId: primaryChar.id,
+      characterName: primaryChar.name,
+      avatarEmoji: primaryChar.avatarEmoji,
+      kind: 'CONFLICT',
+      title: `Damai Kembali: ${label}`,
+      text: `Kamu memilih ${label}. ${primaryChar.name} mengangguk lega dan suasana kembali hangat (+${affGain} Afeksi).`,
+      day: state.player.day,
+    };
+
+    const msg = `Masalah dengan ${primaryChar.name} selesai (${label}): +${affGain} Afeksi, suasana hati ${getMoodLabel(nextMood)}.`;
+    const nextLogs = appendLog(state.logs, primaryChar.world, msg, state.player.day, now);
+
+    return {
+      ok: true,
+      message: msg,
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          energy: Math.max(0, state.player.energy - energyCost),
+          money: state.player.money - moneyCost,
+          relationships: updatedRels,
+          pendingRelationshipConflict: null,
+          lastRelationshipScene: scene,
+        },
+        logs: nextLogs,
+      },
+    };
+  },
+
+  clearRelationshipScene(state: GameSaveData): ActionResult {
+    return {
+      ok: true,
+      message: '',
+      state: {
+        ...state,
+        player: {
+          ...state.player,
+          lastRelationshipScene: null,
+        },
+      },
+    };
+  },
 };
+
+function processDailyRelationshipsAdvance(
+  player: PlayerState,
+  nextDay: number,
+  logs: GameLog[],
+  unlockToasts: string[],
+  rng: RandomFn,
+  now: number
+): {
+  relationships: Record<string, RelationshipProgressState>;
+  pendingConflict: RelationshipConflictState | null;
+  logs: GameLog[];
+} {
+  const nextRels = hydrateRelationshipsMap(player.relationships);
+  let nextLogs = logs;
+
+  // Clean up invalid home/business references
+  const homeActive = Boolean(player.home?.tier) && !player.home?.upkeepUnpaid;
+  const ownedBizIds = new Set((player.businesses ?? []).map((b) => b.id));
+
+  for (const char of RELATIONSHIP_CHARACTERS) {
+    const r = { ...nextRels[char.id] };
+    if (r.assignedBusinessId && !ownedBizIds.has(r.assignedBusinessId)) {
+      r.assignedBusinessId = null;
+    }
+    if (!player.home?.tier) {
+      r.livesInHome = false;
+    }
+
+    const lastAtt = Math.max(1, r.lastAttentionDay || r.lastMetDay || 1);
+    const daysIgnored = nextDay - lastAtt;
+
+    if (r.affection > 0 && daysIgnored >= RelationshipConfig.DECAY_IGNORE_DAYS) {
+      r.affection = Math.max(0, r.affection - RelationshipConfig.DECAY_PER_DAY);
+      if (r.isPartner) {
+        r.mood = r.mood === 'HAPPY' ? 'NEUTRAL' : 'UPSET';
+      }
+    }
+
+    if (r.isPartner) {
+      if (r.affection <= RelationshipConfig.LEAVE_LOW_AFFECTION_THRESHOLD) {
+        r.lowAffectionDays = (r.lowAffectionDays ?? 0) + 1;
+        if (r.lowAffectionDays >= RelationshipConfig.LEAVE_CONSECUTIVE_DAYS) {
+          r.isPartner = false;
+          r.livesInHome = false;
+          r.assignedBusinessId = null;
+          r.mood = 'NEUTRAL';
+          r.lowAffectionDays = 0;
+          const leaveMsg = `${char.name} memilih mengakhiri hubungan karena afeksi terlalu rendah selama ${RelationshipConfig.LEAVE_CONSECUTIVE_DAYS} hari.`;
+          unlockToasts.push(leaveMsg);
+          nextLogs = appendLog(nextLogs, char.world, leaveMsg, nextDay, now + 8);
+        }
+      } else {
+        r.lowAffectionDays = 0;
+      }
+    } else {
+      r.lowAffectionDays = 0;
+    }
+
+    nextRels[char.id] = r;
+  }
+
+  let pendingConflict: RelationshipConflictState | null = player.pendingRelationshipConflict ?? null;
+  if (!pendingConflict) {
+    const partners = Object.values(nextRels).filter((r) => r.isPartner);
+    if (partners.length >= 2) {
+      const sortedByAtt = [...partners].sort(
+        (a, b) => (a.lastAttentionDay || 1) - (b.lastAttentionDay || 1)
+      );
+      const leastAtt = sortedByAtt[0];
+      const mostAtt = sortedByAtt[sortedByAtt.length - 1];
+      const gap = (mostAtt.lastAttentionDay || 1) - (leastAtt.lastAttentionDay || 1);
+
+      if (gap >= RelationshipConfig.JEALOUSY_ATTENTION_GAP_DAYS) {
+        const cLeast = RELATIONSHIP_CHARACTER_MAP[leastAtt.characterId];
+        const cMost = RELATIONSHIP_CHARACTER_MAP[mostAtt.characterId];
+        if (cLeast && cMost) {
+          nextRels[leastAtt.characterId] = { ...nextRels[leastAtt.characterId], mood: 'UPSET' };
+          pendingConflict = {
+            id: `rel_conf_${nextDay}_${cLeast.id}`,
+            type: 'JEALOUSY',
+            primaryCharId: cLeast.id,
+            secondaryCharId: cMost.id,
+            title: `Kecemburuan Kecil: ${cLeast.name}`,
+            description: `${cLeast.name} merasa agak tersisih karena beberapa hari terakhir perhatianmu lebih banyak tertuju ke ${cMost.name}.`,
+            createdDay: nextDay,
+          };
+          const cMsg = `${cLeast.name} merasa kurang diperhatikan. Selesaikan di tab Hubungan!`;
+          unlockToasts.push(cMsg);
+          nextLogs = appendLog(nextLogs, cLeast.world, cMsg, nextDay, now + 9);
+        }
+      } else {
+        // Check personality clash between active partners
+        outer: for (let i = 0; i < partners.length; i++) {
+          const defA = RELATIONSHIP_CHARACTER_MAP[partners[i].characterId];
+          if (!defA) continue;
+          for (let j = i + 1; j < partners.length; j++) {
+            const defB = RELATIONSHIP_CHARACTER_MAP[partners[j].characterId];
+            if (defB && defA.clashesWith.includes(defB.id) && rng() < 0.35) {
+              nextRels[defA.id] = { ...nextRels[defA.id], mood: 'UPSET' };
+              pendingConflict = {
+                id: `rel_clash_${nextDay}_${defA.id}_${defB.id}`,
+                type: 'CLASH',
+                primaryCharId: defA.id,
+                secondaryCharId: defB.id,
+                title: `Perbedaan Sifat: ${defA.name} & ${defB.name}`,
+                description: `${defA.name} dan ${defB.name} berselisih paham soal jadwal dan kebiasaan. Bantu tenangkan keadaan agar keduanya kembali nyaman!`,
+                createdDay: nextDay,
+              };
+              const cMsg = `Terjadi perselisihan kecil antara ${defA.name} & ${defB.name}. Cek tab Hubungan!`;
+              unlockToasts.push(cMsg);
+              nextLogs = appendLog(nextLogs, defA.world, cMsg, nextDay, now + 9);
+              break outer;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  void homeActive;
+  return { relationships: nextRels, pendingConflict, logs: nextLogs };
+}
 
 function resolveDungeonFloor(
   state: GameSaveData,

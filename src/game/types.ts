@@ -42,7 +42,7 @@ export type EnemyType = 'GOBLIN' | 'BEAST' | 'UNDEAD' | 'GOLEM' | 'DRAGON';
 
 export type SkillId = 'fitness' | 'cooking' | 'crafting' | 'negotiation';
 
-export type GameTab = 'REAL' | 'FANTASY' | 'INVENTORY' | 'LOG';
+export type GameTab = 'REAL' | 'FANTASY' | 'RELATIONSHIPS' | 'INVENTORY' | 'LOG';
 
 export type HomeTierId = 'tent' | 'cottage' | 'house' | 'manor';
 
@@ -233,6 +233,116 @@ export interface CompanionDefinition {
   damageReduction: number;
 }
 
+export type RelationshipStage = 'STRANGER' | 'FRIEND' | 'CLOSE' | 'SWEETHEART' | 'PARTNER';
+
+export type PartnerMood = 'HAPPY' | 'NEUTRAL' | 'UPSET';
+
+export type DateActivityId = 'picnic' | 'festival' | 'training' | 'shopping';
+
+export type RelationshipRole = 'HEALER' | 'MERCHANT' | 'KNIGHT' | 'MAGE' | 'COOK';
+
+export interface DateActivityDefinition {
+  id: DateActivityId;
+  name: string;
+  subtitle: string;
+  icon: string;
+  energyCost: number;
+  moneyCost: number;
+  baseAffection: number;
+  likedBonusAffection: number;
+  sceneTemplate: string;
+}
+
+export interface RelationshipChapterDefinition {
+  chapter: number;
+  title: string;
+  requiredStage: RelationshipStage;
+  questTitle: string;
+  questEnergyCost: number;
+  storyText: string;
+}
+
+export interface RelationshipCharacterDefinition {
+  id: string;
+  name: string;
+  age: number;
+  gender: 'Pria' | 'Wanita';
+  world: WorldType;
+  occupation: string;
+  avatarEmoji: string;
+  role: RelationshipRole;
+  roleBenefitLabel: string;
+  personality: string;
+  personalGoal: string;
+  likedGiftTypes: ItemType[];
+  dislikedGiftTypes: ItemType[];
+  likedDateIds: DateActivityId[];
+  dislikedDateIds: DateActivityId[];
+  synergizesWith: string[];
+  clashesWith: string[];
+  greetings: Record<RelationshipStage, string>;
+  confessionAcceptLine: string;
+  confessionDeclineLine: string;
+  breakupLine: string;
+  chapters: RelationshipChapterDefinition[];
+}
+
+export interface RelationshipProgressState {
+  characterId: string;
+  affection: number;
+  isPartner: boolean;
+  mood: PartnerMood;
+  chapterUnlocked: number;
+  lastMetDay: number;
+  lastDateDay: number;
+  lastAttentionDay: number;
+  lowAffectionDays: number;
+  giftsGiven: number;
+  datesCompleted: number;
+  livesInHome: boolean;
+  assignedBusinessId: BusinessId | null;
+}
+
+export interface RelationshipConflictState {
+  id: string;
+  type: 'JEALOUSY' | 'CLASH';
+  primaryCharId: string;
+  secondaryCharId?: string;
+  title: string;
+  description: string;
+  createdDay: number;
+}
+
+export type RelationshipConflictChoice = 'TALK' | 'GIFT' | 'APOLOGIZE';
+
+export interface RelationshipSceneCard {
+  id: string;
+  characterId: string;
+  characterName: string;
+  avatarEmoji: string;
+  kind: 'CHAT' | 'GIFT' | 'DATE' | 'CHAPTER' | 'CONFESSION_ACCEPT' | 'CONFESSION_DECLINE' | 'CONFLICT' | 'BREAKUP';
+  title: string;
+  text: string;
+  day: number;
+}
+
+export interface RelationshipBenefitsSummary {
+  partnerCount: number;
+  maxPartners: number;
+  synergyPairCount: number;
+  clashPairCount: number;
+  hpRecoveryBonusPct: number;
+  sellPriceBonusPct: number;
+  defenseBonus: number;
+  xpBonusPct: number;
+  mealWinBonusPct: number;
+  mealHpBuffBonus: number;
+  homeLivingCount: number;
+  homeLivingHpBonus: number;
+  homeLivingEnergyBonus: number;
+  businessBonusByBizId: Partial<Record<BusinessId, number>>;
+}
+
 export interface PlayerState {
   day: number;
   energy: number;
@@ -319,6 +429,11 @@ export interface PlayerState {
   lastExportDay: number;
   autoRestEnabled: boolean;
   autoRestThresholdPct: number;
+  relationships: Record<string, RelationshipProgressState>;
+  dateDay: number;
+  datesTodayCount: number;
+  pendingRelationshipConflict: RelationshipConflictState | null;
+  lastRelationshipScene: RelationshipSceneCard | null;
 }
 
 export interface Item {

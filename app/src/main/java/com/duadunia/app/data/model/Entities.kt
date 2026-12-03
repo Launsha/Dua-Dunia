@@ -98,7 +98,13 @@ data class PlayerEntity(
     // v7: Quick recovery auto-rest & export/import backup tracking
     val lastExportDay: Int = 0,
     val autoRestEnabled: Boolean = false,
-    val autoRestThresholdPct: Int = 35
+    val autoRestThresholdPct: Int = 35,
+    // v8: Romance & Relationships (18+ wholesome, up to 5 partners)
+    val relationshipsJson: String = "{}",
+    val dateDay: Int = 1,
+    val datesTodayCount: Int = 0,
+    val pendingRelConflictJson: String = "",
+    val lastRelSceneJson: String = ""
 )
 
 @Entity(tableName = "items")

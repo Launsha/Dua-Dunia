@@ -13,6 +13,7 @@ import { QuickBar } from './components/QuickBar';
 import { QuickRecoverySheet } from './components/QuickRecoverySheet';
 import { RandomEventModal } from './components/RandomEventModal';
 import { RealWorldView } from './components/RealWorldView';
+import { RelationshipsView } from './components/RelationshipsView';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopStatusBar } from './components/TopStatusBar';
@@ -251,7 +252,7 @@ export default function App() {
       soundFx.setMuted(importedMuted);
       const tab = payload.settings?.activeTab;
       setActiveTab(
-        tab === 'FANTASY' || tab === 'INVENTORY' || tab === 'LOG' ? tab : 'REAL'
+        tab === 'FANTASY' || tab === 'RELATIONSHIPS' || tab === 'INVENTORY' || tab === 'LOG' ? tab : 'REAL'
       );
       setLastExploreOutcome(null);
       setEndingOpen(false);
@@ -355,8 +356,9 @@ export default function App() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === '1') setActiveTab('REAL');
       else if (e.key === '2') setActiveTab('FANTASY');
-      else if (e.key === '3') setActiveTab('INVENTORY');
-      else if (e.key === '4') setActiveTab('LOG');
+      else if (e.key === '3') setActiveTab('RELATIONSHIPS');
+      else if (e.key === '4') setActiveTab('INVENTORY');
+      else if (e.key === '5') setActiveTab('LOG');
       else if (e.key === 'n' || e.key === 'N') handleAdvanceDay();
       else if (e.key === 'm' || e.key === 'M') handleToggleMute();
     };
@@ -559,6 +561,38 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'RELATIONSHIPS' && (
+                  <RelationshipsView
+                    save={save}
+                    onChat={(charId) => applyAction(GameEngine.interactRelationshipChat(save, charId), 'click')}
+                    onGiveGift={(charId, itemId) =>
+                      applyAction(GameEngine.giveRelationshipGift(save, charId, itemId), 'rest')
+                    }
+                    onGoOnDate={(charId, dateId) =>
+                      applyAction(GameEngine.goOnRelationshipDate(save, charId, dateId), 'rest')
+                    }
+                    onHelpQuest={(charId) =>
+                      applyAction(GameEngine.helpRelationshipQuest(save, charId), 'coin')
+                    }
+                    onConfess={(charId) =>
+                      applyAction(GameEngine.proposeConfession(save, charId), 'day')
+                    }
+                    onBreakUp={(charId) =>
+                      applyAction(GameEngine.breakUpRelationship(save, charId), 'click')
+                    }
+                    onToggleHomeLiving={(charId) =>
+                      applyAction(GameEngine.togglePartnerHomeLiving(save, charId), 'rest')
+                    }
+                    onAssignBusiness={(charId, bizId) =>
+                      applyAction(GameEngine.assignPartnerBusiness(save, charId, bizId), 'click')
+                    }
+                    onResolveConflict={(choice) =>
+                      applyAction(GameEngine.resolveRelationshipConflict(save, choice), 'rest')
+                    }
+                    onClearScene={() => setSave(GameEngine.clearRelationshipScene(save).state)}
+                  />
+                )}
+
                 {activeTab === 'INVENTORY' && (
                   <InventoryView
                     save={save}
@@ -594,6 +628,7 @@ export default function App() {
           setActiveTab(tab);
         }}
         inventoryCount={totalInventoryItems}
+        hasRelationshipAlert={Boolean(save.player.pendingRelationshipConflict)}
       />
 
       <RandomEventModal

@@ -196,6 +196,15 @@ function migratePayloadFromOlderSchema(rawData: Record<string, unknown>, fromSch
       autoRestThresholdPct: hydrated.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
     };
   }
+  if (fromSchema < 3) {
+    hydrated.player = {
+      ...hydrated.player,
+      dateDay: hydrated.player.dateDay ?? hydrated.player.day,
+      datesTodayCount: hydrated.player.datesTodayCount ?? 0,
+      pendingRelationshipConflict: hydrated.player.pendingRelationshipConflict ?? null,
+      lastRelationshipScene: hydrated.player.lastRelationshipScene ?? null,
+    };
+  }
 
   // Merge quickBarSlots / autoRest from settings snapshot if present
   if (Array.isArray(rawSettings.quickBarSlots) && rawSettings.quickBarSlots.length === 4) {
@@ -213,9 +222,13 @@ function migratePayloadFromOlderSchema(rawData: Record<string, unknown>, fromSch
 
   return buildSaveDataPayload(hydrated, {
     muted: Boolean(rawSettings.muted ?? false),
-    activeTab: rawSettings.activeTab === 'FANTASY' || rawSettings.activeTab === 'INVENTORY' || rawSettings.activeTab === 'LOG'
-      ? rawSettings.activeTab
-      : 'REAL',
+    activeTab:
+      rawSettings.activeTab === 'FANTASY' ||
+      rawSettings.activeTab === 'RELATIONSHIPS' ||
+      rawSettings.activeTab === 'INVENTORY' ||
+      rawSettings.activeTab === 'LOG'
+        ? rawSettings.activeTab
+        : 'REAL',
     autoRestEnabled: hydrated.player.autoRestEnabled,
     autoRestThresholdPct: hydrated.player.autoRestThresholdPct,
     quickBarSlots: hydrated.player.quickBarSlots,

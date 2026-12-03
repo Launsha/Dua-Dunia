@@ -26,6 +26,8 @@ import com.duadunia.app.engine.BattleReport
 import com.duadunia.app.engine.EngineMutation
 import com.duadunia.app.engine.ExploreOutcome
 import com.duadunia.app.engine.GameEngine
+import com.duadunia.app.engine.assignPartnerBusiness
+import com.duadunia.app.engine.breakUpRelationship
 import com.duadunia.app.engine.buildBusiness
 import com.duadunia.app.engine.buyAndPlaceFurniture
 import com.duadunia.app.engine.buyCompanion
@@ -35,12 +37,20 @@ import com.duadunia.app.engine.chatWithFriend
 import com.duadunia.app.engine.claimQuickTask
 import com.duadunia.app.engine.claimReputationMilestone
 import com.duadunia.app.engine.claimWeekendActivity
+import com.duadunia.app.engine.clearRelationshipScene
 import com.duadunia.app.engine.customizeBusiness
 import com.duadunia.app.engine.customizeHome
 import com.duadunia.app.engine.depositBank
+import com.duadunia.app.engine.giveRelationshipGift
+import com.duadunia.app.engine.goOnRelationshipDate
+import com.duadunia.app.engine.helpRelationshipQuest
 import com.duadunia.app.engine.hireBusinessManager
+import com.duadunia.app.engine.interactRelationshipChat
 import com.duadunia.app.engine.payHomeUpkeep
+import com.duadunia.app.engine.proposeRelationshipConfession
+import com.duadunia.app.engine.resolveRelationshipConflict
 import com.duadunia.app.engine.setActiveCompanion
+import com.duadunia.app.engine.togglePartnerHomeLiving
 import com.duadunia.app.engine.toggleTimeOfDay
 import com.duadunia.app.engine.upgradeBusiness
 import com.duadunia.app.engine.upgradeBusinessFranchise
@@ -59,7 +69,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class MainTab {
-    REAL, FANTASY, INVENTORY, LOG
+    REAL, FANTASY, RELATIONSHIPS, INVENTORY, LOG
 }
 
 data class GameUiState(
@@ -511,6 +521,48 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.applyDebugOverride(state.player, state.inventoryMap(), state.itemsById, heroLevel, money, energy)
     }
 
+    // ---- Romance & Relationships (18+ Wholesome, Up to 5 Partners) ----
+
+    fun interactRelationshipChat(characterId: String) = executeMutation { state ->
+        engine.interactRelationshipChat(state.player, state.inventoryMap(), state.itemsById, characterId)
+    }
+
+    fun giveRelationshipGift(characterId: String, itemId: String) = executeMutation { state ->
+        engine.giveRelationshipGift(state.player, state.inventoryMap(), state.itemsById, characterId, itemId)
+    }
+
+    fun goOnRelationshipDate(characterId: String, dateId: String) = executeMutation { state ->
+        engine.goOnRelationshipDate(state.player, state.inventoryMap(), state.itemsById, characterId, dateId)
+    }
+
+    fun helpRelationshipQuest(characterId: String) = executeMutation { state ->
+        engine.helpRelationshipQuest(state.player, state.inventoryMap(), state.itemsById, characterId)
+    }
+
+    fun proposeRelationshipConfession(characterId: String) = executeMutation { state ->
+        engine.proposeRelationshipConfession(state.player, state.inventoryMap(), characterId)
+    }
+
+    fun breakUpRelationship(characterId: String) = executeMutation { state ->
+        engine.breakUpRelationship(state.player, state.inventoryMap(), characterId)
+    }
+
+    fun togglePartnerHomeLiving(characterId: String) = executeMutation { state ->
+        engine.togglePartnerHomeLiving(state.player, state.inventoryMap(), characterId)
+    }
+
+    fun assignPartnerBusiness(characterId: String, businessId: BusinessId?) = executeMutation { state ->
+        engine.assignPartnerBusiness(state.player, state.inventoryMap(), characterId, businessId)
+    }
+
+    fun resolveRelationshipConflict(choice: String) = executeMutation { state ->
+        engine.resolveRelationshipConflict(state.player, state.inventoryMap(), choice)
+    }
+
+    fun clearRelationshipScene() = executeMutation { state ->
+        engine.clearRelationshipScene(state.player, state.inventoryMap())
+    }
+
     fun currentSettingsSnapshot(state: GameUiState = uiState.value): SaveSettingsSnapshot {
         return SaveSettingsSnapshot(
             muted = state.muted,
@@ -575,6 +627,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             muted.value = preview.payload.settings.muted
             activeTab.value = when (preview.payload.settings.activeTab) {
                 "FANTASY" -> MainTab.FANTASY
+                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
                 "INVENTORY" -> MainTab.INVENTORY
                 "LOG" -> MainTab.LOG
                 else -> MainTab.REAL
@@ -605,6 +658,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             muted.value = payload.settings.muted
             activeTab.value = when (payload.settings.activeTab) {
                 "FANTASY" -> MainTab.FANTASY
+                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
                 "INVENTORY" -> MainTab.INVENTORY
                 "LOG" -> MainTab.LOG
                 else -> MainTab.REAL
@@ -631,6 +685,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             muted.value = payload.settings.muted
             activeTab.value = when (payload.settings.activeTab) {
                 "FANTASY" -> MainTab.FANTASY
+                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
                 "INVENTORY" -> MainTab.INVENTORY
                 "LOG" -> MainTab.LOG
                 else -> MainTab.REAL

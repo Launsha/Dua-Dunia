@@ -564,13 +564,18 @@ fun GameEngine.getBusinessUpgradeCost(biz: OwnedBusinessState): Long {
     return (def.buildCost * (0.65 + biz.level * 0.45)).roundToLong()
 }
 
-fun GameEngine.getBusinessDailyFinance(biz: OwnedBusinessState, franchiseLevel: Int = 0): BusinessFinance {
+fun GameEngine.getBusinessDailyFinance(
+    biz: OwnedBusinessState,
+    franchiseLevel: Int = 0,
+    partnerBonusPct: Int = 0
+): BusinessFinance {
     val def = getBusinessDef(biz.id) ?: return BusinessFinance(0L, 0L, 0L)
     val scale = 1.0 + max(0, biz.level - 1) * 0.45
     val franchiseIncomeMult = 1.0 + max(0, franchiseLevel) * 0.35
     val franchiseUpkeepMult = 1.0 + max(0, franchiseLevel) * 0.15
+    val partnerMult = 1.0 + max(0, partnerBonusPct) / 100.0
     val specialty = def.specialties.find { it.id == biz.specialtyId } ?: def.specialties.first()
-    val gross = (def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult).roundToLong()
+    val gross = (def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult * partnerMult).roundToLong()
     val rawUpkeep = (def.baseDailyUpkeep * scale * franchiseUpkeepMult).roundToLong()
     val upkeep = if (biz.hasManager) {
         (rawUpkeep * (1.0 - GameConfig.BUSINESS_MANAGER_UPKEEP_DISCOUNT)).roundToLong()

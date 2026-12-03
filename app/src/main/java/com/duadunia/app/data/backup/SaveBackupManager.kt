@@ -320,7 +320,8 @@ object SaveBackupManager {
             xp = maxOf(sourcePlayer.xp, 123_456_789L),
             autoRestEnabled = !sourcePlayer.autoRestEnabled,
             autoRestThresholdPct = 40,
-            lastExportDay = sourcePlayer.day
+            lastExportDay = sourcePlayer.day,
+            dateDay = sourcePlayer.day
         )
         val testSettings = sourceSettings.copy(
             muted = true,
@@ -372,6 +373,11 @@ object SaveBackupManager {
                     restored.player.autoRestThresholdPct == testPlayer.autoRestThresholdPct &&
                     restored.player.quickBarCollapsed == testPlayer.quickBarCollapsed
             )
+            check(
+                "Data Hubungan & Romansa tetap utuh",
+                restored.player.relationshipsJson == testPlayer.relationshipsJson &&
+                    restored.player.dateDay == testPlayer.dateDay
+            )
         }
 
         // Negative checks
@@ -399,7 +405,7 @@ object SaveBackupManager {
         val settingsObj = dataObj.optJSONObject("settings")
         val rawTab = settingsObj?.optString("activeTab", "REAL") ?: "REAL"
         val normalizedTab = when (rawTab) {
-            "FANTASY", "INVENTORY", "LOG" -> rawTab
+            "FANTASY", "INVENTORY", "LOG", "RELATIONSHIPS" -> rawTab
             else -> "REAL"
         }
         val settings = SaveSettingsSnapshot(
@@ -582,6 +588,11 @@ object SaveBackupManager {
         obj.put("lastExportDay", p.lastExportDay)
         obj.put("autoRestEnabled", p.autoRestEnabled)
         obj.put("autoRestThresholdPct", p.autoRestThresholdPct)
+        obj.put("relationshipsJson", p.relationshipsJson)
+        obj.put("dateDay", p.dateDay)
+        obj.put("datesTodayCount", p.datesTodayCount)
+        obj.put("pendingRelConflictJson", p.pendingRelConflictJson)
+        obj.put("lastRelSceneJson", p.lastRelSceneJson)
         return obj
     }
 
@@ -697,7 +708,14 @@ object SaveBackupManager {
             quickBarCollapsed = settings.quickBarCollapsed,
             lastExportDay = lastExport,
             autoRestEnabled = settings.autoRestEnabled,
-            autoRestThresholdPct = settings.autoRestThresholdPct
+            autoRestThresholdPct = settings.autoRestThresholdPct,
+            relationshipsJson = o.optString("relationshipsJson", d.relationshipsJson).ifBlank { "{}" },
+            dateDay = o.optInt("dateDay", o.optInt("day", d.day)).coerceAtLeast(1),
+            datesTodayCount = if (o.optInt("dateDay", 0) == o.optInt("day", d.day)) {
+                o.optInt("datesTodayCount", 0).coerceAtLeast(0)
+            } else 0,
+            pendingRelConflictJson = o.optString("pendingRelConflictJson", d.pendingRelConflictJson),
+            lastRelSceneJson = o.optString("lastRelSceneJson", d.lastRelSceneJson)
         )
     }
 }

@@ -19,11 +19,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backpack
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -64,6 +72,7 @@ import com.duadunia.app.ui.screens.FantasyScreen
 import com.duadunia.app.ui.screens.InventoryScreen
 import com.duadunia.app.ui.screens.LogScreen
 import com.duadunia.app.ui.screens.RealWorldScreen
+import com.duadunia.app.ui.screens.RelationshipsScreen
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.theme.DuaDuniaTheme
 import com.duadunia.app.ui.viewmodel.GameViewModel
@@ -230,28 +239,46 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.navigationBarsPadding()
                             ) {
                                 val items = listOf(
-                                    Triple(MainTab.REAL, "Dunia Nyata", Icons.Default.Work),
+                                    Triple(MainTab.REAL, "Nyata", Icons.Default.Work),
                                     Triple(MainTab.FANTASY, "Fantasi", Icons.Default.Shield),
+                                    Triple(MainTab.RELATIONSHIPS, "Hubungan", Icons.Default.Favorite),
                                     Triple(MainTab.INVENTORY, "Inventori", Icons.Default.Backpack),
                                     Triple(MainTab.LOG, "Catatan", Icons.Default.MenuBook)
                                 )
                                 items.forEach { (tab, label, icon) ->
                                     val selected = uiState.activeTab == tab
-                                    val tabAccent = if (tab == MainTab.FANTASY) {
-                                        DuaDuniaColors.FantasyAccent
-                                    } else {
-                                        activeAccent
+                                    val tabAccent = when (tab) {
+                                        MainTab.FANTASY -> DuaDuniaColors.FantasyAccent
+                                        MainTab.RELATIONSHIPS -> Color(0xFFFB7185)
+                                        else -> activeAccent
                                     }
+                                    val hasRelAlert = tab == MainTab.RELATIONSHIPS &&
+                                        uiState.player.pendingRelConflictJson.isNotBlank()
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(tab) },
                                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                        icon = { Icon(imageVector = icon, contentDescription = label) },
+                                        icon = {
+                                            Box {
+                                                Icon(imageVector = icon, contentDescription = label)
+                                                if (hasRelAlert) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFFB7185))
+                                                    )
+                                                }
+                                            }
+                                        },
                                         label = {
                                             Text(
                                                 text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -371,6 +398,20 @@ class MainActivity : ComponentActivity() {
                                         onPerformRebirth = viewModel::performRebirth,
                                         onSetAutoRest = viewModel::setAutoRestConfig,
                                         onOpenQuickRecovery = viewModel::openQuickRecovery
+                                    )
+                                    MainTab.RELATIONSHIPS -> RelationshipsScreen(
+                                        uiState = uiState,
+                                        engine = viewModel.engine,
+                                        onChat = viewModel::interactRelationshipChat,
+                                        onGiveGift = viewModel::giveRelationshipGift,
+                                        onGoOnDate = viewModel::goOnRelationshipDate,
+                                        onHelpQuest = viewModel::helpRelationshipQuest,
+                                        onConfess = viewModel::proposeRelationshipConfession,
+                                        onBreakUp = viewModel::breakUpRelationship,
+                                        onToggleHomeLiving = viewModel::togglePartnerHomeLiving,
+                                        onAssignBusiness = viewModel::assignPartnerBusiness,
+                                        onResolveConflict = viewModel::resolveRelationshipConflict,
+                                        onClearScene = viewModel::clearRelationshipScene
                                     )
                                     MainTab.INVENTORY -> InventoryScreen(
                                         uiState = uiState,

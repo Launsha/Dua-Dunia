@@ -28,12 +28,52 @@ object ScaleConfig {
     const val MAX_CAREER_RANK = 50
     const val REBIRTH_STAT_BONUS_PCT = 10
     const val ENERGY_CONSUMABLE_SURCHARGE_PCT = 35
-    const val SAVE_SCHEMA_VERSION = 2
-    const val APP_VERSION = "6.0.0"
+    const val SAVE_SCHEMA_VERSION = 3
+    const val APP_VERSION = "7.0.0"
     const val AUTOSAVE_INTERVAL_DAYS = 5
     const val MAX_ROLLING_AUTOSAVES = 3
     const val BACKUP_REMINDER_DAYS = 7
     const val DEFAULT_AUTO_REST_THRESHOLD_PCT = 35
+}
+
+object RelationshipConfig {
+    const val MIN_CHARACTER_AGE = 18
+    const val MAX_AFFECTION = 100
+    const val STAGE_FRIEND_MIN = 20
+    const val STAGE_CLOSE_MIN = 40
+    const val STAGE_SWEETHEART_MIN = 60
+    const val STAGE_PARTNER_AFFECTION_MIN = 80
+    const val CONFESSION_MIN_AFFECTION = 40
+    const val CONFESSION_ACCEPT_AFFECTION = 55
+    const val CONFESSION_ACCEPT_BONUS = 12
+    const val MAX_PARTNERS = 5
+    const val MAX_DATES_PER_DAY = 2
+    const val CHAT_ENERGY_COST = 8
+    const val CHAT_AFFECTION_GAIN = 7
+    const val GIFT_ENERGY_COST = 4
+    const val GIFT_LIKED_AFFECTION = 14
+    const val GIFT_NEUTRAL_AFFECTION = 6
+    const val GIFT_DISLIKED_AFFECTION = -2
+    const val QUEST_CHAPTER_AFFECTION_GAIN = 12
+    const val DECAY_IGNORE_DAYS = 7
+    const val DECAY_PER_DAY = 2
+    const val LEAVE_LOW_AFFECTION_THRESHOLD = 15
+    const val LEAVE_CONSECUTIVE_DAYS = 14
+    const val JEALOUSY_ATTENTION_GAP_DAYS = 3
+    const val CONFLICT_TALK_ENERGY = 10
+    const val CONFLICT_GIFT_MONEY = 35_000L
+    const val CONFLICT_APOLOGIZE_ENERGY = 5
+    const val HEALER_HP_RECOVERY_PCT_CAP = 35
+    const val MERCHANT_SELL_PCT_CAP = 20
+    const val KNIGHT_DEFENSE_CAP = 400
+    const val MAGE_XP_PCT_CAP = 25
+    const val COOK_MEAL_WIN_PCT_CAP = 10
+    const val COOK_MEAL_HP_BUFF_CAP = 30
+    const val HOME_LIVING_HP_PER_PARTNER = 3
+    const val HOME_LIVING_ENERGY_PER_PARTNER = 3
+    const val HOME_LIVING_BONUS_CAP = 15
+    const val BUSINESS_HELPER_INCOME_PCT = 12
+    const val BUSINESS_HELPER_PCT_CAP = 25
 }
 
 data class TierMeta(

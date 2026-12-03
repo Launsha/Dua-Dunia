@@ -120,7 +120,8 @@ export function getBusinessUpgradeCost(biz: OwnedBusinessState): number {
 
 export function getBusinessDailyFinance(
   biz: OwnedBusinessState,
-  franchiseLevel = 0
+  franchiseLevel = 0,
+  partnerBonusPct = 0
 ): {
   gross: number;
   upkeep: number;
@@ -131,8 +132,9 @@ export function getBusinessDailyFinance(
   const scale = 1 + Math.max(0, biz.level - 1) * 0.45;
   const franchiseIncomeMult = 1 + Math.max(0, franchiseLevel) * 0.35;
   const franchiseUpkeepMult = 1 + Math.max(0, franchiseLevel) * 0.15;
+  const partnerMult = 1 + Math.max(0, partnerBonusPct) / 100;
   const specialty = def.specialties.find((s) => s.id === biz.specialtyId) ?? def.specialties[0];
-  const gross = Math.round(def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult);
+  const gross = Math.round(def.baseDailyIncome * scale * specialty.incomeMultiplier * franchiseIncomeMult * partnerMult);
   const rawUpkeep = Math.round(def.baseDailyUpkeep * scale * franchiseUpkeepMult);
   const upkeep = biz.hasManager
     ? Math.round(rawUpkeep * (1 - GameConfig.BUSINESS_MANAGER_UPKEEP_DISCOUNT))

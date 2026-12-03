@@ -21,6 +21,7 @@ import {
   ScaleConfig,
   createScaledRegions,
 } from './scaling';
+import { hydrateRelationshipsMap } from './relationshipData';
 import type {
   EnemyType,
   GoalDefinition,
@@ -305,6 +306,11 @@ export const INITIAL_PLAYER: PlayerState = {
   lastExportDay: 0,
   autoRestEnabled: false,
   autoRestThresholdPct: ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
+  relationships: hydrateRelationshipsMap(undefined),
+  dateDay: 1,
+  datesTodayCount: 0,
+  pendingRelationshipConflict: null,
+  lastRelationshipScene: null,
 };
 
 export const BASE_ITEMS: Item[] = [

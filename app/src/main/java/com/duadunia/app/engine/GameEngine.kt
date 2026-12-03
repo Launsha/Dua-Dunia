@@ -481,10 +481,11 @@ class GameEngine(internal val random: Random = Random.Default) {
         val setBonuses = getEquippedSetBonuses(player, itemsById)
         val companion = getActiveCompanion(player)
         val skillDef = getSkillMilestoneBonuses(player).fitnessDefBonus
+        val partnerDef = getRelationshipBenefits(player).defenseBonus
         return player.attack + player.defense + weaponPower + armorPower +
             bestiary.attackBonus + bestiary.defenseBonus +
             setBonuses.attack + setBonuses.defense +
-            (companion?.attackBonus ?: 0) + skillDef + player.strengthTonicBonus
+            (companion?.attackBonus ?: 0) + skillDef + player.strengthTonicBonus + partnerDef
     }
 
     fun getAvailableBossTier(player: PlayerEntity): Int {
@@ -661,7 +662,8 @@ class GameEngine(internal val random: Random = Random.Default) {
         val multiplier = 0.80 + step * 0.05
         val negotiationBonusPct = getNegotiationBonusPct(player)
         val caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct
-        val negotiationMult = 1.0 + (negotiationBonusPct + caravanBonusPct) / 100.0
+        val partnerMerchantPct = getRelationshipBenefits(player).sellPriceBonusPct
+        val negotiationMult = 1.0 + (negotiationBonusPct + caravanBonusPct + partnerMerchantPct) / 100.0
         val rawPrice = item.sellValue * multiplier * negotiationMult
         val unitPrice = max(500L, (rawPrice / 500.0).roundToLong() * 500L)
         val trend = when {
@@ -673,10 +675,13 @@ class GameEngine(internal val random: Random = Random.Default) {
     }
 
     fun getEffectiveLootSellValue(item: ItemEntity, player: PlayerEntity): Long {
+        val partnerMerchantPct = getRelationshipBenefits(player).sellPriceBonusPct
         return if (item.type == "loot" || item.type == "material") {
             val caravanBonusPct = getOwnedBusinessPerks(player).lootSellBonusPct
-            val negotiationMult = 1.0 + (getNegotiationBonusPct(player) + caravanBonusPct) / 100.0
+            val negotiationMult = 1.0 + (getNegotiationBonusPct(player) + caravanBonusPct + partnerMerchantPct) / 100.0
             max(500L, ((item.sellValue * negotiationMult) / 500.0).roundToLong() * 500L)
+        } else if (partnerMerchantPct > 0 && item.sellValue > 0L) {
+            max(500L, ((item.sellValue * (1.0 + partnerMerchantPct / 100.0)) / 500.0).roundToLong() * 500L)
         } else {
             item.sellValue
         }
@@ -1165,15 +1170,20 @@ class GameEngine(internal val random: Random = Random.Default) {
 
         val homeBonus = getHomeBonuses(player)
         val bizPerks = getOwnedBusinessPerks(player)
+        val relBenefits = getRelationshipBenefits(player)
         val isRest = action.id == "REST" || action.kind == "REST"
-        val extraEnergy = if (isRest) homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy else 0
-        val extraHp = if (isRest) homeBonus.bedroomHpBonus + bizPerks.restExtraHp else 0
+        val extraEnergy = if (isRest) homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy + relBenefits.homeLivingEnergyBonus else 0
+        val rawExtraHp = if (isRest) homeBonus.bedroomHpBonus + bizPerks.restExtraHp + relBenefits.homeLivingHpBonus else 0
+        val baseHpGain = action.hpRestore + rawExtraHp
+        val effectiveHpGain = if (baseHpGain > 0 && relBenefits.hpRecoveryBonusPct > 0) {
+            (baseHpGain * (1.0 + relBenefits.hpRecoveryBonusPct / 100.0)).roundToInt()
+        } else baseHpGain
 
         val maxHp = getPlayerMaxHp(player, itemsById)
         val maxEnergy = getPlayerMaxEnergy(player)
         val needsHp = player.hp < maxHp || player.mustRest
         val needsEnergy = player.energy < maxEnergy
-        val canHelp = (needsHp && (action.hpRestore + extraHp > 0 || isRest)) ||
+        val canHelp = (needsHp && (effectiveHpGain > 0 || isRest)) ||
             (needsEnergy && action.energyRestore + extraEnergy > 0)
         if (!canHelp) {
             return EngineMutation(
@@ -1186,7 +1196,7 @@ class GameEngine(internal val random: Random = Random.Default) {
         }
 
         val nextEnergy = min(maxEnergy, player.energy + action.energyRestore + extraEnergy)
-        val nextHp = min(maxHp, player.hp + action.hpRestore + extraHp)
+        val nextHp = min(maxHp, player.hp + effectiveHpGain)
         val energyGain = nextEnergy - player.energy
         val hpGain = nextHp - player.hp
         val clearedRest = if (isRest || nextHp >= GameConfig.MIN_HP_TO_QUEST) false else player.mustRest
@@ -1246,6 +1256,7 @@ class GameEngine(internal val random: Random = Random.Default) {
         var nextPlayer = skillRes.player
         val homeBonuses = getHomeBonuses(nextPlayer)
         val skillPerks = getSkillMilestoneBonuses(nextPlayer)
+        val relBenefits = getRelationshipBenefits(nextPlayer)
         val cookFriendWinBonus = if ((getFriendsMap(nextPlayer)[FriendId.COOK] ?: 0) >= GameConfig.FRIEND_PERK_LEVEL) 2 else 0
 
         val effectDesc: String
@@ -1257,7 +1268,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             }
             "act_cook_focus" -> {
                 val bonus = getMealFocusWinBonusPct(getSkillLevel(nextPlayer, SkillId.COOKING)) +
-                    homeBonuses.kitchenWinBonus + skillPerks.cookingExtraWinPct + cookFriendWinBonus
+                    homeBonuses.kitchenWinBonus + skillPerks.cookingExtraWinPct + cookFriendWinBonus + relBenefits.mealWinBonusPct
                 nextPlayer = nextPlayer.copy(
                     mealWinBonusPct = bonus,
                     mealBuffQuestsRemaining = skillPerks.cookingDurationQuests
@@ -1267,7 +1278,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             }
             "act_cook_hearty" -> {
                 val hpBuff = getMealVitalityHpBuff(getSkillLevel(nextPlayer, SkillId.COOKING)) +
-                    homeBonuses.kitchenHpBuffBonus + skillPerks.cookingExtraHpBuff
+                    homeBonuses.kitchenHpBuffBonus + skillPerks.cookingExtraHpBuff + relBenefits.mealHpBuffBonus
                 nextPlayer = nextPlayer.copy(
                     mealHpBuff = hpBuff,
                     mealBuffQuestsRemaining = skillPerks.cookingDurationQuests
@@ -1488,10 +1499,11 @@ class GameEngine(internal val random: Random = Random.Default) {
         val prevDay = player.day
         val nextDay = prevDay + 1
         val homeBonus = getHomeBonuses(player)
+        val relBenefits = getRelationshipBenefits(player)
         val maxHp = getPlayerMaxHp(player, itemsById)
         val maxEnergy = getPlayerMaxEnergy(player)
-        val nextEnergy = min(maxEnergy, player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE + homeBonus.bedroomEnergyBonus)
-        val nextHp = min(maxHp, player.hp + GameConfig.NEXT_DAY_HP_RESTORE + homeBonus.bedroomHpBonus)
+        val nextEnergy = min(maxEnergy, player.energy + GameConfig.NEXT_DAY_ENERGY_RESTORE + homeBonus.bedroomEnergyBonus + relBenefits.homeLivingEnergyBonus)
+        val nextHp = min(maxHp, player.hp + GameConfig.NEXT_DAY_HP_RESTORE + homeBonus.bedroomHpBonus + relBenefits.homeLivingHpBonus)
         val nextStreak = if (player.lastActionDay < prevDay) 0 else player.dailyStreak
 
         val logs = mutableListOf<Pair<String, String>>()
@@ -1502,7 +1514,7 @@ class GameEngine(internal val random: Random = Random.Default) {
         var nextBankBalance = player.bankBalance
         var nextHome = getHomeState(player)
 
-        // 1. Businesses passive income (Franchise-scaled & capped at 25M/day)
+        // 1. Businesses passive income (Franchise-scaled & Partner-helped, capped at 25M/day)
         var grossBusinessIncome = 0L
         var businessUpkeep = 0L
         val franchiseLv = player.businessFranchiseLevel
@@ -1510,7 +1522,8 @@ class GameEngine(internal val random: Random = Random.Default) {
         val ownedBusinesses = getOwnedBusinesses(player)
         ownedBusinesses.forEach { biz ->
             val def = getBusinessDef(biz.id)
-            val finance = getBusinessDailyFinance(biz, franchiseLv)
+            val partnerPct = relBenefits.businessBonusByBizId[biz.id] ?: 0
+            val finance = getBusinessDailyFinance(biz, franchiseLv, partnerPct)
             grossBusinessIncome += finance.gross
             businessUpkeep += finance.upkeep
             breakdown.add(
@@ -1606,6 +1619,14 @@ class GameEngine(internal val random: Random = Random.Default) {
         }
 
         val nextWeather = rollWeather()
+        val encodedNextHome = encodeHomeState(nextHome)
+        val relTick = processDailyRelationshipsAdvance(
+            player.copy(homeJson = encodedNextHome),
+            nextDay,
+            random
+        )
+        logs.addAll(relTick.logs)
+        unlockToasts.addAll(relTick.unlockToasts)
 
         val baseNext = player.copy(
             day = nextDay,
@@ -1614,7 +1635,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             money = nextMoney,
             totalMoneyEarned = totalEarned,
             bankBalance = nextBankBalance,
-            homeJson = encodeHomeState(nextHome),
+            homeJson = encodedNextHome,
             lastDailyIncomeJson = encodeDailyIncomeSummary(summary),
             mustRest = false,
             dailyStreak = nextStreak,
@@ -1628,7 +1649,11 @@ class GameEngine(internal val random: Random = Random.Default) {
             dailyQuestsCompletedIdsJson = "[]",
             dailyEnergyConsumablesUsed = 0,
             dailyFieldRestUsed = 0,
-            weather = nextWeather
+            weather = nextWeather,
+            relationshipsJson = relTick.relationshipsJson,
+            dateDay = nextDay,
+            datesTodayCount = 0,
+            pendingRelConflictJson = relTick.pendingRelConflictJson
         )
         val goalRes = evaluateGoalsAndEnding(baseNext, nextInv, itemsById)
 
@@ -1901,9 +1926,12 @@ class GameEngine(internal val random: Random = Random.Default) {
         val baseNext: PlayerEntity
         val msg: String
 
+        val healBonusMult = 1.0 + getRelationshipBenefits(player).hpRecoveryBonusPct / 100.0
+
         when (effType) {
             "HEAL_HP" -> {
-                val nextHp = min(maxHp, player.hp + effVal)
+                val healAmt = max(1, (effVal * healBonusMult).roundToInt())
+                val nextHp = min(maxHp, player.hp + healAmt)
                 val healed = nextHp - player.hp
                 baseNext = player.copy(
                     hp = nextHp,
@@ -1912,7 +1940,7 @@ class GameEngine(internal val random: Random = Random.Default) {
                 msg = "Menggunakan ${item.name}: memulihkan +$healed HP (HP $nextHp/$maxHp)."
             }
             "HEAL_PCT_HP" -> {
-                val amount = max(1, ((maxHp * effVal) / 100.0).roundToInt())
+                val amount = max(1, (((maxHp * effVal) / 100.0) * healBonusMult).roundToInt())
                 val nextHp = min(maxHp, player.hp + amount)
                 val healed = nextHp - player.hp
                 baseNext = player.copy(
@@ -1922,7 +1950,8 @@ class GameEngine(internal val random: Random = Random.Default) {
                 msg = "Menggunakan ${item.name}: memulihkan +$healed HP ($effVal% Max HP)."
             }
             "ANTIDOTE_CURE" -> {
-                val nextHp = min(maxHp, player.hp + effVal)
+                val healAmt = max(1, (effVal * healBonusMult).roundToInt())
+                val nextHp = min(maxHp, player.hp + healAmt)
                 val healed = nextHp - player.hp
                 baseNext = player.copy(
                     hp = nextHp,
@@ -2210,8 +2239,9 @@ class GameEngine(internal val random: Random = Random.Default) {
         val nextMealRem = max(0, prevMealRem - 1)
 
         val nextInv = inventory.toMutableMap()
+        val relBenefits = getRelationshipBenefits(player)
         val armorPower = player.armorId?.let { resolveItemById(it, itemsById)?.power } ?: 0
-        val armorReduction = floor(armorPower * 0.2).toInt()
+        val armorReduction = floor(armorPower * 0.2).toInt() + floor(relBenefits.defenseBonus * 0.15).toInt()
         val companionDr = getActiveCompanion(player)?.damageReduction ?: 0
         val rawDamage = if (won) {
             random.nextInt(quest.minWinDamage, quest.maxWinDamage + 1)
@@ -2227,7 +2257,7 @@ class GameEngine(internal val random: Random = Random.Default) {
         val studyXpPct = getHomeBonuses(player).studyXpPct
         val nightXpPct = if (player.timeOfDay == TimeOfDay.NIGHT.name) 25 else 0
         val homeComfortXp = getHomeBonuses(player).comfortBonusPct
-        val totalXpMult = 1.0 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp + charityBonusPct) / 100.0
+        val totalXpMult = 1.0 + (libraryXpBonusPct + companionXpPct + studyXpPct + nightXpPct + homeComfortXp + charityBonusPct + relBenefits.xpBonusPct) / 100.0
         val xpGained = (baseXp * totalXpMult).roundToLong()
 
         var lootDropped: ItemEntity? = null
