@@ -84,6 +84,7 @@ import {
 } from './scaling';
 import type {
   ActionResult,
+  AutoRunOptions,
   BattleReport,
   BusinessId,
   DailyBountyState,
@@ -736,6 +737,12 @@ export function hydrateSaveData(parsed: Partial<GameSaveData>): GameSaveData {
           ? parsedPlayer.quickBarSlots
           : [...base.player.quickBarSlots],
       quickBarCollapsed: Boolean(parsedPlayer.quickBarCollapsed),
+      lastExportDay: Math.max(0, Number(parsedPlayer.lastExportDay ?? 0) || 0),
+      autoRestEnabled: Boolean(parsedPlayer.autoRestEnabled),
+      autoRestThresholdPct: Math.max(
+        10,
+        Math.min(90, Number(parsedPlayer.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT) || ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT)
+      ),
     },
     inventory: Array.isArray(parsed.inventory) ? parsed.inventory : base.inventory,
     logs: Array.isArray(parsed.logs) ? parsed.logs : base.logs,
@@ -1201,7 +1208,12 @@ export const GameEngine = {
     };
   },
 
-  performRecovery(state: GameSaveData, actionId: string, now: number = Date.now()): ActionResult {
+  performRecovery(
+    state: GameSaveData,
+    actionId: string,
+    now: number = Date.now(),
+    logWorld: WorldType = 'REAL'
+  ): ActionResult {
     const action = RECOVERY_ACTIONS.find((item) => item.id === actionId);
     if (!action) {
       return { state, ok: false, message: 'Aksi pemulihan tidak ditemukan.' };
@@ -1211,6 +1223,15 @@ export const GameEngine = {
         state,
         ok: false,
         message: `Butuh Pahlawan Level ${action.minLevel} untuk ${action.name}.`,
+      };
+    }
+    const isFree = action.moneyCost <= 0;
+    const freeLimit = ScaleConfig.FREE_REST_DAILY_LIMIT;
+    if (isFree && freeLimit !== null && (state.player.dailyFieldRestUsed ?? 0) >= freeLimit) {
+      return {
+        state,
+        ok: false,
+        message: `Batas istirahat gratis (${freeLimit}×/hari) sudah habis.`,
       };
     }
     if (state.player.money < action.moneyCost) {
@@ -1229,6 +1250,17 @@ export const GameEngine = {
 
     const maxHp = getPlayerMaxHp(state.player);
     const maxEnergy = getPlayerMaxEnergy(state.player);
+    const needsHp = state.player.hp < maxHp || state.player.mustRest;
+    const needsEnergy = state.player.energy < maxEnergy;
+    const canHelp = (needsHp && (action.hpRestore + extraHp > 0 || isRest)) || (needsEnergy && action.energyRestore + extraEnergy > 0);
+    if (!canHelp) {
+      return {
+        state,
+        ok: false,
+        message: 'HP dan Energi sudah penuh.',
+      };
+    }
+
     const nextEnergy = Math.min(maxEnergy, state.player.energy + action.energyRestore + extraEnergy);
     const nextHp = Math.min(maxHp, state.player.hp + action.hpRestore + extraHp);
     const energyGain = nextEnergy - state.player.energy;
@@ -1241,14 +1273,15 @@ export const GameEngine = {
       energy: nextEnergy,
       hp: nextHp,
       mustRest: clearedRest,
+      dailyFieldRestUsed: isFree ? (state.player.dailyFieldRestUsed ?? 0) + 1 : state.player.dailyFieldRestUsed,
     };
 
     const msg =
       action.moneyCost > 0
         ? `${action.name}: +${energyGain} Energi, +${hpGain} HP (-${formatRupiah(action.moneyCost)}).`
-        : `${action.name}: +${energyGain} Energi, +${hpGain} HP. Pahlawan siap bertualang lagi!`;
+        : `${action.name}: +${energyGain} Energi, +${hpGain} HP.`;
 
-    let nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
+    let nextLogs = appendLog(state.logs, logWorld, msg, nextPlayer.day, now);
     const streakRes = applyDailyActionStreak(nextPlayer, nextLogs, now);
     nextPlayer = streakRes.player;
     nextLogs = streakRes.logs;
@@ -3845,15 +3878,24 @@ export const GameEngine = {
     questId: string,
     maxRuns: number = 10,
     rng: RandomFn = Math.random,
-    now: number = Date.now()
+    now: number = Date.now(),
+    options?: AutoRunOptions
   ): ActionResult {
     const safeRuns = Math.max(1, Math.min(25, Math.floor(maxRuns)));
+    const autoRestEnabled = options?.autoRestEnabled ?? state.player.autoRestEnabled ?? false;
+    const autoRestThresholdPct = Math.max(
+      10,
+      Math.min(90, options?.autoRestThresholdPct ?? state.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT)
+    );
+    const minEnergyStop = options?.minEnergyStop ?? 0;
+
     let currentState = state;
     let runs = 0;
     let wins = 0;
     let losses = 0;
     let totalXp = 0;
     let shieldUsed = 0;
+    let restsUsed = 0;
     let lastReport: BattleReport | undefined;
     let pendingEvent: RandomEventDefinition | null = null;
     let endingTriggered = false;
@@ -3862,6 +3904,25 @@ export const GameEngine = {
     let stopReason = '';
 
     for (let i = 0; i < safeRuns; i++) {
+      if (minEnergyStop > 0 && currentState.player.energy < minEnergyStop && !autoRestEnabled) {
+        stopReason = `Energi di bawah batas ${minEnergyStop}.`;
+        break;
+      }
+
+      if (autoRestEnabled) {
+        const curMaxHp = getPlayerMaxHp(currentState.player);
+        const curMaxEnergy = getPlayerMaxEnergy(currentState.player);
+        const hpPct = curMaxHp > 0 ? (currentState.player.hp * 100) / curMaxHp : 100;
+        const energyPct = curMaxEnergy > 0 ? (currentState.player.energy * 100) / curMaxEnergy : 100;
+        if (currentState.player.mustRest || hpPct < autoRestThresholdPct || energyPct < autoRestThresholdPct) {
+          const restRes = GameEngine.performRecovery(currentState, 'REST', now + i * 10, 'FANTASY');
+          if (restRes.ok) {
+            currentState = restRes.state;
+            restsUsed += 1;
+          }
+        }
+      }
+
       const res = GameEngine.runQuest(currentState, questId, rng, now + i * 10);
       if (!res.ok) {
         stopReason = res.message;
@@ -3880,7 +3941,10 @@ export const GameEngine = {
       if (res.completedGoalTitles) allGoalTitles.push(...res.completedGoalTitles);
       if (res.endingTriggered) endingTriggered = true;
       if (res.pendingEvent) pendingEvent = res.pendingEvent;
-      if (endingTriggered || pendingEvent || currentState.player.mustRest) {
+      if (endingTriggered || pendingEvent) {
+        break;
+      }
+      if (currentState.player.mustRest && !autoRestEnabled) {
         break;
       }
     }
@@ -3893,12 +3957,13 @@ export const GameEngine = {
       };
     }
 
-    const summaryMsg = `Misi Otomatis (${runs}×): ${wins} menang, ${losses} kalah, +${formatCompactNumber(totalXp)} XP total.`;
+    const restText = restsUsed > 0 ? `, ${restsUsed}× istirahat otomatis` : '';
+    const summaryMsg = `Misi Otomatis (${runs}×): ${wins} menang, ${losses} kalah, +${formatCompactNumber(totalXp)} XP total${restText}.`;
     return {
       ok: true,
       message: summaryMsg,
       battleReport: lastReport,
-      autoRunSummary: { runs, wins, losses, totalXp, shieldUsed },
+      autoRunSummary: { runs, wins, losses, totalXp, shieldUsed, restsUsed },
       pendingEvent,
       unlockToasts: Array.from(new Set(allToasts)),
       completedGoalTitles: Array.from(new Set(allGoalTitles)),
@@ -3908,33 +3973,36 @@ export const GameEngine = {
   },
 
   fieldRest(state: GameSaveData, now: number = Date.now()): ActionResult {
-    const used = state.player.dailyFieldRestUsed ?? 0;
-    if (used >= ScaleConfig.DAILY_FIELD_REST_LIMIT) {
-      return {
-        state,
-        ok: false,
-        message: `Batas Istirahat Lapangan (${ScaleConfig.DAILY_FIELD_REST_LIMIT}×/hari) sudah habis.`,
-      };
-    }
-    const maxHp = getPlayerMaxHp(state.player);
-    const maxEnergy = getPlayerMaxEnergy(state.player);
-    const hpGain = Math.max(15, Math.round(maxHp * 0.3));
-    const energyGain = 25;
-    const nextHp = Math.min(maxHp, state.player.hp + hpGain);
-    const nextEnergy = Math.min(maxEnergy, state.player.energy + energyGain);
+    return GameEngine.performRecovery(state, 'REST', now, 'FANTASY');
+  },
+
+  setAutoRestConfig(
+    state: GameSaveData,
+    enabled: boolean,
+    thresholdPct: number = ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT
+  ): ActionResult {
+    const clampedPct = Math.max(10, Math.min(90, Math.round(thresholdPct)));
     const nextPlayer: PlayerState = {
       ...state.player,
-      hp: nextHp,
-      energy: nextEnergy,
-      mustRest: nextHp >= GameConfig.MIN_HP_TO_QUEST ? false : state.player.mustRest,
-      dailyFieldRestUsed: used + 1,
+      autoRestEnabled: enabled,
+      autoRestThresholdPct: clampedPct,
     };
-    const msg = `Istirahat Lapangan (${used + 1}/${ScaleConfig.DAILY_FIELD_REST_LIMIT}): +${nextHp - state.player.hp} HP & +${nextEnergy - state.player.energy} Energi!`;
-    const nextLogs = appendLog(state.logs, 'FANTASY', msg, nextPlayer.day, now);
     return {
       ok: true,
-      message: msg,
-      state: { ...state, player: nextPlayer, logs: nextLogs },
+      message: enabled
+        ? `Auto-istirahat diaktifkan (bila HP/Energi < ${clampedPct}%).`
+        : 'Auto-istirahat dimatikan.',
+      state: { ...state, player: nextPlayer },
+    };
+  },
+
+  markExportCompleted(state: GameSaveData): GameSaveData {
+    return {
+      ...state,
+      player: {
+        ...state.player,
+        lastExportDay: state.player.day,
+      },
     };
   },
 

@@ -22,11 +22,18 @@ object ScaleConfig {
     const val COMFORT_ENERGY_PER_PCT = 4
     const val MAX_CRYSTALS_PER_TIER = 3
     const val MAX_GEAR_UPGRADE_EXPANDED = 15
-    const val DAILY_FIELD_REST_LIMIT = 2
+    val FREE_REST_DAILY_LIMIT: Int? = null
+    val DAILY_FIELD_REST_LIMIT: Int? get() = FREE_REST_DAILY_LIMIT
     const val DAILY_PASSIVE_INCOME_CAP = 25_000_000L
     const val MAX_CAREER_RANK = 50
     const val REBIRTH_STAT_BONUS_PCT = 10
     const val ENERGY_CONSUMABLE_SURCHARGE_PCT = 35
+    const val SAVE_SCHEMA_VERSION = 2
+    const val APP_VERSION = "6.0.0"
+    const val AUTOSAVE_INTERVAL_DAYS = 5
+    const val MAX_ROLLING_AUTOSAVES = 3
+    const val BACKUP_REMINDER_DAYS = 7
+    const val DEFAULT_AUTO_REST_THRESHOLD_PCT = 35
 }
 
 data class TierMeta(

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Wrench, X } from 'lucide-react';
+import { FlaskConical, Wrench, X } from 'lucide-react';
 import { GameConfig } from '../game/config';
+import type { SelfTestReport } from '../game/types';
 
 interface DebugMenuModalProps {
   open: boolean;
@@ -9,6 +10,7 @@ interface DebugMenuModalProps {
   currentEnergy: number;
   maxEnergy: number;
   onApply: (overrides: { heroLevel?: number; money?: number; energy?: number }) => void;
+  onRunSelfTest: () => SelfTestReport;
   onClose: () => void;
 }
 
@@ -19,17 +21,20 @@ export function DebugMenuModal({
   currentEnergy,
   maxEnergy,
   onApply,
+  onRunSelfTest,
   onClose,
 }: DebugMenuModalProps) {
   const [levelInput, setLevelInput] = useState(String(currentLevel));
   const [moneyInput, setMoneyInput] = useState(String(currentMoney));
   const [energyInput, setEnergyInput] = useState(String(currentEnergy));
+  const [selfTestReport, setSelfTestReport] = useState<SelfTestReport | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setLevelInput(String(currentLevel));
     setMoneyInput(String(currentMoney));
     setEnergyInput(String(currentEnergy));
+    setSelfTestReport(null);
   }, [open, currentLevel, currentMoney, currentEnergy]);
 
   if (!open) return null;
@@ -50,7 +55,7 @@ export function DebugMenuModal({
       aria-modal="true"
       aria-labelledby="debug-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/45 p-5 space-y-4 shadow-2xl">
+      <div className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/45 p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
           <h2 id="debug-modal-title" className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
             <Wrench className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
@@ -145,6 +150,34 @@ export function DebugMenuModal({
             >
               Lv 1000
             </button>
+          </div>
+
+          <div className="pt-2 border-t border-white/[0.08] space-y-2">
+            <button
+              type="button"
+              onClick={() => setSelfTestReport(onRunSelfTest())}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#242433] border border-[#8b5cf6]/45 text-xs font-semibold text-[#a78bfa] flex items-center justify-center gap-2"
+            >
+              <FlaskConical className="w-4 h-4" aria-hidden="true" />
+              <span>Uji Mandiri Ekspor / Hapus / Impor</span>
+            </button>
+
+            {selfTestReport && (
+              <div
+                className={`rounded-xl p-3 text-xs space-y-1 border ${
+                  selfTestReport.ok
+                    ? 'bg-[#4ade80]/10 border-[#4ade80]/35 text-[#bbf7d0]'
+                    : 'bg-[#ef4444]/15 border-[#ef4444]/40 text-[#fecaca]'
+                }`}
+              >
+                <div className="font-semibold">{selfTestReport.summary}</div>
+                <ul className="space-y-0.5 font-mono text-[11px] opacity-90">
+                  {selfTestReport.details.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           <div className="flex gap-2 pt-2">

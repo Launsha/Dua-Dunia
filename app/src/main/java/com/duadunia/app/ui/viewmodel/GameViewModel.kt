@@ -7,8 +7,15 @@ import com.duadunia.app.config.BusinessId
 import com.duadunia.app.config.FriendId
 import com.duadunia.app.config.HomeTierId
 import com.duadunia.app.config.RoomId
+import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.config.WallThemeId
+import com.duadunia.app.data.backup.ParseImportResult
+import com.duadunia.app.data.backup.SaveBackupManager
+import com.duadunia.app.data.backup.SaveImportPreview
+import com.duadunia.app.data.backup.SaveSettingsSnapshot
+import com.duadunia.app.data.backup.SelfTestReport
 import com.duadunia.app.data.local.DuaDuniaDatabase
+import com.duadunia.app.data.model.BackupEntity
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
@@ -57,18 +64,28 @@ enum class MainTab {
 
 data class GameUiState(
     val isReady: Boolean = false,
+    val showTitleScreen: Boolean = false,
     val activeTab: MainTab = MainTab.REAL,
+    val muted: Boolean = false,
     val player: PlayerEntity = PlayerEntity(),
     val itemsById: Map<String, ItemEntity> = emptyMap(),
     val inventory: List<InventoryEntity> = emptyList(),
     val logs: List<GameLogEntity> = emptyList(),
     val battleHistory: List<BattleHistoryEntity> = emptyList(),
+    val autosaves: List<BackupEntity> = emptyList(),
+    val preImportBackup: BackupEntity? = null,
     val lastBattleReport: BattleReport? = null,
     val lastExploreOutcome: ExploreOutcome? = null,
     val feedbackMessage: String? = null,
     val feedbackIsError: Boolean = false,
     val showNewGameDialog: Boolean = false,
-    val showEndingDialog: Boolean = false
+    val showEndingDialog: Boolean = false,
+    val showQuickRecoverySheet: Boolean = false,
+    val showSettingsDialog: Boolean = false,
+    val dismissedBackupReminderDay: Int = -1,
+    val pendingImportPreview: SaveImportPreview? = null,
+    val pendingImportError: String? = null,
+    val lastSelfTestReport: SelfTestReport? = null
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,11 +93,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val engine = GameEngine()
 
     private val activeTab = MutableStateFlow(MainTab.REAL)
+    private val muted = MutableStateFlow(false)
+    private val showTitleScreen = MutableStateFlow(false)
     private val lastBattleReport = MutableStateFlow<BattleReport?>(null)
     private val lastExploreOutcome = MutableStateFlow<ExploreOutcome?>(null)
     private val feedback = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val showNewGameDialog = MutableStateFlow(false)
     private val showEndingDialog = MutableStateFlow(false)
+    private val showQuickRecoverySheet = MutableStateFlow(false)
+    private val showSettingsDialog = MutableStateFlow(false)
+    private val dismissedBackupReminderDay = MutableStateFlow(-1)
+    private val pendingImportPreview = MutableStateFlow<SaveImportPreview?>(null)
+    private val pendingImportError = MutableStateFlow<String?>(null)
+    private val lastSelfTestReport = MutableStateFlow<SelfTestReport?>(null)
 
     private val baseDataFlow = combine(
         repository.playerFlow,
@@ -92,41 +117,76 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         DataSnapshot(player, items, inventory, logs, battles)
     }
 
+    private val extraDataFlow = combine(
+        baseDataFlow,
+        repository.backupsFlow,
+        muted,
+        showTitleScreen,
+        dismissedBackupReminderDay
+    ) { data, backups, isMuted, titleScreen, dismissedDay ->
+        ExtraSnapshot(data, backups, isMuted, titleScreen, dismissedDay)
+    }
+
     private val reportStateFlow = combine(
         lastBattleReport,
-        lastExploreOutcome
-    ) { battle, explore ->
-        battle to explore
+        lastExploreOutcome,
+        lastSelfTestReport
+    ) { battle, explore, selfTest ->
+        Triple(battle, explore, selfTest)
     }
 
     private val modalStateFlow = combine(
         showNewGameDialog,
-        showEndingDialog
-    ) { newGameDlg, endingDlg ->
-        newGameDlg to endingDlg
+        showEndingDialog,
+        showQuickRecoverySheet,
+        showSettingsDialog
+    ) { newGameDlg, endingDlg, quickRec, settingsDlg ->
+        ModalSnapshot(newGameDlg, endingDlg, quickRec, settingsDlg)
+    }
+
+    private val importUiFlow = combine(
+        pendingImportPreview,
+        pendingImportError
+    ) { preview, err ->
+        preview to err
     }
 
     val uiState: StateFlow<GameUiState> = combine(
-        baseDataFlow,
+        extraDataFlow,
         activeTab,
         reportStateFlow,
         feedback,
-        modalStateFlow
-    ) { data, tab, reports, fb, modals ->
+        combine(modalStateFlow, importUiFlow) { m, imp -> m to imp }
+    ) { extra, tab, reports, fb, modalPair ->
+        val data = extra.data
+        val modals = modalPair.first
+        val imp = modalPair.second
+        val autosaves = extra.backups.filter { it.kind == "AUTOSAVE" }
+        val preImport = extra.backups.firstOrNull { it.kind == "PRE_IMPORT" }
         GameUiState(
             isReady = data.player != null,
+            showTitleScreen = extra.showTitleScreen,
             activeTab = tab,
+            muted = extra.muted,
             player = data.player ?: PlayerEntity(),
             itemsById = data.items.associateBy { it.id },
             inventory = data.inventory,
             logs = data.logs,
             battleHistory = data.battleHistory,
+            autosaves = autosaves,
+            preImportBackup = preImport,
             lastBattleReport = reports.first,
             lastExploreOutcome = reports.second,
             feedbackMessage = fb?.first,
             feedbackIsError = fb?.second ?: false,
-            showNewGameDialog = modals.first,
-            showEndingDialog = modals.second
+            showNewGameDialog = modals.showNewGameDialog,
+            showEndingDialog = modals.showEndingDialog,
+            showQuickRecoverySheet = modals.showQuickRecoverySheet,
+            showSettingsDialog = modals.showSettingsDialog,
+            dismissedBackupReminderDay = extra.dismissedBackupReminderDay,
+            pendingImportPreview = imp.first,
+            pendingImportError = imp.second,
+            lastSelfTestReport = reports.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -136,12 +196,42 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            repository.ensureInitialized()
+            val hadExistingSave = repository.ensureInitialized()
+            showTitleScreen.value = !hadExistingSave
         }
+    }
+
+    fun startNewAdventure() {
+        showTitleScreen.value = false
     }
 
     fun selectTab(tab: MainTab) {
         activeTab.value = tab
+    }
+
+    fun toggleMute() {
+        muted.value = !muted.value
+    }
+
+    fun openQuickRecovery() {
+        showQuickRecoverySheet.value = true
+    }
+
+    fun closeQuickRecovery() {
+        showQuickRecoverySheet.value = false
+    }
+
+    fun openSettings() {
+        pendingImportError.value = null
+        showSettingsDialog.value = true
+    }
+
+    fun closeSettings() {
+        showSettingsDialog.value = false
+    }
+
+    fun dismissBackupReminder() {
+        dismissedBackupReminderDay.value = uiState.value.player.day
     }
 
     fun dismissFeedback() {
@@ -167,6 +257,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             lastExploreOutcome.value = null
             showNewGameDialog.value = false
             showEndingDialog.value = false
+            showTitleScreen.value = false
             activeTab.value = MainTab.REAL
             feedback.value = "Permainan baru dimulai dari Hari ke-1." to false
         }
@@ -177,7 +268,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun performRecovery(actionId: String) = executeMutation { state ->
-        engine.performRecovery(state.player, state.inventoryMap(), state.itemsById, actionId)
+        val world = if (state.activeTab == MainTab.FANTASY) "FANTASY" else "REAL"
+        engine.performRecovery(state.player, state.inventoryMap(), state.itemsById, actionId, logWorld = world)
     }
 
     fun performRealActivity(activityId: String) = executeMutation { state ->
@@ -227,7 +319,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun autoRunQuest(questId: String, maxRuns: Int = 5) = executeMutation { state ->
-        engine.autoRunQuest(state.player, state.inventoryMap(), state.itemsById, questId, maxRuns)
+        engine.autoRunQuest(
+            state.player,
+            state.inventoryMap(),
+            state.itemsById,
+            questId,
+            maxRuns,
+            state.player.autoRestEnabled,
+            state.player.autoRestThresholdPct
+        )
+    }
+
+    fun setAutoRestConfig(enabled: Boolean, thresholdPct: Int) = executeMutation { state ->
+        engine.setAutoRestConfig(state.player, state.inventoryMap(), enabled, thresholdPct)
     }
 
     fun fieldRest() = executeMutation { state ->
@@ -407,9 +511,167 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.applyDebugOverride(state.player, state.inventoryMap(), state.itemsById, heroLevel, money, energy)
     }
 
+    fun currentSettingsSnapshot(state: GameUiState = uiState.value): SaveSettingsSnapshot {
+        return SaveSettingsSnapshot(
+            muted = state.muted,
+            activeTab = state.activeTab.name,
+            autoRestEnabled = state.player.autoRestEnabled,
+            autoRestThresholdPct = state.player.autoRestThresholdPct,
+            quickBarSlotsJson = state.player.quickBarSlotsJson,
+            quickBarCollapsed = state.player.quickBarCollapsed
+        )
+    }
+
+    fun prepareExportSave(onReady: (filename: String, json: String) -> Unit) {
+        viewModelScope.launch {
+            val res = repository.buildExportJsonAndMarkExported(currentSettingsSnapshot())
+            if (res == null) {
+                feedback.value = "Gagal mengekspor data simpanan." to true
+                return@launch
+            }
+            dismissedBackupReminderDay.value = uiState.value.player.day
+            onReady(res.first, res.second)
+        }
+    }
+
+    fun notifyExportSuccess(message: String) {
+        feedback.value = message to false
+    }
+
+    fun notifyFeedbackError(message: String) {
+        feedback.value = message to true
+    }
+
+    fun inspectImportJson(rawText: String) {
+        when (val res = SaveBackupManager.validateAndParseImportJson(rawText)) {
+            is ParseImportResult.Success -> {
+                pendingImportError.value = null
+                pendingImportPreview.value = res.preview
+            }
+            is ParseImportResult.Failure -> {
+                pendingImportPreview.value = null
+                pendingImportError.value = res.error
+                if (uiState.value.showTitleScreen) {
+                    feedback.value = res.error to true
+                }
+            }
+        }
+    }
+
+    fun clearImportPreview() {
+        pendingImportPreview.value = null
+        pendingImportError.value = null
+    }
+
+    fun confirmImportSave() {
+        val preview = pendingImportPreview.value ?: return
+        val wasTitle = uiState.value.showTitleScreen
+        viewModelScope.launch {
+            repository.restoreFromPayload(
+                payload = preview.payload,
+                backupBeforeOverwrite = !wasTitle,
+                currentSettings = currentSettingsSnapshot()
+            )
+            muted.value = preview.payload.settings.muted
+            activeTab.value = when (preview.payload.settings.activeTab) {
+                "FANTASY" -> MainTab.FANTASY
+                "INVENTORY" -> MainTab.INVENTORY
+                "LOG" -> MainTab.LOG
+                else -> MainTab.REAL
+            }
+            lastBattleReport.value = null
+            lastExploreOutcome.value = null
+            pendingImportPreview.value = null
+            pendingImportError.value = null
+            showSettingsDialog.value = false
+            showTitleScreen.value = false
+            feedback.value = "Simpanan berhasil diimpor: Hari ${preview.day}, Level ${preview.heroLevel}." to false
+        }
+    }
+
+    fun restorePreImportBackup() {
+        val backup = uiState.value.preImportBackup ?: return
+        val payload = SaveBackupManager.parsePayloadJsonString(backup.payloadJson)
+        if (payload == null) {
+            feedback.value = "Cadangan pra-impor rusak atau tidak dapat dibaca." to true
+            return
+        }
+        viewModelScope.launch {
+            repository.restoreFromPayload(
+                payload = payload,
+                backupBeforeOverwrite = false,
+                currentSettings = currentSettingsSnapshot()
+            )
+            muted.value = payload.settings.muted
+            activeTab.value = when (payload.settings.activeTab) {
+                "FANTASY" -> MainTab.FANTASY
+                "INVENTORY" -> MainTab.INVENTORY
+                "LOG" -> MainTab.LOG
+                else -> MainTab.REAL
+            }
+            lastBattleReport.value = null
+            lastExploreOutcome.value = null
+            showSettingsDialog.value = false
+            feedback.value = "Simpanan sebelumnya dipulihkan (Hari ${backup.day}, Lv ${backup.heroLevel})." to false
+        }
+    }
+
+    fun restoreAutosave(backup: BackupEntity) {
+        val payload = SaveBackupManager.parsePayloadJsonString(backup.payloadJson)
+        if (payload == null) {
+            feedback.value = "Cadangan otomatis rusak atau tidak dapat dibaca." to true
+            return
+        }
+        viewModelScope.launch {
+            repository.restoreFromPayload(
+                payload = payload,
+                backupBeforeOverwrite = true,
+                currentSettings = currentSettingsSnapshot()
+            )
+            muted.value = payload.settings.muted
+            activeTab.value = when (payload.settings.activeTab) {
+                "FANTASY" -> MainTab.FANTASY
+                "INVENTORY" -> MainTab.INVENTORY
+                "LOG" -> MainTab.LOG
+                else -> MainTab.REAL
+            }
+            lastBattleReport.value = null
+            lastExploreOutcome.value = null
+            showSettingsDialog.value = false
+            feedback.value = "Cadangan otomatis Hari ${backup.day} (Lv ${backup.heroLevel}) dipulihkan." to false
+        }
+    }
+
+    fun runBackupSelfTest() {
+        viewModelScope.launch {
+            val state = uiState.value
+            val snap = currentSettingsSnapshot(state)
+            val full = repository.getFullSnapshotForSelfTest(snap)
+            val report = if (full != null) {
+                SaveBackupManager.runExportImportSelfTest(
+                    full.player,
+                    full.inventory,
+                    full.logs,
+                    full.battleHistory,
+                    full.settings
+                )
+            } else {
+                SaveBackupManager.runExportImportSelfTest(
+                    state.player,
+                    state.inventory,
+                    state.logs,
+                    state.battleHistory,
+                    snap
+                )
+            }
+            lastSelfTestReport.value = report
+        }
+    }
+
     private fun executeMutation(block: (GameUiState) -> EngineMutation) {
         val current = uiState.value
         if (!current.isReady) return
+        val previousDay = current.player.day
         val previousKeys = current.inventory.map { it.itemId }.toSet()
         val mutation = block(current)
         if (!mutation.ok) {
@@ -418,6 +680,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.applyMutation(mutation, previousKeys)
+            if (mutation.player.day > previousDay &&
+                mutation.player.day % ScaleConfig.AUTOSAVE_INTERVAL_DAYS == 0
+            ) {
+                repository.saveRollingAutosave(
+                    currentSettingsSnapshot(current.copy(player = mutation.player))
+                )
+            }
             if (mutation.battleReport != null) {
                 lastBattleReport.value = mutation.battleReport
             }
@@ -452,5 +721,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val inventory: List<InventoryEntity>,
         val logs: List<GameLogEntity>,
         val battleHistory: List<BattleHistoryEntity>
+    )
+
+    private data class ExtraSnapshot(
+        val data: DataSnapshot,
+        val backups: List<BackupEntity>,
+        val muted: Boolean,
+        val showTitleScreen: Boolean,
+        val dismissedBackupReminderDay: Int
+    )
+
+    private data class ModalSnapshot(
+        val showNewGameDialog: Boolean,
+        val showEndingDialog: Boolean,
+        val showQuickRecoverySheet: Boolean,
+        val showSettingsDialog: Boolean
     )
 }

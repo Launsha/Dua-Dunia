@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Heart, Plus, Sparkles, X, Zap } from 'lucide-react';
 import { formatCompactNumber, isUsableItem, resolveItemById } from '../game/engine';
 import type { GameSaveData } from '../game/types';
 
@@ -8,9 +8,10 @@ interface QuickBarProps {
   onUseItem: (itemId: string) => void;
   onSetSlot: (slotIndex: number, itemId: string | null) => void;
   onToggleCollapse: () => void;
+  onOpenQuickRecovery: () => void;
 }
 
-export function QuickBar({ save, onUseItem, onSetSlot, onToggleCollapse }: QuickBarProps) {
+export function QuickBar({ save, onUseItem, onSetSlot, onToggleCollapse, onOpenQuickRecovery }: QuickBarProps) {
   const { player, inventory } = save;
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const slots = player.quickBarSlots ?? ['pot_healing', 'pot_stamina', 'pot_fury', 'food_onigiri'];
@@ -34,15 +35,29 @@ export function QuickBar({ save, onUseItem, onSetSlot, onToggleCollapse }: Quick
           <span>Bilah Cepat (4 Slot)</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          aria-expanded={!collapsed}
-          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.06] text-[11px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] flex items-center gap-1 whitespace-nowrap"
-        >
-          <span>{collapsed ? 'Buka' : 'Tutup'}</span>
-          {collapsed ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenQuickRecovery}
+            aria-label="Pemulihan Cepat"
+            title="Pemulihan Cepat HP & Energi"
+            className="press-scale min-h-[32px] px-2.5 py-1 rounded-lg bg-[#4ade80]/15 hover:bg-[#4ade80] border border-[#4ade80]/35 text-[11px] font-semibold text-[#4ade80] hover:text-[#0f0f14] flex items-center gap-1 whitespace-nowrap transition-colors"
+          >
+            <Heart className="w-3 h-3" aria-hidden="true" />
+            <Zap className="w-3 h-3" aria-hidden="true" />
+            <span>Pulihkan</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-expanded={!collapsed}
+            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.06] text-[11px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] flex items-center gap-1 whitespace-nowrap"
+          >
+            <span>{collapsed ? 'Buka' : 'Tutup'}</span>
+            {collapsed ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
       {!collapsed && (

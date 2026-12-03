@@ -1,16 +1,31 @@
-import { useEffect } from 'react';
-import { BookOpen, Play, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, Play, RotateCcw, Upload } from 'lucide-react';
+import { formatRupiah } from '../game/engine';
+import { validateAndParseImportJson } from '../game/saveExport';
+import type { SaveImportPreview } from '../game/types';
 
 interface TitleScreenProps {
   hasSavedProgress: boolean;
   savedDay: number;
   savedLevel: number;
   onStart: (reset: boolean) => void;
+  onImportSave?: (preview: SaveImportPreview) => void;
 }
 
-export function TitleScreen({ hasSavedProgress, savedDay, savedLevel, onStart }: TitleScreenProps) {
+export function TitleScreen({
+  hasSavedProgress,
+  savedDay,
+  savedLevel,
+  onStart,
+  onImportSave,
+}: TitleScreenProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<SaveImportPreview | null>(null);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (importPreview) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         onStart(false);
@@ -18,7 +33,26 @@ export function TitleScreen({ hasSavedProgress, savedDay, savedLevel, onStart }:
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onStart]);
+  }, [onStart, importPreview]);
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportError(null);
+    try {
+      const text = await file.text();
+      const parsed = validateAndParseImportJson(text);
+      if (!parsed.ok) {
+        setImportError(parsed.error);
+        setImportPreview(null);
+        return;
+      }
+      setImportPreview(parsed.preview);
+    } catch {
+      setImportError('Gagal membaca file simpanan.');
+    }
+  };
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-[#0f0f14] text-[#f3f1ec] flex flex-col justify-between">
@@ -115,7 +149,7 @@ export function TitleScreen({ hasSavedProgress, savedDay, savedLevel, onStart }:
               <span>{hasSavedProgress ? `Lanjutkan (Hari ${savedDay})` : 'Mulai Petualangan'}</span>
             </button>
 
-            {hasSavedProgress && (
+            {hasSavedProgress ? (
               <button
                 type="button"
                 onClick={() => onStart(true)}
@@ -124,8 +158,62 @@ export function TitleScreen({ hasSavedProgress, savedDay, savedLevel, onStart }:
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 <span>Mulai Baru</span>
               </button>
+            ) : (
+              onImportSave && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="press-scale min-h-[48px] px-5 py-3 rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-[#8b5cf6]/45 text-[#e6e2d8] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8b5cf6]"
+                >
+                  <Upload className="w-4 h-4 text-[#a78bfa]" aria-hidden="true" />
+                  <span>Impor Simpanan</span>
+                </button>
+              )
             )}
           </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={handleFilePick}
+          />
+
+          {importError && (
+            <div className="max-w-md rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/40 p-3 text-xs text-[#fecaca]">
+              {importError}
+            </div>
+          )}
+
+          {importPreview && onImportSave && (
+            <div className="max-w-md rounded-2xl bg-[#1a1a24]/95 border border-[#8b5cf6]/50 p-4 space-y-3 shadow-xl">
+              <div className="text-sm font-semibold text-[#a78bfa]">Pratinjau Simpanan yang Akan Diimpor</div>
+              <div className="text-xs text-[#e6e2d8] font-mono space-y-1">
+                <div>Level Pahlawan: Lv {importPreview.heroLevel} (Tier {importPreview.tier}: {importPreview.tierName})</div>
+                <div>Hari ke-{importPreview.day} · Uang {formatRupiah(importPreview.money)}</div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportPreview(null)}
+                  className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#242433] text-xs font-semibold text-[#cbc6bc]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onImportSave(importPreview);
+                    setImportPreview(null);
+                  }}
+                  className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-xs font-semibold text-white"
+                >
+                  Muat Simpanan
+                </button>
+              </div>
+            </div>
+          )}
 
           {hasSavedProgress && (
             <div className="flex items-center gap-2 text-xs text-[#9c988f] tabular-nums">

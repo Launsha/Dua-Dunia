@@ -1,4 +1,4 @@
-import { Sparkles, Sun } from 'lucide-react';
+import { Heart, Sparkles, Sun, Zap } from 'lucide-react';
 import { formatRupiah } from '../game/engine';
 import type { RandomEventDefinition } from '../game/types';
 
@@ -6,9 +6,15 @@ interface RandomEventModalProps {
   event: RandomEventDefinition | null;
   playerMoney: number;
   onSelectChoice: (choiceId: string) => void;
+  onOpenQuickRecovery?: () => void;
 }
 
-export function RandomEventModal({ event, playerMoney, onSelectChoice }: RandomEventModalProps) {
+export function RandomEventModal({
+  event,
+  playerMoney,
+  onSelectChoice,
+  onOpenQuickRecovery,
+}: RandomEventModalProps) {
   if (!event) return null;
 
   const isFantasy = event.world === 'FANTASY';
@@ -26,13 +32,27 @@ export function RandomEventModal({ event, playerMoney, onSelectChoice }: RandomE
         style={{ borderColor: `${accentHex}55` }}
       >
         <div className="space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: accentHex }}>
-            {isFantasy ? (
-              <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: accentHex }}>
+              {isFantasy ? (
+                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{isFantasy ? 'Kejadian Acak · Dunia Fantasi' : 'Kejadian Acak · Dunia Nyata'}</span>
+            </div>
+
+            {onOpenQuickRecovery && (
+              <button
+                type="button"
+                onClick={onOpenQuickRecovery}
+                className="press-scale min-h-[32px] px-2.5 py-1 rounded-lg bg-[#4ade80]/15 hover:bg-[#4ade80] border border-[#4ade80]/35 text-[11px] font-semibold text-[#4ade80] hover:text-[#0f0f14] flex items-center gap-1 shrink-0"
+              >
+                <Heart className="w-3 h-3" aria-hidden="true" />
+                <Zap className="w-3 h-3" aria-hidden="true" />
+                <span>Pemulihan Cepat</span>
+              </button>
             )}
-            <span>{isFantasy ? 'Kejadian Acak · Dunia Fantasi' : 'Kejadian Acak · Dunia Nyata'}</span>
           </div>
 
           <h2 id="random-event-title" className="font-['Fraunces',Georgia,serif] text-xl font-semibold text-[#f3f1ec]">

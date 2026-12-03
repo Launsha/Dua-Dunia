@@ -23,6 +23,7 @@ import {
   Swords,
   Tent,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BESTIARY_MILESTONES,
@@ -80,6 +81,8 @@ interface FantasyViewProps {
   lastExploreOutcome: ExploreOutcome | null;
   onRunQuest: (questId: string) => void;
   onAutoRunQuest: (questId: string, maxRuns: number) => void;
+  onSetAutoRest: (enabled: boolean, thresholdPct: number) => void;
+  onOpenQuickRecovery: () => void;
   onFieldRest: () => void;
   onPerformRebirth: () => void;
   onExploreRegion: (regionId: string) => void;
@@ -128,6 +131,8 @@ export function FantasyView({
   lastExploreOutcome,
   onRunQuest,
   onAutoRunQuest,
+  onSetAutoRest,
+  onOpenQuickRecovery,
   onFieldRest,
   onPerformRebirth,
   onExploreRegion,
@@ -204,7 +209,10 @@ export function FantasyView({
   const isInjured = player.mustRest || player.hp < GameConfig.MIN_HP_TO_QUEST;
   const hpPct = Math.max(0, Math.min(100, Math.round((player.hp / Math.max(1, maxHp)) * 100)));
   const xpPct = Math.max(0, Math.min(100, Math.round((player.xp / Math.max(1, xpNeeded)) * 100)));
-  const fieldRestsLeft = Math.max(0, ScaleConfig.DAILY_FIELD_REST_LIMIT - (player.dailyFieldRestUsed ?? 0));
+  const freeLimit = ScaleConfig.FREE_REST_DAILY_LIMIT;
+  const fieldRestsLeft = freeLimit !== null ? Math.max(0, freeLimit - (player.dailyFieldRestUsed ?? 0)) : null;
+  const autoRestEnabled = Boolean(player.autoRestEnabled);
+  const autoRestThresholdPct = player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT;
 
   const lastQuest = player.lastCompletedQuestId
     ? resolveQuestById(player.lastCompletedQuestId, player)
@@ -304,12 +312,16 @@ export function FantasyView({
             </span>
             <button
               type="button"
-              disabled={fieldRestsLeft <= 0}
+              disabled={fieldRestsLeft !== null && fieldRestsLeft <= 0}
               onClick={onFieldRest}
               className="press-scale min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0f0f14] hover:bg-[#8b5cf6]/20 disabled:opacity-45 border border-[#8b5cf6]/35 text-xs font-semibold text-[#e9d5ff] flex items-center gap-1.5 whitespace-nowrap"
             >
               <Tent className="w-3.5 h-3.5 text-[#a78bfa]" aria-hidden="true" />
-              <span>Istirahat Lapangan ({fieldRestsLeft}/{ScaleConfig.DAILY_FIELD_REST_LIMIT})</span>
+              <span>
+                {fieldRestsLeft !== null
+                  ? `Istirahat Lapangan (${fieldRestsLeft}/${freeLimit})`
+                  : 'Istirahat Lapangan (Gratis)'}
+              </span>
             </button>
           </div>
         </div>
@@ -484,13 +496,15 @@ export function FantasyView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {fieldRestsLeft > 0 && (
+            {(fieldRestsLeft === null || fieldRestsLeft > 0) && (
               <button
                 type="button"
                 onClick={onFieldRest}
                 className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0f0f14] text-sm font-semibold whitespace-nowrap"
               >
-                Istirahat Lapangan ({fieldRestsLeft})
+                {fieldRestsLeft !== null
+                  ? `Istirahat Lapangan (${fieldRestsLeft})`
+                  : 'Istirahat Lapangan (Gratis)'}
               </button>
             )}
             {healingCount > 0 && (
@@ -545,13 +559,24 @@ export function FantasyView({
                 <h2 className="text-base font-semibold text-[#f3f1ec]">
                   Laporan Pertempuran: {lastBattleReport.questName}
                 </h2>
-                <span
-                  className={`text-xs font-semibold ${
-                    lastBattleReport.won ? 'text-[#a78bfa]' : 'text-[#ef4444]'
-                  }`}
-                >
-                  {lastBattleReport.won ? 'MENANG' : lastBattleReport.shieldTriggered ? 'TERLINDUNG PERISAI' : 'KALAH'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenQuickRecovery}
+                    className="press-scale min-h-[30px] px-2.5 py-1 rounded-lg bg-[#4ade80]/15 hover:bg-[#4ade80] border border-[#4ade80]/35 text-[11px] font-semibold text-[#4ade80] hover:text-[#0f0f14] flex items-center gap-1 whitespace-nowrap transition-colors"
+                  >
+                    <Heart className="w-3 h-3" aria-hidden="true" />
+                    <Zap className="w-3 h-3" aria-hidden="true" />
+                    <span>Pemulihan Cepat</span>
+                  </button>
+                  <span
+                    className={`text-xs font-semibold ${
+                      lastBattleReport.won ? 'text-[#a78bfa]' : 'text-[#ef4444]'
+                    }`}
+                  >
+                    {lastBattleReport.won ? 'MENANG' : lastBattleReport.shieldTriggered ? 'TERLINDUNG PERISAI' : 'KALAH'}
+                  </span>
+                </div>
               </div>
 
               {lastBattleReport.flavorText && (
@@ -800,17 +825,45 @@ export function FantasyView({
                 </span>
               </h2>
 
-              {lastQuest && (
-                <button
-                  type="button"
-                  disabled={!canRepeatLast}
-                  onClick={() => onRunQuest(lastQuest.id)}
-                  className="press-scale min-h-[42px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-[#f3f1ec] hover:text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Ulangi Misi: {lastQuest.name}</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 rounded-xl bg-[#1a1a24] border border-white/[0.08] px-2.5 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoRestEnabled}
+                    onClick={() => onSetAutoRest(!autoRestEnabled, autoRestThresholdPct)}
+                    className={`min-h-[28px] px-2 py-0.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
+                      autoRestEnabled
+                        ? 'bg-[#4ade80] text-[#0f0f14]'
+                        : 'bg-[#0f0f14] text-[#a8a49c] hover:text-[#f3f1ec]'
+                    }`}
+                  >
+                    Auto-istirahat: {autoRestEnabled ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                  <select
+                    aria-label="Ambang auto-istirahat HP/Energi"
+                    value={autoRestThresholdPct}
+                    onChange={(e) => onSetAutoRest(autoRestEnabled, Number(e.target.value))}
+                    className="bg-[#0f0f14] text-[#f3f1ec] border border-white/[0.08] rounded-lg px-1.5 py-0.5 text-[11px] font-mono"
+                  >
+                    <option value={25}>&lt;25%</option>
+                    <option value={35}>&lt;35%</option>
+                    <option value={50}>&lt;50%</option>
+                  </select>
+                </div>
+
+                {lastQuest && (
+                  <button
+                    type="button"
+                    disabled={!canRepeatLast}
+                    onClick={() => onRunQuest(lastQuest.id)}
+                    className="press-scale min-h-[42px] px-3.5 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-[#f3f1ec] hover:text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ulangi Misi: {lastQuest.name}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Tier filter */}
@@ -989,7 +1042,7 @@ export function FantasyView({
                       {levelUnlocked && !isBoss && (
                         <button
                           type="button"
-                          disabled={!canLaunch}
+                          disabled={!canLaunch && !autoRestEnabled}
                           onClick={() => onAutoRunQuest(quest.id, 5)}
                           title="Jalankan otomatis hingga 5 kali beruntun"
                           className="press-scale min-h-[48px] px-3 py-2.5 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-[#e6e2d8] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"

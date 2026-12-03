@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { BackupReminderCard } from './components/BackupReminderCard';
 import { BottomNav } from './components/BottomNav';
 import { ConfirmNewGameModal } from './components/ConfirmNewGameModal';
 import { DebugMenuModal } from './components/DebugMenuModal';
@@ -9,8 +10,10 @@ import { HeroSidebar } from './components/HeroSidebar';
 import { InventoryView } from './components/InventoryView';
 import { LogView } from './components/LogView';
 import { QuickBar } from './components/QuickBar';
+import { QuickRecoverySheet } from './components/QuickRecoverySheet';
 import { RandomEventModal } from './components/RandomEventModal';
 import { RealWorldView } from './components/RealWorldView';
+import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopStatusBar } from './components/TopStatusBar';
 import { soundFx } from './game/audio';
@@ -22,7 +25,26 @@ import {
   hydrateSaveData,
   ScaleConfig,
 } from './game/engine';
-import type { ActionResult, ExploreOutcome, GameSaveData, GameTab } from './game/types';
+import {
+  appendRollingAutosave,
+  exportSaveToJson,
+  isBackupReminderDue,
+  loadPreImportBackup,
+  loadRollingAutosaves,
+  parseBackupRecordPayload,
+  payloadToGameSaveData,
+  runExportImportSelfTest,
+  savePreImportBackup,
+  saveRollingAutosaves,
+} from './game/saveExport';
+import type {
+  ActionResult,
+  ExploreOutcome,
+  GameSaveData,
+  GameTab,
+  InternalBackupRecord,
+  SaveImportPreview,
+} from './game/types';
 
 const STORAGE_KEY = 'duadunia_save_v1';
 
@@ -63,6 +85,11 @@ export default function App() {
   const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
   const [endingOpen, setEndingOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
+  const [quickRecoveryOpen, setQuickRecoveryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dismissedBackupDay, setDismissedBackupDay] = useState<number>(-1);
+  const [autosaves, setAutosaves] = useState<InternalBackupRecord[]>(() => loadRollingAutosaves());
+  const [preImportBackup, setPreImportBackup] = useState<InternalBackupRecord | null>(() => loadPreImportBackup());
   const [versionTapCount, setVersionTapCount] = useState(0);
   const [lastExploreOutcome, setLastExploreOutcome] = useState<ExploreOutcome | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
@@ -152,9 +179,141 @@ export default function App() {
     });
   }, []);
 
+  const currentSettingsSnapshot = useCallback(
+    () => ({
+      muted,
+      activeTab,
+      autoRestEnabled: Boolean(save.player.autoRestEnabled),
+      autoRestThresholdPct: save.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
+      quickBarSlots: save.player.quickBarSlots,
+      quickBarCollapsed: Boolean(save.player.quickBarCollapsed),
+    }),
+    [activeTab, muted, save.player.autoRestEnabled, save.player.autoRestThresholdPct, save.player.quickBarCollapsed, save.player.quickBarSlots]
+  );
+
   const handleAdvanceDay = useCallback(() => {
-    applyAction(GameEngine.advanceDay(save), 'day');
-  }, [applyAction, save]);
+    const result = GameEngine.advanceDay(save);
+    applyAction(result, 'day');
+    if (result.ok && result.state.player.day % ScaleConfig.AUTOSAVE_INTERVAL_DAYS === 0) {
+      setAutosaves((prev) => {
+        const next = appendRollingAutosave(prev, result.state, {
+          ...currentSettingsSnapshot(),
+          autoRestEnabled: Boolean(result.state.player.autoRestEnabled),
+          autoRestThresholdPct:
+            result.state.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
+          quickBarSlots: result.state.player.quickBarSlots,
+          quickBarCollapsed: Boolean(result.state.player.quickBarCollapsed),
+        });
+        saveRollingAutosaves(next);
+        return next;
+      });
+    }
+  }, [applyAction, currentSettingsSnapshot, save]);
+
+  const handleExportSave = useCallback(() => {
+    const updatedSave = GameEngine.markExportCompleted(save);
+    const { filename, json } = exportSaveToJson(updatedSave, currentSettingsSnapshot());
+    setSave(updatedSave);
+    setDismissedBackupDay(updatedSave.player.day);
+    try {
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setFeedback({ text: `Simpanan berhasil diekspor: ${filename}`, isError: false });
+      soundFx.playCoin();
+    } catch {
+      setFeedback({ text: 'Gagal mengunduh file ekspor simpanan.', isError: true });
+    }
+  }, [currentSettingsSnapshot, save]);
+
+  const applyImportedPayload = useCallback(
+    (payload: SaveImportPreview['payload'], label: string, backupBefore: boolean) => {
+      if (backupBefore && hasSavedProgress) {
+        const bk = savePreImportBackup(save, currentSettingsSnapshot());
+        setPreImportBackup(bk);
+      }
+      const nextSave = payloadToGameSaveData(payload);
+      setSave(nextSave);
+      setHasSavedProgress(true);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSave));
+      } catch {
+        // Ignore quota errors
+      }
+      const importedMuted = Boolean(payload.settings?.muted);
+      setMuted(importedMuted);
+      soundFx.setMuted(importedMuted);
+      const tab = payload.settings?.activeTab;
+      setActiveTab(
+        tab === 'FANTASY' || tab === 'INVENTORY' || tab === 'LOG' ? tab : 'REAL'
+      );
+      setLastExploreOutcome(null);
+      setEndingOpen(false);
+      setSettingsOpen(false);
+      setScreen('playing');
+      setFeedback({ text: label, isError: false });
+      soundFx.playDayAdvance();
+    },
+    [currentSettingsSnapshot, hasSavedProgress, save]
+  );
+
+  const handleConfirmImport = useCallback(
+    (preview: SaveImportPreview) => {
+      applyImportedPayload(
+        preview.payload,
+        `Simpanan berhasil diimpor: Hari ${preview.day}, Level ${preview.heroLevel}.`,
+        true
+      );
+    },
+    [applyImportedPayload]
+  );
+
+  const handleImportFromTitle = useCallback(
+    (preview: SaveImportPreview) => {
+      applyImportedPayload(
+        preview.payload,
+        `Simpanan dimuat: Hari ${preview.day}, Level ${preview.heroLevel}.`,
+        false
+      );
+    },
+    [applyImportedPayload]
+  );
+
+  const handleRestorePreImport = useCallback(() => {
+    if (!preImportBackup) return;
+    const payload = parseBackupRecordPayload(preImportBackup);
+    if (!payload) {
+      setFeedback({ text: 'Cadangan pra-impor rusak atau tidak dapat dibaca.', isError: true });
+      return;
+    }
+    applyImportedPayload(
+      payload,
+      `Simpanan sebelumnya dipulihkan (Hari ${preImportBackup.day}, Level ${preImportBackup.heroLevel}).`,
+      false
+    );
+  }, [applyImportedPayload, preImportBackup]);
+
+  const handleRestoreAutosave = useCallback(
+    (record: InternalBackupRecord) => {
+      const payload = parseBackupRecordPayload(record);
+      if (!payload) {
+        setFeedback({ text: 'Cadangan otomatis rusak atau tidak dapat dibaca.', isError: true });
+        return;
+      }
+      applyImportedPayload(
+        payload,
+        `Cadangan otomatis Hari ${record.day} (Lv ${record.heroLevel}) dipulihkan.`,
+        true
+      );
+    },
+    [applyImportedPayload]
+  );
 
   const handleVersionTap = useCallback(() => {
     setVersionTapCount((prev) => {
@@ -169,7 +328,29 @@ export default function App() {
 
   // Keyboard shortcuts during gameplay
   useEffect(() => {
-    if (screen !== 'playing' || confirmNewGameOpen || endingOpen || debugOpen || Boolean(pendingEvent)) return;
+    if (screen !== 'playing') return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (quickRecoveryOpen) setQuickRecoveryOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [screen, quickRecoveryOpen, settingsOpen]);
+
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      confirmNewGameOpen ||
+      endingOpen ||
+      debugOpen ||
+      quickRecoveryOpen ||
+      settingsOpen ||
+      Boolean(pendingEvent)
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === '1') setActiveTab('REAL');
@@ -181,7 +362,17 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, confirmNewGameOpen, endingOpen, debugOpen, pendingEvent, handleAdvanceDay, handleToggleMute]);
+  }, [
+    screen,
+    confirmNewGameOpen,
+    endingOpen,
+    debugOpen,
+    quickRecoveryOpen,
+    settingsOpen,
+    pendingEvent,
+    handleAdvanceDay,
+    handleToggleMute,
+  ]);
 
   const handleConfirmNewGame = () => {
     const fresh = createInitialSaveData();
@@ -202,6 +393,7 @@ export default function App() {
         savedDay={save.player.day}
         savedLevel={save.player.heroLevel}
         onStart={handleStart}
+        onImportSave={handleImportFromTitle}
       />
     );
   }
@@ -211,13 +403,18 @@ export default function App() {
     save.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
     (save.player.lastBossClearedTier >= 20 || Boolean(save.player.regionBossCleared?.reg_tier_20));
 
+  const backupDue = isBackupReminderDue(save.player);
+  const showBackupBanner = backupDue && dismissedBackupDay !== save.player.day;
+
   return (
     <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] flex flex-col">
       <TopStatusBar
         player={save.player}
         activeTab={activeTab}
         muted={muted}
+        backupDue={backupDue}
         onToggleMute={handleToggleMute}
+        onOpenSettings={() => setSettingsOpen(true)}
         onRequestNewGame={() => setConfirmNewGameOpen(true)}
       />
 
@@ -248,12 +445,21 @@ export default function App() {
               )}
             </AnimatePresence>
 
-            {/* Quick Bar (4 Consumable Slots) */}
+            {showBackupBanner && (
+              <BackupReminderCard
+                daysSinceExport={save.player.day - Math.max(0, save.player.lastExportDay ?? 0)}
+                onExportNow={handleExportSave}
+                onDismiss={() => setDismissedBackupDay(save.player.day)}
+              />
+            )}
+
+            {/* Quick Bar (4 Consumable Slots) + Quick Recovery Button */}
             <QuickBar
               save={save}
               onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
               onSetSlot={(slotIdx, itemId) => applyAction(GameEngine.setQuickBarSlot(save, slotIdx, itemId), 'click')}
               onToggleCollapse={() => applyAction(GameEngine.toggleQuickBarCollapsed(save), 'click')}
+              onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
             />
 
             {/* Tab Views */}
@@ -294,8 +500,19 @@ export default function App() {
                     lastExploreOutcome={lastExploreOutcome}
                     onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
                     onAutoRunQuest={(questId, maxRuns) =>
-                      applyAction(GameEngine.autoRunQuest(save, questId, maxRuns), 'battle')
+                      applyAction(
+                        GameEngine.autoRunQuest(save, questId, maxRuns, Math.random, Date.now(), {
+                          autoRestEnabled: Boolean(save.player.autoRestEnabled),
+                          autoRestThresholdPct:
+                            save.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
+                        }),
+                        'battle'
+                      )
                     }
+                    onSetAutoRest={(enabled, thresholdPct) =>
+                      applyAction(GameEngine.setAutoRestConfig(save, enabled, thresholdPct), 'click')
+                    }
+                    onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
                     onFieldRest={() => applyAction(GameEngine.fieldRest(save), 'rest')}
                     onPerformRebirth={() => applyAction(GameEngine.performRebirth(save), 'day')}
                     onExploreRegion={(regionId) => applyAction(GameEngine.exploreRegion(save, regionId), 'click')}
@@ -383,6 +600,36 @@ export default function App() {
         event={pendingEvent}
         playerMoney={save.player.money}
         onSelectChoice={(choiceId) => applyAction(GameEngine.resolveRandomEvent(save, choiceId), 'click')}
+        onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
+      />
+
+      <QuickRecoverySheet
+        open={quickRecoveryOpen}
+        player={save.player}
+        onRecovery={(actionId) =>
+          applyAction(
+            GameEngine.performRecovery(
+              save,
+              actionId,
+              Date.now(),
+              activeTab === 'FANTASY' ? 'FANTASY' : 'REAL'
+            ),
+            'rest'
+          )
+        }
+        onClose={() => setQuickRecoveryOpen(false)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        player={save.player}
+        preImportBackup={preImportBackup}
+        autosaves={autosaves}
+        onExportSave={handleExportSave}
+        onConfirmImport={handleConfirmImport}
+        onRestorePreImport={handleRestorePreImport}
+        onRestoreAutosave={handleRestoreAutosave}
+        onClose={() => setSettingsOpen(false)}
       />
 
       <EndingModal
@@ -412,6 +659,7 @@ export default function App() {
         currentEnergy={save.player.energy}
         maxEnergy={getPlayerMaxEnergy(save.player)}
         onApply={(overrides) => applyAction(GameEngine.applyDebugOverride(save, overrides), 'click')}
+        onRunSelfTest={() => runExportImportSelfTest(save, currentSettingsSnapshot())}
         onClose={() => setDebugOpen(false)}
       />
     </div>

@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.duadunia.app.data.model.BackupEntity
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
@@ -18,9 +19,10 @@ import com.duadunia.app.data.model.PlayerEntity
         ItemEntity::class,
         InventoryEntity::class,
         GameLogEntity::class,
-        BattleHistoryEntity::class
+        BattleHistoryEntity::class,
+        BackupEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class DuaDuniaDatabase : RoomDatabase() {
@@ -158,6 +160,28 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player ADD COLUMN lastExportDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN autoRestEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player ADD COLUMN autoRestThresholdPct INTEGER NOT NULL DEFAULT 35")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `internal_backups` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `day` INTEGER NOT NULL,
+                        `heroLevel` INTEGER NOT NULL,
+                        `tier` INTEGER NOT NULL,
+                        `money` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `payloadJson` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): DuaDuniaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -165,7 +189,14 @@ abstract class DuaDuniaDatabase : RoomDatabase() {
                     DuaDuniaDatabase::class.java,
                     "dua_dunia.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

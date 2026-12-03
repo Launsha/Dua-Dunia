@@ -2,6 +2,7 @@ package com.duadunia.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -13,37 +14,51 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -60,18 +75,30 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.window.DialogProperties
+import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.RandomEventDefinition
 import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.config.TimeOfDay
 import com.duadunia.app.config.WeatherType
 import com.duadunia.app.config.formatCompactNumber
 import com.duadunia.app.config.getHeroTier
+import com.duadunia.app.config.getTierMeta
+import com.duadunia.app.data.backup.SAVE_STORAGE_WARNING_ID
+import com.duadunia.app.data.backup.SaveImportPreview
+import com.duadunia.app.data.backup.SelfTestReport
+import com.duadunia.app.data.model.BackupEntity
 import com.duadunia.app.data.model.InventoryEntity
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.data.model.PlayerEntity
 import com.duadunia.app.engine.GameEngine
+import com.duadunia.app.engine.getHomeBonuses
+import com.duadunia.app.engine.getOwnedBusinessPerks
+import com.duadunia.app.engine.getPlayerMaxEnergy
 import com.duadunia.app.engine.getQuickBarSlots
 import com.duadunia.app.engine.resolveItemById
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -143,6 +170,8 @@ fun TopStatusBar(
     moneyCompactFormatted: String,
     accentColor: Color,
     player: PlayerEntity = PlayerEntity(),
+    backupDue: Boolean = false,
+    onSettingsClick: (() -> Unit)? = null,
     onNewGameClick: () -> Unit
 ) {
     val safeMaxEnergy = max(1, maxEnergy)
@@ -151,7 +180,7 @@ fun TopStatusBar(
     val isCompact = LocalConfiguration.current.screenWidthDp < 400
     val horizontalPadding = if (isCompact) 10.dp else 14.dp
     val displayMoney = if (isCompact) moneyCompactFormatted else moneyFormatted
-    val iconButtonSize = if (isCompact) 36.dp else 48.dp
+    val iconButtonSize = if (isCompact) 36.dp else 44.dp
     val heroTier = getHeroTier(player.heroLevel)
 
     val buffs = remember(player) {
@@ -302,6 +331,30 @@ fun TopStatusBar(
                             )
                         }
                     }
+                    if (onSettingsClick != null) {
+                        Box {
+                            IconButton(
+                                onClick = onSettingsClick,
+                                modifier = Modifier.size(iconButtonSize)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Pengaturan dan Cadangan",
+                                    tint = if (backupDue) DuaDuniaColors.RealWorldAccent else DuaDuniaColors.TextSecondary,
+                                    modifier = Modifier.size(if (isCompact) 20.dp else 22.dp)
+                                )
+                            }
+                            if (backupDue) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(8.dp)
+                                        .background(DuaDuniaColors.RealWorldAccent, CircleShape)
+                                )
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onNewGameClick,
                         modifier = Modifier.size(iconButtonSize)
@@ -310,7 +363,7 @@ fun TopStatusBar(
                             imageVector = Icons.Default.RestartAlt,
                             contentDescription = "Permainan Baru",
                             tint = DuaDuniaColors.TextSecondary,
-                            modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
+                            modifier = Modifier.size(if (isCompact) 20.dp else 22.dp)
                         )
                     }
                 }
@@ -441,6 +494,7 @@ fun RandomEventDialog(
     event: RandomEventDefinition,
     playerMoney: Long,
     formatRupiah: (Long) -> String,
+    onOpenQuickRecovery: (() -> Unit)? = null,
     onSelectChoice: (String) -> Unit
 ) {
     val isFantasy = event.world == "FANTASY"
@@ -453,20 +507,53 @@ fun RandomEventDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isFantasy) Icons.Default.AutoAwesome else Icons.Default.WbSunny,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (isFantasy) "Kejadian Acak • Fantasi" else "Kejadian Acak • Dunia Nyata",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isFantasy) Icons.Default.AutoAwesome else Icons.Default.WbSunny,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isFantasy) "Kejadian Acak • Fantasi" else "Kejadian Acak • Dunia Nyata",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent
+                        )
+                    }
+                    if (onOpenQuickRecovery != null) {
+                        TextButton(
+                            onClick = onOpenQuickRecovery,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = null,
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = DuaDuniaColors.RealWorldAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Pulihkan",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF4ADE80)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = event.title,
@@ -663,6 +750,7 @@ fun QuickBar(
     onUseItem: (String) -> Unit,
     onSetSlot: (Int, String?) -> Unit,
     onToggleCollapse: () -> Unit,
+    onOpenQuickRecovery: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var editingSlot by remember { mutableStateOf<Int?>(null) }
@@ -709,26 +797,64 @@ fun QuickBar(
                         color = DuaDuniaColors.TextPrimary
                     )
                 }
-                TextButton(
-                    onClick = {
-                        if (!collapsed) editingSlot = null
-                        onToggleCollapse()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (collapsed) "Buka" else "Tutup",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DuaDuniaColors.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                        imageVector = if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                        contentDescription = null,
-                        tint = DuaDuniaColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (onOpenQuickRecovery != null) {
+                        Surface(
+                            onClick = onOpenQuickRecovery,
+                            color = Color(0xFF4ADE80).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color(0xFF4ADE80).copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = "Pemulihan HP",
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = "Pemulihan Energi",
+                                    tint = DuaDuniaColors.RealWorldAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Pulihkan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF4ADE80)
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            if (!collapsed) editingSlot = null
+                            onToggleCollapse()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                    ) {
+                        Text(
+                            text = if (collapsed) "Buka" else "Tutup",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                            contentDescription = null,
+                            tint = DuaDuniaColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
@@ -928,6 +1054,8 @@ fun DebugMenuDialog(
     currentMoney: Long,
     currentEnergy: Int,
     maxEnergy: Int,
+    lastSelfTestReport: SelfTestReport? = null,
+    onRunSelfTest: (() -> Unit)? = null,
     onApply: (Int, Long, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -956,7 +1084,12 @@ fun DebugMenuDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = levelText,
                     onValueChange = { levelText = it.filter { ch -> ch.isDigit() }.take(4) },
@@ -1019,6 +1152,55 @@ fun DebugMenuDialog(
                         Text("Lv 1000", style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.RealWorldAccent)
                     }
                 }
+
+                if (onRunSelfTest != null) {
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onRunSelfTest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Science,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Uji Mandiri Ekspor / Hapus / Impor",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextPrimary
+                                )
+                            }
+                            if (lastSelfTestReport != null) {
+                                Text(
+                                    text = lastSelfTestReport.summary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (lastSelfTestReport.ok) Color(0xFF4ADE80) else DuaDuniaColors.Error
+                                )
+                                lastSelfTestReport.details.forEach { line ->
+                                    Text(
+                                        text = "• $line",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1048,5 +1230,783 @@ fun DebugMenuDialog(
             }
         }
     )
+}
+
+@Composable
+fun QuickRecoveryDialog(
+    player: PlayerEntity,
+    itemsById: Map<String, ItemEntity>,
+    engine: GameEngine,
+    onRecovery: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val maxHp = engine.getPlayerMaxHp(player, itemsById)
+    val maxEnergy = engine.getPlayerMaxEnergy(player)
+    val homeBonus = remember(player.homeJson, player.homeLuxuryLevel) { engine.getHomeBonuses(player) }
+    val bizPerks = remember(player.businessesJson, player.businessFranchiseLevel) { engine.getOwnedBusinessPerks(player) }
+    val needsHp = player.hp < maxHp || player.mustRest
+    val needsEnergy = player.energy < maxEnergy
+    val freeLimit = ScaleConfig.FREE_REST_DAILY_LIMIT
+    val freeExhausted = freeLimit != null && player.dailyFieldRestUsed >= freeLimit
+
+    val sortedActions = remember {
+        GameCatalog.recoveryActions.sortedWith(
+            compareBy<com.duadunia.app.config.RecoveryActionDefinition> { if (it.moneyCost <= 0L) 0 else 1 }
+                .thenBy { it.moneyCost }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DuaDuniaColors.Surface,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Pemulihan Cepat",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = engine.formatCompactRupiah(player.money),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DuaDuniaColors.RealWorldAccent
+                    )
+                }
+                Text(
+                    text = "HP ${formatCompactNumber(player.hp)}/${formatCompactNumber(maxHp)} • Energi ${player.energy}/$maxEnergy",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DuaDuniaColors.TextSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!needsHp && !needsEnergy) {
+                    Surface(
+                        color = Color(0xFF4ADE80).copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "HP dan Energi pahlawan saat ini sudah penuh.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBBF7D0),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                sortedActions.forEach { action ->
+                    val isRest = action.id == "REST" || action.kind == "REST"
+                    val isFree = action.moneyCost <= 0L
+                    val meetsLv = player.heroLevel >= action.minLevel
+                    val canAfford = player.money >= action.moneyCost
+                    val extraEnergy = if (isRest) homeBonus.bedroomEnergyBonus + bizPerks.restExtraEnergy else 0
+                    val extraHp = if (isRest) homeBonus.bedroomHpBonus + bizPerks.restExtraHp else 0
+                    val totalEnergyGain = action.energyRestore + extraEnergy
+                    val totalHpGain = action.hpRestore + extraHp
+                    val helps = (needsHp && (totalHpGain > 0 || isRest)) || (needsEnergy && totalEnergyGain > 0)
+                    val blockedByLimit = isFree && freeExhausted
+                    val enabled = meetsLv && canAfford && helps && !blockedByLimit
+
+                    val costText = if (isFree) "Gratis" else engine.formatCompactRupiah(action.moneyCost)
+                    val buttonLabel = when {
+                        !meetsLv -> "Lv ${action.minLevel}+"
+                        !helps -> "Penuh"
+                        blockedByLimit -> "Habis"
+                        else -> costText
+                    }
+
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (enabled) DuaDuniaColors.BorderSubtle else DuaDuniaColors.BorderSubtle.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isRest) Icons.Default.NightsStay else Icons.Default.Restaurant,
+                                contentDescription = null,
+                                tint = if (!enabled) Color.Gray else if (isFree) Color(0xFF4ADE80) else DuaDuniaColors.RealWorldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = action.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (enabled) DuaDuniaColors.TextPrimary else DuaDuniaColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val hpLabel = if (totalHpGain >= 9000) "Penuh" else "$totalHpGain"
+                                Text(
+                                    text = "+$totalEnergyGain Energi • +$hpLabel HP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                            }
+                            Button(
+                                onClick = { onRecovery(action.id) },
+                                enabled = enabled,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isFree) Color(0xFF4ADE80) else DuaDuniaColors.RealWorldAccent,
+                                    contentColor = DuaDuniaColors.Background,
+                                    disabledContainerColor = DuaDuniaColors.SurfaceVariant,
+                                    disabledContentColor = Color.Gray
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                            ) {
+                                Text(
+                                    text = buttonLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
+                Text("Tutup", color = DuaDuniaColors.TextPrimary)
+            }
+        }
+    )
+}
+
+@Composable
+fun BackupReminderBanner(
+    daysSinceExport: Int,
+    onExportNow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = DuaDuniaColors.RealWorldAccent.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = null,
+                tint = DuaDuniaColors.RealWorldAccent,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Pengingat Cadangan Data",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DuaDuniaColors.TextPrimary
+                )
+                Text(
+                    text = "Belum ekspor selama $daysSinceExport hari. Ekspor ke Downloads / Drive.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DuaDuniaColors.TextSecondary
+                )
+            }
+            TextButton(
+                onClick = onExportNow,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 34.dp)
+            ) {
+                Text(
+                    text = "Ekspor",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DuaDuniaColors.RealWorldAccent
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Tutup pengingat",
+                    tint = DuaDuniaColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsBackupDialog(
+    player: PlayerEntity,
+    engine: GameEngine,
+    autosaves: List<BackupEntity>,
+    preImportBackup: BackupEntity?,
+    pendingImportPreview: SaveImportPreview?,
+    pendingImportError: String?,
+    onExportSave: () -> Unit,
+    onShareSave: () -> Unit,
+    onPickImportFile: () -> Unit,
+    onConfirmImport: () -> Unit,
+    onCancelImportPreview: () -> Unit,
+    onRestorePreImport: () -> Unit,
+    onRestoreAutosave: (BackupEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tier = getHeroTier(player.heroLevel)
+    val tierMeta = getTierMeta(tier)
+    val dateFormatter = remember { SimpleDateFormat("dd MMM HH:mm", Locale.US) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DuaDuniaColors.Surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = DuaDuniaColors.RealWorldAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Pengaturan & Cadangan Data",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = DuaDuniaColors.Background,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Hari ${player.day} • Lv ${player.heroLevel} (Tier $tier: ${tierMeta.name})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DuaDuniaColors.TextPrimary
+                        )
+                        val expText = if (player.lastExportDay > 0) "Hari ke-${player.lastExportDay}" else "Belum pernah"
+                        Text(
+                            text = "Ekspor terakhir: $expText • Skema v${ScaleConfig.SAVE_SCHEMA_VERSION} • ${engine.formatCompactRupiah(player.money)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.TextSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onExportSave,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.RealWorldAccent,
+                            contentColor = DuaDuniaColors.Background
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 46.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ekspor", maxLines = 1)
+                    }
+                    Button(
+                        onClick = onPickImportFile,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.FantasyAccent,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 46.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Impor", maxLines = 1)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onShareSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = DuaDuniaColors.RealWorldAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Bagikan File Cadangan (.json)", color = DuaDuniaColors.TextPrimary)
+                }
+
+                Surface(
+                    color = DuaDuniaColors.RealWorldAccent.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = DuaDuniaColors.RealWorldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = SAVE_STORAGE_WARNING_ID,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A)
+                        )
+                    }
+                }
+
+                if (pendingImportError != null) {
+                    Surface(
+                        color = DuaDuniaColors.Error.copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.Error.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = pendingImportError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFECACA),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (pendingImportPreview != null) {
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.FantasyAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Pratinjau File Simpanan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DuaDuniaColors.FantasyAccent
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "SHA-256 Valid",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF4ADE80)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Level ${pendingImportPreview.heroLevel} (Tier ${pendingImportPreview.tier}: ${pendingImportPreview.tierName})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DuaDuniaColors.TextPrimary
+                            )
+                            Text(
+                                text = "Hari ke-${pendingImportPreview.day} • ${engine.formatRupiah(pendingImportPreview.money)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.RealWorldAccent
+                            )
+                            Text(
+                                text = "Skema v${pendingImportPreview.schemaVersion} • App v${pendingImportPreview.appVersion} • ${dateFormatter.format(Date(pendingImportPreview.timestamp))}" +
+                                    if (pendingImportPreview.migratedFromOldSchema) " • Migrasi otomatis aktif" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.TextSecondary
+                            )
+                            Text(
+                                text = "Menimpa simpanan aktif saat ini. Cadangan pra-impor akan disimpan otomatis.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFDE68A)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onCancelImportPreview,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                ) {
+                                    Text("Batal", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Button(
+                                    onClick = onConfirmImport,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DuaDuniaColors.FantasyAccent,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                ) {
+                                    Text("Konfirmasi Timpa", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (preImportBackup != null) {
+                    Surface(
+                        color = DuaDuniaColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Cadangan Pra-Impor",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DuaDuniaColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Hari ${preImportBackup.day} • Lv ${preImportBackup.heroLevel} • ${engine.formatCompactRupiah(preImportBackup.money)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onRestorePreImport,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                            ) {
+                                Text("Pulihkan Sebelumnya", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = DuaDuniaColors.FantasyAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Cadangan Otomatis (Setiap ${ScaleConfig.AUTOSAVE_INTERVAL_DAYS} Hari, Maks ${ScaleConfig.MAX_ROLLING_AUTOSAVES})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.TextSecondary
+                        )
+                    }
+                    if (autosaves.isEmpty()) {
+                        Text(
+                            text = "Belum ada cadangan otomatis. Terbuat otomatis tiap kelipatan 5 hari.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.TextSecondary
+                        )
+                    } else {
+                        autosaves.forEach { bk ->
+                            Surface(
+                                color = DuaDuniaColors.Background,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Hari ke-${bk.day} • Lv ${bk.heroLevel} (T${bk.tier})",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            text = "${engine.formatCompactRupiah(bk.money)} • ${dateFormatter.format(Date(bk.createdAt))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DuaDuniaColors.TextSecondary
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onRestoreAutosave(bk) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 34.dp)
+                                    ) {
+                                        Text("Pulihkan", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
+                Text("Tutup", color = DuaDuniaColors.TextPrimary)
+            }
+        }
+    )
+}
+
+@Composable
+fun DuaDuniaTitleScreen(
+    engine: GameEngine,
+    pendingImportPreview: SaveImportPreview?,
+    pendingImportError: String?,
+    onStartAdventure: () -> Unit,
+    onPickImportFile: () -> Unit,
+    onConfirmImport: () -> Unit,
+    onCancelImportPreview: () -> Unit
+) {
+    val dateFormatter = remember { SimpleDateFormat("dd MMM HH:mm", Locale.US) }
+
+    Surface(
+        color = DuaDuniaColors.Background,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Surface(
+                    color = DuaDuniaColors.Surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, DuaDuniaColors.RealWorldAccent.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = DuaDuniaColors.RealWorldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "CATATAN HIDUP & PEDANG SIHIR",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DuaDuniaColors.RealWorldAccent
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Dua Dunia",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = DuaDuniaColors.TextPrimary
+                )
+
+                Text(
+                    text = "Cari nafkah di Dunia Nyata untuk membekali pahlawanmu, lalu taklukkan 20 alam Pedang & Sihir hingga Level 1000. Satu kolam energi untuk setiap pilihan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DuaDuniaColors.TextSecondary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PressScaleButton(
+                        onClick = onStartAdventure,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.RealWorldAccent,
+                            contentColor = DuaDuniaColors.Background
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Mulai Petualangan", maxLines = 1)
+                    }
+
+                    PressScaleButton(
+                        onClick = onPickImportFile,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DuaDuniaColors.Surface,
+                            contentColor = DuaDuniaColors.TextPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Upload,
+                            contentDescription = null,
+                            tint = DuaDuniaColors.FantasyAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Impor Simpanan", maxLines = 1)
+                    }
+                }
+
+                if (pendingImportError != null) {
+                    Surface(
+                        color = DuaDuniaColors.Error.copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.Error.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = pendingImportError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFECACA),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (pendingImportPreview != null) {
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, DuaDuniaColors.FantasyAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Pratinjau Simpanan yang Akan Dimuat",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DuaDuniaColors.FantasyAccent
+                            )
+                            Text(
+                                text = "Level ${pendingImportPreview.heroLevel} (Tier ${pendingImportPreview.tier}: ${pendingImportPreview.tierName})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DuaDuniaColors.TextPrimary
+                            )
+                            Text(
+                                text = "Hari ke-${pendingImportPreview.day} • ${engine.formatRupiah(pendingImportPreview.money)} • ${dateFormatter.format(Date(pendingImportPreview.timestamp))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DuaDuniaColors.RealWorldAccent
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onCancelImportPreview,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                ) {
+                                    Text("Batal")
+                                }
+                                Button(
+                                    onClick = onConfirmImport,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DuaDuniaColors.FantasyAccent,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                ) {
+                                    Text("Muat Simpanan")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 

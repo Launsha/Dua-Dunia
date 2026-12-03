@@ -94,7 +94,11 @@ data class PlayerEntity(
     val dailyEnergyConsumablesUsed: Int = 0,
     val dailyFieldRestUsed: Int = 0,
     val quickBarSlotsJson: String = "[]",
-    val quickBarCollapsed: Boolean = false
+    val quickBarCollapsed: Boolean = false,
+    // v7: Quick recovery auto-rest & export/import backup tracking
+    val lastExportDay: Int = 0,
+    val autoRestEnabled: Boolean = false,
+    val autoRestThresholdPct: Int = 35
 )
 
 @Entity(tableName = "items")
@@ -142,6 +146,18 @@ data class BattleHistoryEntity(
     val xpGained: Long,
     val lootSummary: String,
     val timestamp: Long
+)
+
+@Entity(tableName = "internal_backups")
+data class BackupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String, // "AUTOSAVE" or "PRE_IMPORT"
+    val day: Int,
+    val heroLevel: Int,
+    val tier: Int,
+    val money: Long,
+    val createdAt: Long,
+    val payloadJson: String
 )
 
 object SeedItems {

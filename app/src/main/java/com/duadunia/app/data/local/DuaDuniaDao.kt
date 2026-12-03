@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.duadunia.app.data.model.BackupEntity
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
@@ -40,6 +41,9 @@ interface DuaDuniaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInventory(entry: InventoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInventoryAll(entries: List<InventoryEntity>)
+
     @Query("DELETE FROM inventory WHERE itemId = :itemId")
     suspend fun deleteInventoryItem(itemId: String)
 
@@ -49,8 +53,14 @@ interface DuaDuniaDao {
     @Query("SELECT * FROM game_logs ORDER BY timestamp DESC, id DESC LIMIT 120")
     fun observeLogs(): Flow<List<GameLogEntity>>
 
+    @Query("SELECT * FROM game_logs ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllLogs(): List<GameLogEntity>
+
     @Insert
     suspend fun insertLog(log: GameLogEntity)
+
+    @Insert
+    suspend fun insertLogs(logs: List<GameLogEntity>)
 
     @Query("DELETE FROM game_logs")
     suspend fun clearLogs()
@@ -58,9 +68,30 @@ interface DuaDuniaDao {
     @Query("SELECT * FROM battle_history ORDER BY timestamp DESC, id DESC LIMIT 10")
     fun observeRecentBattles(): Flow<List<BattleHistoryEntity>>
 
+    @Query("SELECT * FROM battle_history ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllBattles(): List<BattleHistoryEntity>
+
     @Insert
     suspend fun insertBattle(battle: BattleHistoryEntity)
 
+    @Insert
+    suspend fun insertBattles(battles: List<BattleHistoryEntity>)
+
     @Query("DELETE FROM battle_history")
     suspend fun clearBattles()
+
+    @Query("SELECT * FROM internal_backups ORDER BY createdAt DESC, id DESC")
+    fun observeBackups(): Flow<List<BackupEntity>>
+
+    @Query("SELECT * FROM internal_backups WHERE kind = :kind ORDER BY createdAt DESC, id DESC")
+    suspend fun getBackupsByKind(kind: String): List<BackupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBackup(backup: BackupEntity)
+
+    @Query("DELETE FROM internal_backups WHERE id = :id")
+    suspend fun deleteBackupById(id: Long)
+
+    @Query("DELETE FROM internal_backups WHERE kind = :kind")
+    suspend fun clearBackupsByKind(kind: String)
 }

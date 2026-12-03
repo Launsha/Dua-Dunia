@@ -20,6 +20,17 @@ import {
   SKILLS,
 } from './config';
 import {
+  appendRollingAutosave,
+  canonicalJsonString,
+  exportSaveToJson,
+  formatSaveFilename,
+  isBackupReminderDue,
+  payloadToGameSaveData,
+  runExportImportSelfTest,
+  sha256Hex,
+  validateAndParseImportJson,
+} from './saveExport';
+import {
   calculateWinChance,
   createInitialSaveData,
   createProceduralGearId,
@@ -993,5 +1004,140 @@ test('Career Rank, Charity, Home Luxury, Business Franchise 25M Cap, Debug Overr
   assert.equal(rebirthed.state.player.rebirthCount, 1);
   assert.ok((rebirthed.state.player.rebirthTitle ?? '').length > 0);
 });
+
+test('Quick Recovery: free rest unlimited by default, full stats rejected, Auto-Rest works in Auto Run', () => {
+  let state = createInitialSaveData(1000);
+  const maxHp = getPlayerMaxHp(state.player);
+  const maxEn = getPlayerMaxEnergy(state.player);
+
+  // When both HP and Energy are full, recovery returns ok=false
+  const alreadyFull = GameEngine.performRecovery(
+    { ...state, player: { ...state.player, hp: maxHp, energy: maxEn, mustRest: false } },
+    'REST',
+    2000
+  );
+  assert.equal(alreadyFull.ok, false);
+
+  // Field Rest can be used > 2 times when FREE_REST_DAILY_LIMIT is null (unlimited)
+  let lowState = {
+    ...state,
+    player: { ...state.player, hp: 5, energy: 5, mustRest: true, dailyFieldRestUsed: 0 },
+  };
+  for (let i = 0; i < 4; i++) {
+    const res = GameEngine.fieldRest(lowState, 3000 + i * 100);
+    assert.equal(res.ok, true);
+    assert.equal(res.state.player.mustRest, false);
+    lowState = {
+      ...res.state,
+      player: { ...res.state.player, hp: Math.max(1, res.state.player.hp - 15), energy: Math.max(0, res.state.player.energy - 25) },
+    };
+  }
+  assert.equal(lowState.player.dailyFieldRestUsed, 4);
+
+  // Auto-Rest in Auto Run keeps runs going cleanly when HP/energy start low
+  const toggled = GameEngine.setAutoRestConfig(state, true, 50);
+  assert.equal(toggled.ok, true);
+  assert.equal(toggled.state.player.autoRestEnabled, true);
+  assert.equal(toggled.state.player.autoRestThresholdPct, 50);
+
+  const lowForAutoRun = {
+    ...toggled.state,
+    player: { ...toggled.state.player, hp: 10, energy: 5, mustRest: true },
+  };
+  const autoRes = GameEngine.autoRunQuest(lowForAutoRun, 'quest_easy', 3, () => 0.4, 5000);
+  assert.equal(autoRes.ok, true);
+  assert.ok((autoRes.autoRunSummary?.restsUsed ?? 0) >= 1);
+  assert.equal(autoRes.autoRunSummary?.runs, 3);
+});
+
+test('Export/Import Save: filename format, SHA-256 integrity, v1 migration, rolling 3 autosaves, reminder & self-test', () => {
+  const ts = new Date(2026, 3, 5, 9, 7).getTime();
+  assert.equal(formatSaveFilename(ts), 'dua-dunia-save-20260405-0907.json');
+
+  const base = createInitialSaveData(1000);
+  const rich: GameSaveData = {
+    ...base,
+    player: {
+      ...base.player,
+      day: 10,
+      heroLevel: 250,
+      money: 9_876_543_210,
+      xp: 456_789_012,
+      autoRestEnabled: true,
+      autoRestThresholdPct: 35,
+      quickBarSlots: ['pot_healing', 'pot_stamina', 'pot_fury', 'food_onigiri'],
+      quickBarCollapsed: false,
+    },
+  };
+
+  // Export & verify valid SHA-256 import + preview
+  const exp = exportSaveToJson(rich, { muted: true, activeTab: 'FANTASY' }, ts);
+  assert.equal(exp.filename, 'dua-dunia-save-20260405-0907.json');
+  const parsed = validateAndParseImportJson(exp.json);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.preview.heroLevel, 250);
+    assert.equal(parsed.preview.tier, 5);
+    assert.equal(parsed.preview.day, 10);
+    assert.equal(parsed.preview.money, 9_876_543_210);
+    const restored = payloadToGameSaveData(parsed.preview.payload);
+    assert.equal(restored.player.money, 9_876_543_210);
+    assert.equal(restored.player.autoRestEnabled, true);
+    assert.equal(parsed.preview.payload.settings.muted, true);
+  }
+
+  // Tampered payload fails checksum
+  const tampered = exp.json.replace('9876543210', '9876543211');
+  assert.equal(validateAndParseImportJson(tampered).ok, false);
+
+  // Newer schema rejected
+  const futureEnv = { ...exp.envelope, schemaVersion: 999 };
+  const futureRes = validateAndParseImportJson(JSON.stringify(futureEnv));
+  assert.equal(futureRes.ok, false);
+
+  // Older schema (v1) migrated smoothly to v2
+  const v1Data = {
+    player: { day: 3, heroLevel: 5, money: 50000 },
+    inventory: [],
+    logs: [],
+    battleHistory: [],
+    lastBattleReport: null,
+  };
+  const v1Env = {
+    schemaVersion: 1,
+    appVersion: '5.0.0',
+    timestamp: ts,
+    checksum: sha256Hex(canonicalJsonString(v1Data)),
+    data: v1Data,
+  };
+  const v1Res = validateAndParseImportJson(JSON.stringify(v1Env));
+  assert.equal(v1Res.ok, true);
+  if (v1Res.ok) {
+    assert.equal(v1Res.preview.migratedFromOldSchema, true);
+    assert.equal(v1Res.preview.payload.player.autoRestThresholdPct, 35);
+    assert.equal(v1Res.preview.payload.player.lastExportDay, 0);
+  }
+
+  // Rolling autosave keeps max 3
+  let backups: ReturnType<typeof appendRollingAutosave> = [];
+  for (const d of [5, 10, 15, 20]) {
+    backups = appendRollingAutosave(backups, { ...rich, player: { ...rich.player, day: d } });
+  }
+  assert.equal(backups.length, 3);
+  assert.deepEqual(
+    backups.map((b) => b.day),
+    [20, 15, 10]
+  );
+
+  // Backup reminder after 7 days since export
+  assert.equal(isBackupReminderDue({ ...rich.player, day: 6, lastExportDay: 0 }), false);
+  assert.equal(isBackupReminderDue({ ...rich.player, day: 7, lastExportDay: 0 }), true);
+  assert.equal(isBackupReminderDue({ ...rich.player, day: 10, lastExportDay: 10 }), false);
+
+  // Round-trip self-test
+  const report = runExportImportSelfTest(rich, { muted: false, activeTab: 'REAL' });
+  assert.equal(report.ok, true, report.details.join('\n'));
+});
+
 
 

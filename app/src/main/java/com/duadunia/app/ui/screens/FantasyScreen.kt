@@ -19,9 +19,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightsStay
@@ -36,7 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +73,7 @@ import com.duadunia.app.engine.getActiveCompanion
 import com.duadunia.app.engine.getEquippedSetBonuses
 import com.duadunia.app.engine.getHomeState
 import com.duadunia.app.engine.getOwnedBusinesses
+import com.duadunia.app.engine.getPlayerMaxEnergy
 import com.duadunia.app.engine.getPlayerQuestExtraWinBonusPct
 import com.duadunia.app.engine.getQuestAccessStatus
 import com.duadunia.app.engine.getSkillMilestoneBonuses
@@ -136,10 +141,13 @@ fun FantasyScreen(
     onUseHealer: () -> Unit,
     onUseTrainer: (String) -> Unit,
     onBuyMerchantItem: (String) -> Unit,
-    onPerformRebirth: () -> Unit
+    onPerformRebirth: () -> Unit,
+    onSetAutoRest: (Boolean, Int) -> Unit = { _, _ -> },
+    onOpenQuickRecovery: () -> Unit = {}
 ) {
     val player = uiState.player
     val maxHp = engine.getPlayerMaxHp(player, uiState.itemsById)
+    val maxEnergy = engine.getPlayerMaxEnergy(player)
     val xpNeeded = engine.getXpToNextLevel(player.heroLevel)
     val heroPower = engine.getHeroPower(player, uiState.itemsById)
     val accLuckPct = engine.getAccessoryLuckBonus(player, uiState.itemsById)
@@ -162,7 +170,8 @@ fun FantasyScreen(
     } else {
         ((player.heroLevel - 1) % ScaleConfig.LEVELS_PER_TIER) + 1
     }
-    val fieldRestsLeft = max(0, ScaleConfig.DAILY_FIELD_REST_LIMIT - player.dailyFieldRestUsed)
+    val freeRestLimit = ScaleConfig.FREE_REST_DAILY_LIMIT
+    val fieldRestsLeft: Int? = freeRestLimit?.let { max(0, it - player.dailyFieldRestUsed) }
 
     val equippedWeapon = player.weaponId?.let { engine.resolveItemById(it, uiState.itemsById) }
     val equippedArmor = player.armorId?.let { engine.resolveItemById(it, uiState.itemsById) }
@@ -485,7 +494,8 @@ fun FantasyScreen(
 
                     PressScaleButton(
                         onClick = onFieldRest,
-                        enabled = fieldRestsLeft > 0 && (player.hp < maxHp || player.mustRest),
+                        enabled = (fieldRestsLeft == null || fieldRestsLeft > 0) &&
+                            (player.hp < maxHp || player.energy < maxEnergy || player.mustRest),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = DuaDuniaColors.SurfaceVariant,
                             contentColor = DuaDuniaColors.TextPrimary,
@@ -494,7 +504,13 @@ fun FantasyScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Istirahat Lapangan ($fieldRestsLeft/${ScaleConfig.DAILY_FIELD_REST_LIMIT} tersisa hari ini)")
+                        Text(
+                            if (fieldRestsLeft == null || freeRestLimit == null) {
+                                "Istirahat Lapangan (Gratis)"
+                            } else {
+                                "Istirahat Lapangan ($fieldRestsLeft/$freeRestLimit tersisa hari ini)"
+                            }
+                        )
                     }
                 }
             }
@@ -561,6 +577,15 @@ fun FantasyScreen(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PressScaleButton(
+                                onClick = onOpenQuickRecovery,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF4ADE80),
+                                    contentColor = DuaDuniaColors.Background
+                                )
+                            ) {
+                                Text("Pemulihan Cepat")
+                            }
                             if (healCount > 0) {
                                 PressScaleButton(
                                     onClick = onQuickHeal,
@@ -635,22 +660,52 @@ fun FantasyScreen(
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             text = "Laporan: ${report.questName}",
                                             style = MaterialTheme.typography.titleMedium,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Text(
-                                            text = when {
-                                                report.won -> "MENANG"
-                                                report.shieldTriggered -> "PERISAI"
-                                                else -> "KALAH"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (report.won || report.shieldTriggered) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Error
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            TextButton(
+                                                onClick = onOpenQuickRecovery,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Favorite,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF4ADE80),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Default.Bolt,
+                                                    contentDescription = null,
+                                                    tint = DuaDuniaColors.RealWorldAccent,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Pulihkan",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF4ADE80)
+                                                )
+                                            }
+                                            Text(
+                                                text = when {
+                                                    report.won -> "MENANG"
+                                                    report.shieldTriggered -> "PERISAI"
+                                                    else -> "KALAH"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (report.won || report.shieldTriggered) DuaDuniaColors.FantasyAccent else DuaDuniaColors.Error
+                                            )
+                                        }
                                     }
                                     if (report.flavorText.isNotBlank()) {
                                         Text(text = report.flavorText, style = MaterialTheme.typography.bodyMedium)
@@ -989,6 +1044,64 @@ fun FantasyScreen(
                             }
                         }
 
+                        Surface(
+                            color = DuaDuniaColors.Surface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Auto-istirahat saat Misi Otomatis",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            text = if (player.autoRestEnabled) {
+                                                "Istirahat gratis otomatis saat HP/Energi < ${player.autoRestThresholdPct}%"
+                                            } else {
+                                                "Nonaktif secara bawaan"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DuaDuniaColors.TextSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = player.autoRestEnabled,
+                                        onCheckedChange = { checked ->
+                                            onSetAutoRest(checked, player.autoRestThresholdPct)
+                                        }
+                                    )
+                                }
+                                if (player.autoRestEnabled) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(25, 35, 50).forEach { pct ->
+                                            val active = player.autoRestThresholdPct == pct
+                                            OutlinedButton(
+                                                onClick = { onSetAutoRest(true, pct) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = if (active) DuaDuniaColors.FantasyAccent.copy(alpha = 0.2f) else Color.Transparent,
+                                                    contentColor = if (active) DuaDuniaColors.FantasyAccent else DuaDuniaColors.TextSecondary
+                                                ),
+                                                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                            ) {
+                                                Text("Batas <$pct%", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
                                 val active = tierFilter == null
@@ -1140,7 +1253,7 @@ fun FantasyScreen(
                                 if (quest.difficulty != QuestDifficulty.BOSS && levelUnlocked) {
                                     PressScaleButton(
                                         onClick = { onAutoRunQuest(quest.id, 5) },
-                                        enabled = enabled,
+                                        enabled = enabled || player.autoRestEnabled,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = DuaDuniaColors.SurfaceVariant,
                                             contentColor = DuaDuniaColors.RealWorldAccent,

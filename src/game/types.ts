@@ -316,6 +316,9 @@ export interface PlayerState {
   dailyFieldRestUsed: number;
   quickBarSlots: Array<string | null>;
   quickBarCollapsed: boolean;
+  lastExportDay: number;
+  autoRestEnabled: boolean;
+  autoRestThresholdPct: number;
 }
 
 export interface Item {
@@ -569,6 +572,72 @@ export interface AutoRunSummary {
   losses: number;
   totalXp: number;
   shieldUsed: number;
+  restsUsed?: number;
+}
+
+export interface AutoRunOptions {
+  autoRestEnabled?: boolean;
+  autoRestThresholdPct?: number;
+  minEnergyStop?: number;
+}
+
+export interface GameSettingsSnapshot {
+  muted: boolean;
+  activeTab: GameTab;
+  autoRestEnabled: boolean;
+  autoRestThresholdPct: number;
+  quickBarSlots: Array<string | null>;
+  quickBarCollapsed: boolean;
+}
+
+export interface SaveDataPayload {
+  player: PlayerState;
+  inventory: InventoryEntry[];
+  logs: GameLog[];
+  battleHistory: BattleReport[];
+  lastBattleReport: BattleReport | null;
+  settings: GameSettingsSnapshot;
+}
+
+export interface SaveExportEnvelope {
+  schemaVersion: number;
+  appVersion: string;
+  timestamp: number;
+  checksum: string;
+  data: SaveDataPayload;
+}
+
+export interface SaveImportPreview {
+  schemaVersion: number;
+  appVersion: string;
+  timestamp: number;
+  heroLevel: number;
+  tier: number;
+  tierName: string;
+  day: number;
+  money: number;
+  envelope: SaveExportEnvelope;
+  payload: SaveDataPayload;
+  migratedFromOldSchema: boolean;
+}
+
+export interface InternalBackupRecord {
+  id: string;
+  kind: 'AUTOSAVE' | 'PRE_IMPORT';
+  day: number;
+  heroLevel: number;
+  tier: number;
+  money: number;
+  createdAt: number;
+  payloadJson: string;
+}
+
+export interface SelfTestReport {
+  ok: boolean;
+  passedChecks: number;
+  totalChecks: number;
+  summary: string;
+  details: string[];
 }
 
 export interface ActionResult {

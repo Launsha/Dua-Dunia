@@ -1,7 +1,12 @@
 package com.duadunia.app.data.repository
 
 import androidx.room.withTransaction
+import com.duadunia.app.config.ScaleConfig
+import com.duadunia.app.data.backup.SaveBackupManager
+import com.duadunia.app.data.backup.SaveDataPayload
+import com.duadunia.app.data.backup.SaveSettingsSnapshot
 import com.duadunia.app.data.local.DuaDuniaDatabase
+import com.duadunia.app.data.model.BackupEntity
 import com.duadunia.app.data.model.BattleHistoryEntity
 import com.duadunia.app.data.model.GameLogEntity
 import com.duadunia.app.data.model.InventoryEntity
@@ -19,11 +24,14 @@ class GameRepository(private val db: DuaDuniaDatabase) {
     val inventoryFlow: Flow<List<InventoryEntity>> = dao.observeInventory()
     val logsFlow: Flow<List<GameLogEntity>> = dao.observeLogs()
     val battleHistoryFlow: Flow<List<BattleHistoryEntity>> = dao.observeRecentBattles()
+    val backupsFlow: Flow<List<BackupEntity>> = dao.observeBackups()
 
-    suspend fun ensureInitialized() {
+    suspend fun ensureInitialized(): Boolean {
+        var hadExisting = true
         db.withTransaction {
             dao.upsertItems(SeedItems.all)
             if (dao.getPlayer() == null) {
+                hadExisting = false
                 dao.upsertPlayer(PlayerEntity())
                 dao.upsertInventory(InventoryEntity("pot_healing", 1))
                 dao.insertLog(
@@ -35,6 +43,7 @@ class GameRepository(private val db: DuaDuniaDatabase) {
                 )
             }
         }
+        return hadExisting
     }
 
     suspend fun applyMutation(mutation: EngineMutation, previousInventoryKeys: Set<String>) {
@@ -74,6 +83,96 @@ class GameRepository(private val db: DuaDuniaDatabase) {
                 mutation.battleRecord?.let { record ->
                     dao.insertBattle(record)
                 }
+            }
+        }
+    }
+
+    suspend fun saveRollingAutosave(settings: SaveSettingsSnapshot) {
+        db.withTransaction {
+            val player = dao.getPlayer() ?: return@withTransaction
+            val payload = SaveBackupManager.buildPayload(
+                player = player,
+                inventory = dao.getInventory(),
+                logs = dao.getAllLogs(),
+                battleHistory = dao.getAllBattles(),
+                settings = settings
+            )
+            val existingSameDay = dao.getBackupsByKind("AUTOSAVE").filter { it.day == player.day }
+            existingSameDay.forEach { dao.deleteBackupById(it.id) }
+            dao.insertBackup(SaveBackupManager.toBackupEntity("AUTOSAVE", payload))
+
+            val allAutosaves = dao.getBackupsByKind("AUTOSAVE")
+            if (allAutosaves.size > ScaleConfig.MAX_ROLLING_AUTOSAVES) {
+                allAutosaves.drop(ScaleConfig.MAX_ROLLING_AUTOSAVES).forEach { stale ->
+                    dao.deleteBackupById(stale.id)
+                }
+            }
+        }
+    }
+
+    suspend fun buildExportJsonAndMarkExported(settings: SaveSettingsSnapshot): Pair<String, String>? {
+        var result: Pair<String, String>? = null
+        db.withTransaction {
+            val player = dao.getPlayer() ?: return@withTransaction
+            val markedPlayer = player.copy(lastExportDay = player.day)
+            dao.upsertPlayer(markedPlayer)
+            val payload = SaveBackupManager.buildPayload(
+                player = markedPlayer,
+                inventory = dao.getInventory(),
+                logs = dao.getAllLogs(),
+                battleHistory = dao.getAllBattles(),
+                settings = settings
+            )
+            result = SaveBackupManager.exportToJson(payload)
+        }
+        return result
+    }
+
+    suspend fun getFullSnapshotForSelfTest(settings: SaveSettingsSnapshot): SaveDataPayload? {
+        val player = dao.getPlayer() ?: return null
+        return SaveBackupManager.buildPayload(
+            player = player,
+            inventory = dao.getInventory(),
+            logs = dao.getAllLogs(),
+            battleHistory = dao.getAllBattles(),
+            settings = settings
+        )
+    }
+
+    suspend fun restoreFromPayload(
+        payload: SaveDataPayload,
+        backupBeforeOverwrite: Boolean,
+        currentSettings: SaveSettingsSnapshot
+    ) {
+        db.withTransaction {
+            if (backupBeforeOverwrite) {
+                val curPlayer = dao.getPlayer()
+                if (curPlayer != null) {
+                    val prePayload = SaveBackupManager.buildPayload(
+                        player = curPlayer,
+                        inventory = dao.getInventory(),
+                        logs = dao.getAllLogs(),
+                        battleHistory = dao.getAllBattles(),
+                        settings = currentSettings
+                    )
+                    dao.clearBackupsByKind("PRE_IMPORT")
+                    dao.insertBackup(SaveBackupManager.toBackupEntity("PRE_IMPORT", prePayload))
+                }
+            }
+
+            dao.upsertItems(SeedItems.all)
+            dao.upsertPlayer(payload.player)
+            dao.clearInventory()
+            if (payload.inventory.isNotEmpty()) {
+                dao.insertInventoryAll(payload.inventory)
+            }
+            dao.clearLogs()
+            if (payload.logs.isNotEmpty()) {
+                dao.insertLogs(payload.logs)
+            }
+            dao.clearBattles()
+            if (payload.battleHistory.isNotEmpty()) {
+                dao.insertBattles(payload.battleHistory)
             }
         }
     }

@@ -8,6 +8,7 @@ import {
   Flame,
   Moon,
   RotateCcw,
+  Settings,
   Shield,
   Sparkles,
   Sun,
@@ -31,7 +32,9 @@ interface TopStatusBarProps {
   player: PlayerState;
   activeTab: GameTab;
   muted: boolean;
+  backupDue?: boolean;
   onToggleMute: () => void;
+  onOpenSettings: () => void;
   onRequestNewGame: () => void;
 }
 
@@ -39,7 +42,9 @@ export function TopStatusBar({
   player,
   activeTab,
   muted,
+  backupDue = false,
   onToggleMute,
+  onOpenSettings,
   onRequestNewGame,
 }: TopStatusBarProps) {
   const { day, energy, money } = player;
@@ -234,6 +239,25 @@ export function TopStatusBar({
             className="press-scale w-9 h-9 min-[400px]:w-11 min-[400px]:h-11 rounded-lg bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] flex items-center justify-center text-[#b8b3a8] hover:text-[#f3f1ec] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b]"
           >
             {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSettings();
+            }}
+            aria-label="Pengaturan & Ekspor Simpanan"
+            title="Pengaturan & Cadangan"
+            className="relative press-scale w-9 h-9 min-[400px]:w-11 min-[400px]:h-11 rounded-lg bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] flex items-center justify-center text-[#b8b3a8] hover:text-[#f59e0b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b]"
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            {backupDue && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#f59e0b]"
+              />
+            )}
           </button>
 
           <button

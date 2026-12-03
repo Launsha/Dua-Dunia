@@ -128,7 +128,8 @@ data class AutoRunSummary(
     val wins: Int,
     val losses: Int,
     val totalXp: Long,
-    val shieldUsed: Int
+    val shieldUsed: Int,
+    val restsUsed: Int = 0
 )
 
 data class EngineMutation(
@@ -1126,7 +1127,8 @@ class GameEngine(internal val random: Random = Random.Default) {
         player: PlayerEntity,
         inventory: Map<String, Int>,
         itemsById: Map<String, ItemEntity>,
-        actionId: String
+        actionId: String,
+        logWorld: String = "REAL"
     ): EngineMutation {
         val action = GameCatalog.recoveryActions.find { it.id == actionId }
             ?: return EngineMutation(false, "Aksi pemulihan tidak ditemukan.", player, inventory, emptyList())
@@ -1135,6 +1137,17 @@ class GameEngine(internal val random: Random = Random.Default) {
             return EngineMutation(
                 false,
                 "Butuh Pahlawan Level ${action.minLevel} untuk ${action.name}.",
+                player,
+                inventory,
+                emptyList()
+            )
+        }
+        val isFree = action.moneyCost <= 0L
+        val freeLimit = ScaleConfig.FREE_REST_DAILY_LIMIT
+        if (isFree && freeLimit != null && player.dailyFieldRestUsed >= freeLimit) {
+            return EngineMutation(
+                false,
+                "Batas istirahat gratis (${freeLimit}x/hari) sudah habis.",
                 player,
                 inventory,
                 emptyList()
@@ -1158,6 +1171,20 @@ class GameEngine(internal val random: Random = Random.Default) {
 
         val maxHp = getPlayerMaxHp(player, itemsById)
         val maxEnergy = getPlayerMaxEnergy(player)
+        val needsHp = player.hp < maxHp || player.mustRest
+        val needsEnergy = player.energy < maxEnergy
+        val canHelp = (needsHp && (action.hpRestore + extraHp > 0 || isRest)) ||
+            (needsEnergy && action.energyRestore + extraEnergy > 0)
+        if (!canHelp) {
+            return EngineMutation(
+                false,
+                "HP dan Energi sudah penuh.",
+                player,
+                inventory,
+                emptyList()
+            )
+        }
+
         val nextEnergy = min(maxEnergy, player.energy + action.energyRestore + extraEnergy)
         val nextHp = min(maxHp, player.hp + action.hpRestore + extraHp)
         val energyGain = nextEnergy - player.energy
@@ -1168,13 +1195,14 @@ class GameEngine(internal val random: Random = Random.Default) {
             money = player.money - action.moneyCost,
             energy = nextEnergy,
             hp = nextHp,
-            mustRest = clearedRest
+            mustRest = clearedRest,
+            dailyFieldRestUsed = if (isFree) player.dailyFieldRestUsed + 1 else player.dailyFieldRestUsed
         )
 
         val msg = if (action.moneyCost > 0L) {
             "${action.name}: +$energyGain Energi, +$hpGain HP (-${formatRupiah(action.moneyCost)})."
         } else {
-            "${action.name}: +$energyGain Energi, +$hpGain HP. Pahlawan siap bertualang lagi!"
+            "${action.name}: +$energyGain Energi, +$hpGain HP."
         }
         val streakRes = applyDailyActionStreak(baseNext)
         val goalRes = evaluateGoalsAndEnding(streakRes.player, inventory, itemsById)
@@ -1184,7 +1212,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             message = msg,
             player = goalRes.player,
             updatedInventory = goalRes.inventory,
-            logs = listOf("REAL" to msg) + streakRes.logs + goalRes.logs,
+            logs = listOf(logWorld to msg) + streakRes.logs + goalRes.logs,
             unlockToasts = streakRes.unlockToasts,
             completedGoalTitles = goalRes.completedTitles,
             endingTriggered = goalRes.endingTriggered
@@ -3126,9 +3154,12 @@ class GameEngine(internal val random: Random = Random.Default) {
         inventory: Map<String, Int>,
         itemsById: Map<String, ItemEntity>,
         questId: String,
-        maxRuns: Int = 10
+        maxRuns: Int = 10,
+        autoRestEnabled: Boolean = player.autoRestEnabled,
+        autoRestThresholdPct: Int = player.autoRestThresholdPct
     ): EngineMutation {
         val safeRuns = maxRuns.coerceIn(1, 25)
+        val thresholdPct = autoRestThresholdPct.coerceIn(10, 90)
         var currentPlayer = player
         var currentInv = inventory
         var runs = 0
@@ -3136,6 +3167,7 @@ class GameEngine(internal val random: Random = Random.Default) {
         var losses = 0
         var totalXp = 0L
         var shieldUsed = 0
+        var restsUsed = 0
         var lastReport: BattleReport? = null
         val allRecords = mutableListOf<BattleHistoryEntity>()
         val allLogs = mutableListOf<Pair<String, String>>()
@@ -3145,6 +3177,22 @@ class GameEngine(internal val random: Random = Random.Default) {
         var stopReason = ""
 
         for (i in 0 until safeRuns) {
+            if (autoRestEnabled) {
+                val curMaxHp = getPlayerMaxHp(currentPlayer, itemsById).coerceAtLeast(1)
+                val curMaxEn = getPlayerMaxEnergy(currentPlayer).coerceAtLeast(1)
+                val hpPct = (currentPlayer.hp * 100) / curMaxHp
+                val enPct = (currentPlayer.energy * 100) / curMaxEn
+                if (currentPlayer.mustRest || hpPct < thresholdPct || enPct < thresholdPct) {
+                    val restRes = performRecovery(currentPlayer, currentInv, itemsById, "REST", logWorld = "FANTASY")
+                    if (restRes.ok) {
+                        currentPlayer = restRes.player
+                        currentInv = restRes.updatedInventory
+                        allLogs.addAll(restRes.logs)
+                        restsUsed += 1
+                    }
+                }
+            }
+
             val res = runQuest(currentPlayer, currentInv, itemsById, questId)
             if (!res.ok) {
                 stopReason = res.message
@@ -3166,7 +3214,10 @@ class GameEngine(internal val random: Random = Random.Default) {
             allToasts.addAll(res.unlockToasts)
             allGoalTitles.addAll(res.completedGoalTitles)
             if (res.endingTriggered) endingTriggered = true
-            if (endingTriggered || currentPlayer.pendingEventId != null || currentPlayer.mustRest) {
+            if (endingTriggered || currentPlayer.pendingEventId != null) {
+                break
+            }
+            if (currentPlayer.mustRest && !autoRestEnabled) {
                 break
             }
         }
@@ -3181,7 +3232,8 @@ class GameEngine(internal val random: Random = Random.Default) {
             )
         }
 
-        val summaryMsg = "Misi Otomatis (${runs}x): $wins menang, $losses kalah, +${formatCompactNumber(totalXp)} XP total."
+        val restNote = if (restsUsed > 0) ", ${restsUsed}x istirahat otomatis" else ""
+        val summaryMsg = "Misi Otomatis (${runs}x): $wins menang, $losses kalah, +${formatCompactNumber(totalXp)} XP total$restNote."
         return EngineMutation(
             ok = true,
             message = summaryMsg,
@@ -3190,7 +3242,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             logs = allLogs,
             battleReport = lastReport,
             battleRecords = allRecords,
-            autoRunSummary = AutoRunSummary(runs, wins, losses, totalXp, shieldUsed),
+            autoRunSummary = AutoRunSummary(runs, wins, losses, totalXp, shieldUsed, restsUsed),
             unlockToasts = allToasts.toList(),
             completedGoalTitles = allGoalTitles.toList(),
             endingTriggered = endingTriggered
@@ -3202,31 +3254,30 @@ class GameEngine(internal val random: Random = Random.Default) {
         inventory: Map<String, Int>,
         itemsById: Map<String, ItemEntity>
     ): EngineMutation {
-        val used = player.dailyFieldRestUsed
-        if (used >= ScaleConfig.DAILY_FIELD_REST_LIMIT) {
-            return EngineMutation(
-                false,
-                "Batas Istirahat Lapangan (${ScaleConfig.DAILY_FIELD_REST_LIMIT}x/hari) sudah habis.",
-                player,
-                inventory,
-                emptyList()
-            )
-        }
-        val maxHp = getPlayerMaxHp(player, itemsById)
-        val maxEnergy = getPlayerMaxEnergy(player)
-        val hpGain = max(15, (maxHp * 0.30).roundToInt())
-        val energyGain = 25
-        val nextHp = min(maxHp, player.hp + hpGain)
-        val nextEnergy = min(maxEnergy, player.energy + energyGain)
-        val nextPlayer = player.copy(
-            hp = nextHp,
-            energy = nextEnergy,
-            mustRest = if (nextHp >= GameConfig.MIN_HP_TO_QUEST) false else player.mustRest,
-            dailyFieldRestUsed = used + 1
-        )
-        val msg = "Istirahat Lapangan (${used + 1}/${ScaleConfig.DAILY_FIELD_REST_LIMIT}): +${nextHp - player.hp} HP & +${nextEnergy - player.energy} Energi!"
-        return EngineMutation(true, msg, nextPlayer, inventory, listOf("FANTASY" to msg))
+        return performRecovery(player, inventory, itemsById, "REST", logWorld = "FANTASY")
     }
+
+    fun setAutoRestConfig(
+        player: PlayerEntity,
+        inventory: Map<String, Int>,
+        enabled: Boolean,
+        thresholdPct: Int = ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT
+    ): EngineMutation {
+        val clamped = thresholdPct.coerceIn(10, 90)
+        val nextPlayer = player.copy(
+            autoRestEnabled = enabled,
+            autoRestThresholdPct = clamped
+        )
+        val msg = if (enabled) {
+            "Auto-istirahat diaktifkan (bila HP/Energi < $clamped%)."
+        } else {
+            "Auto-istirahat dimatikan."
+        }
+        return EngineMutation(true, msg, nextPlayer, inventory, emptyList())
+    }
+
+    fun markExportCompleted(player: PlayerEntity): PlayerEntity =
+        player.copy(lastExportDay = player.day)
 
     fun bulkSellCommons(
         player: PlayerEntity,
