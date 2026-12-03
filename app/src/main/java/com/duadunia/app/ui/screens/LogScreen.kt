@@ -70,6 +70,9 @@ fun LogScreen(
     var activeSection by remember { mutableStateOf(LogSectionTab.LOG) }
     val invMap = remember(uiState.inventory) { uiState.inventory.associate { it.itemId to it.quantity } }
     val activeGoal = GameCatalog.goals.getOrNull(uiState.player.activeGoalIndex)
+    val dailyIncome = remember(uiState.player.lastDailyIncomeJson) {
+        engine.getLastDailyIncomeSummary(uiState.player)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -290,9 +293,6 @@ fun LogScreen(
                 }
             }
         } else {
-            val dailyIncome = remember(uiState.player.lastDailyIncomeJson) {
-                engine.getLastDailyIncomeSummary(uiState.player)
-            }
             if (dailyIncome != null) {
                 item {
                     Surface(

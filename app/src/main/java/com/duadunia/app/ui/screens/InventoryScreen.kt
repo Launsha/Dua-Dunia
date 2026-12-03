@@ -45,6 +45,7 @@ import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.getEquippedSetBonuses
 import com.duadunia.app.engine.getInventoryCapacity
 import com.duadunia.app.engine.getStringBoolMap
+import com.duadunia.app.engine.resolveItemById
 import com.duadunia.app.ui.components.EmptyStateCard
 import com.duadunia.app.ui.components.PressScaleButton
 import com.duadunia.app.ui.theme.DuaDuniaColors

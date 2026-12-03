@@ -36,6 +36,7 @@ import {
   getDailyMarketDeals,
   getEffectiveLootSellValue,
   getEffectiveMarketDealPrice,
+  getEnergyCrystalPrice,
   getEquippedArmor,
   getEquippedWeapon,
   getGearUpgradePowerPerTier,
@@ -506,10 +507,14 @@ export function RealWorldView({
                 const meetsLevel = player.heroLevel >= reqLv;
                 const herbDiscount =
                   item.type === 'potion' || item.type === 'scroll' ? bizPerks.potionScrollDiscountPct : 0;
-                const displayPrice =
-                  herbDiscount > 0
-                    ? Math.max(1_000, Math.round((item.price * (100 - herbDiscount)) / 100 / 500) * 500)
+                const crystalPrice =
+                  item.effectType === 'ENERGY_CRYSTAL' && item.crystalTier != null
+                    ? getEnergyCrystalPrice(item.crystalTier, player.totalEnergyCrystalsUsed ?? 0)
                     : item.price;
+                const displayPrice =
+                  herbDiscount > 0 && item.effectType !== 'ENERGY_CRYSTAL'
+                    ? Math.max(1_000, Math.round((crystalPrice * (100 - herbDiscount)) / 100 / 500) * 500)
+                    : crystalPrice;
                 const canBuy = meetsLevel && player.money >= displayPrice;
                 const owned = ownedCount(item.id);
                 const statLabel = formatItemEffect(item);

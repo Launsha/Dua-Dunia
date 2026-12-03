@@ -71,7 +71,6 @@ import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
 import com.duadunia.app.engine.PriceTrend
 import com.duadunia.app.engine.getEffectiveBankInterestCap
-import com.duadunia.app.engine.getEnergyCrystalsUsedMap
 import com.duadunia.app.engine.getFriendLastChatDayMap
 import com.duadunia.app.engine.getFriendsMap
 import com.duadunia.app.engine.getOwnedBusinessPerks
@@ -149,9 +148,6 @@ fun RealWorldScreen(
         }
     }
 
-    val crystalsUsedMap = remember(uiState.player.energyCrystalsUsedJson) {
-        engine.getEnergyCrystalsUsedMap(uiState.player)
-    }
     val careerMeta = remember(uiState.player.careerRank) {
         getCareerRankMeta(uiState.player.careerRank)
     }
@@ -795,8 +791,9 @@ fun RealWorldScreen(
                 }
 
                 items(shopItems, key = { it.id }) { item ->
-                    val baseItemPrice = if (item.effectType == "ENERGY_CRYSTAL") {
-                        getEnergyCrystalPrice(item.crystalTier, crystalsUsedMap[item.crystalTier] ?: 0)
+                    val crystalTier = item.crystalTier
+                    val baseItemPrice = if (item.effectType == "ENERGY_CRYSTAL" && crystalTier != null) {
+                        getEnergyCrystalPrice(crystalTier, uiState.player.totalEnergyCrystalsUsed)
                     } else {
                         item.price
                     }
