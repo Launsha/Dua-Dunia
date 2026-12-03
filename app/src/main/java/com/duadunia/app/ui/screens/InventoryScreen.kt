@@ -219,11 +219,11 @@ fun InventoryScreen(
                             )
                             setSummary.activeSets.forEach { entry ->
                                 val bonusDesc = buildList {
-                                    if (entry.count >= 2) add("2pc: ${entry.set.twoPieceLabel}")
-                                    if (entry.count >= 3) add("3pc: ${entry.set.threePieceLabel}")
+                                    if (entry.equippedCount >= 2) add("2pc: ${entry.set.twoPieceLabel}")
+                                    if (entry.equippedCount >= 3) add("3pc: ${entry.set.threePieceLabel}")
                                 }.joinToString(" • ")
                                 Text(
-                                    text = "${entry.set.name} (${entry.count}/3) — $bonusDesc",
+                                    text = "${entry.set.name} (${entry.equippedCount}/3) — $bonusDesc",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFF4ADE80)
                                 )
