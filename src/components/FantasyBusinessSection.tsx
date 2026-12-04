@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Briefcase, Building2, Check, Coins, Crown, Pencil, TrendingUp, UserCheck } from 'lucide-react';
 import { BUSINESS_CATALOG, GameConfig } from '../game/config';
 import {
-  formatRupiah,
+  formatCompactRupiah,
   getBusinessDailyFinance,
   getBusinessFranchiseCost,
   getBusinessUpgradeCost,
@@ -44,12 +44,12 @@ export function FantasyBusinessSection({
       {/* Header Summary */}
       <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0 flex-1">
             <p className="text-[11px] font-semibold text-[#f59e0b] tracking-wide">
-              Ekonomi Desa Fantasi · Maksimal {GameConfig.MAX_BUSINESSES} Usaha · Batas {formatRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari
+              Ekonomi Desa Fantasi · Maksimal {GameConfig.MAX_BUSINESSES} Usaha · Batas {formatCompactRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari
             </p>
             <h2 className="font-['Fraunces',Georgia,serif] text-xl font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-[#f59e0b]" aria-hidden="true" />
+              <Building2 className="w-5 h-5 text-[#f59e0b] shrink-0" aria-hidden="true" />
               <span>Usaha &amp; Pendapatan Pasif</span>
             </h2>
             <p className="text-sm text-[#a8a49c]">
@@ -57,10 +57,10 @@ export function FantasyBusinessSection({
             </p>
           </div>
 
-          <div className="rounded-xl bg-[#0f0f14] border border-white/[0.06] px-4 py-2.5 text-right shrink-0">
+          <div className="rounded-xl bg-[#0f0f14] border border-white/[0.06] px-4 py-2.5 sm:text-right shrink-0">
             <div className="text-[11px] text-[#8e8a82]">Estimasi Bersih/Hari</div>
             <div className="text-base font-mono font-semibold text-[#f59e0b] tabular-nums">
-              +{formatRupiah(totalNetDaily)}
+              +{formatCompactRupiah(totalNetDaily)}
             </div>
             <div className="text-[11px] font-mono text-[#a8a49c]">
               {owned.length}/{GameConfig.MAX_BUSINESSES} Usaha Aktif
@@ -70,23 +70,23 @@ export function FantasyBusinessSection({
 
         {/* Franchise Expansion Card */}
         {owned.length > 0 && (
-          <div className="rounded-xl bg-[#0f0f14] border border-[#8b5cf6]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
+          <div className="rounded-2xl bg-[#0f0f14] border border-[#8b5cf6]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#a78bfa] flex items-center gap-1.5">
-                <Crown className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
+                <Crown className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" aria-hidden="true" />
                 <span>Jaringan Waralaba Desa: Lv {franchiseLv}/10 (+{franchiseLv * 35}% Omzet)</span>
               </div>
               <p className="text-xs text-[#a8a49c]">
-                Perluas cabang usaha untuk mendongkrak laba harian hingga batas maksimal {formatRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari.
+                Perluas cabang usaha untuk mendongkrak laba harian hingga batas maksimal {formatCompactRupiah(ScaleConfig.DAILY_PASSIVE_INCOME_CAP)}/hari.
               </p>
             </div>
             <button
               type="button"
               disabled={!canUpgradeFranchise}
               onClick={onUpgradeBusinessFranchise}
-              className="press-scale min-h-[42px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-xs font-semibold shrink-0 whitespace-nowrap"
+              className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-xs font-semibold shrink-0 whitespace-nowrap"
             >
-              {franchiseLv >= 10 ? 'Waralaba Maksimal' : `Ekspansi (${formatRupiah(franchiseCost)})`}
+              {franchiseLv >= 10 ? 'Waralaba Maksimal' : `Ekspansi (${formatCompactRupiah(franchiseCost)})`}
             </button>
           </div>
         )}
@@ -113,11 +113,11 @@ export function FantasyBusinessSection({
               }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+                    <h3 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2 min-w-0">
                       <Briefcase className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
-                      <span>{ownedBiz ? ownedBiz.customName : def.name}</span>
+                      <span className="truncate">{ownedBiz ? ownedBiz.customName : def.name}</span>
                     </h3>
                     {ownedBiz && (
                       <span className="text-xs font-mono font-semibold text-[#f59e0b]">
@@ -142,7 +142,7 @@ export function FantasyBusinessSection({
                       setNameDraft(ownedBiz.customName);
                       setEditingBizId(isEditing ? null : def.id);
                     }}
-                    className="press-scale min-h-[38px] px-3 py-1.5 rounded-lg bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#cbc6bc] flex items-center gap-1.5 self-start shrink-0"
+                    className="press-scale min-h-[48px] px-3.5 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.08] text-xs font-semibold text-[#cbc6bc] flex items-center gap-1.5 self-start shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{isEditing ? 'Tutup' : 'Nama & Spesialisasi'}</span>
@@ -152,13 +152,13 @@ export function FantasyBusinessSection({
 
               {!ownedBiz ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
-                  <div className="text-xs font-mono text-[#cbc6bc] tabular-nums space-y-0.5">
+                  <div className="text-xs font-mono text-[#cbc6bc] tabular-nums space-y-0.5 min-w-0 flex-1">
                     <div>
-                      Modal: <strong className="text-[#f3f1ec]">{formatRupiah(def.buildCost)}</strong> · Laba bersih awal:{' '}
-                      <strong className="text-[#4ade80]">+{formatRupiah(baseNet)}/hari</strong>
+                      Modal: <strong className="text-[#f3f1ec]">{formatCompactRupiah(def.buildCost)}</strong> · Laba bersih awal:{' '}
+                      <strong className="text-[#4ade80]">+{formatCompactRupiah(baseNet)}/hari</strong>
                     </div>
                     <div className="text-[#9e9a91]">
-                      Kotor {formatRupiah(def.baseDailyIncome)} − Operasional {formatRupiah(def.baseDailyUpkeep)} · Balik modal ±{paybackDays} hari
+                      Kotor {formatCompactRupiah(def.baseDailyIncome)} − Operasional {formatCompactRupiah(def.baseDailyUpkeep)} · Balik modal ±{paybackDays} hari
                     </div>
                   </div>
 
@@ -166,35 +166,35 @@ export function FantasyBusinessSection({
                     type="button"
                     disabled={!canBuild}
                     onClick={() => onBuildBusiness(def.id)}
-                    className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
+                    className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
                   >
                     {owned.length >= GameConfig.MAX_BUSINESSES
                       ? 'Kuota Usaha Penuh'
-                      : `Bangun (${formatRupiah(def.buildCost)})`}
+                      : `Bangun (${formatCompactRupiah(def.buildCost)})`}
                   </button>
                 </div>
               ) : (
                 <div className="space-y-3 pt-2 border-t border-white/[0.06]">
                   {finance && (
-                    <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
-                      <div className="rounded-xl bg-[#0f0f14] p-2.5">
-                        <div className="text-[#8e8a82]">Pendapatan</div>
-                        <div className="text-sm font-semibold text-[#f3f1ec]">+{formatRupiah(finance.gross)}</div>
+                    <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                      <div className="rounded-xl bg-[#0f0f14] p-2.5 min-w-0">
+                        <div className="text-[#8e8a82] truncate">Pendapatan</div>
+                        <div className="text-sm font-semibold text-[#f3f1ec] truncate">+{formatCompactRupiah(finance.gross)}</div>
                       </div>
-                      <div className="rounded-xl bg-[#0f0f14] p-2.5">
-                        <div className="text-[#8e8a82]">Biaya Harian</div>
-                        <div className="text-sm font-semibold text-[#ef4444]">-{formatRupiah(finance.upkeep)}</div>
+                      <div className="rounded-xl bg-[#0f0f14] p-2.5 min-w-0">
+                        <div className="text-[#8e8a82] truncate">Biaya Harian</div>
+                        <div className="text-sm font-semibold text-[#ef4444] truncate">-{formatCompactRupiah(finance.upkeep)}</div>
                       </div>
-                      <div className="rounded-xl bg-[#0f0f14] p-2.5">
-                        <div className="text-[#8e8a82]">Bersih / Hari</div>
-                        <div className="text-sm font-semibold text-[#4ade80]">+{formatRupiah(finance.net)}</div>
+                      <div className="rounded-xl bg-[#0f0f14] p-2.5 min-w-0">
+                        <div className="text-[#8e8a82] truncate">Bersih / Hari</div>
+                        <div className="text-sm font-semibold text-[#4ade80] truncate">+{formatCompactRupiah(finance.net)}</div>
                       </div>
                     </div>
                   )}
 
                   {/* Specialty & Rename Editor */}
                   {isEditing && (
-                    <div className="rounded-xl bg-[#0f0f14] border border-white/[0.08] p-3.5 space-y-3">
+                    <div className="rounded-2xl bg-[#0f0f14] border border-white/[0.08] p-3.5 space-y-3">
                       <div className="space-y-1.5">
                         <label htmlFor={`biz-name-${def.id}`} className="block text-xs font-semibold text-[#cbc6bc]">
                           Nama Usaha Kustom
@@ -206,7 +206,7 @@ export function FantasyBusinessSection({
                             maxLength={28}
                             value={nameDraft}
                             onChange={(e) => setNameDraft(e.target.value)}
-                            className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#1a1a24] border border-white/[0.1] text-sm text-[#f3f1ec]"
+                            className="flex-1 min-h-[48px] px-3 rounded-xl bg-[#1a1a24] border border-white/[0.1] text-sm text-[#f3f1ec]"
                           />
                           <button
                             type="button"
@@ -214,7 +214,7 @@ export function FantasyBusinessSection({
                               onCustomizeBusiness(def.id, { customName: nameDraft });
                               setEditingBizId(null);
                             }}
-                            className="press-scale min-h-[40px] px-4 py-2 rounded-xl bg-[#f59e0b] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
+                            className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
                           >
                             Simpan Nama
                           </button>
@@ -231,7 +231,7 @@ export function FantasyBusinessSection({
                                 key={spec.id}
                                 type="button"
                                 onClick={() => onCustomizeBusiness(def.id, { specialtyId: spec.id })}
-                                className={`press-scale text-left p-2.5 rounded-xl border text-xs space-y-0.5 ${
+                                className={`press-scale min-h-[48px] text-left p-3 rounded-xl border text-xs space-y-0.5 ${
                                   active
                                     ? 'bg-[#f59e0b]/15 border-[#f59e0b] text-[#f3f1ec]'
                                     : 'bg-[#1a1a24] border-white/[0.08] text-[#a8a49c]'
@@ -239,7 +239,7 @@ export function FantasyBusinessSection({
                               >
                                 <div className="font-semibold flex items-center justify-between gap-1">
                                   <span>{spec.name}</span>
-                                  {active && <Check className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />}
+                                  {active && <Check className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" aria-hidden="true" />}
                                 </div>
                                 <p className="text-[11px] text-[#9e9a91]">{spec.bonusText}</p>
                               </button>
@@ -250,18 +250,18 @@ export function FantasyBusinessSection({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
                     <button
                       type="button"
                       disabled={!canUpgrade}
                       onClick={() => onUpgradeBusiness(def.id)}
-                      className="press-scale min-h-[44px] flex-1 px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-xs font-semibold text-[#f3f1ec] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      className="press-scale min-h-[48px] flex-1 px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-xs font-semibold text-[#f3f1ec] flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
-                      <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>
                         {ownedBiz.level >= GameConfig.MAX_BUSINESS_LEVEL
                           ? 'Level Maksimal (Lv 5)'
-                          : `Upgrade Lv ${ownedBiz.level + 1} (${formatRupiah(upgradeCost)})`}
+                          : `Upgrade Lv ${ownedBiz.level + 1} (${formatCompactRupiah(upgradeCost)})`}
                       </span>
                     </button>
 
@@ -270,10 +270,10 @@ export function FantasyBusinessSection({
                         type="button"
                         disabled={!canHire}
                         onClick={() => onHireManager(def.id)}
-                        className="press-scale min-h-[44px] flex-1 px-4 py-2 rounded-xl bg-[#8b5cf6]/20 hover:bg-[#8b5cf6] disabled:opacity-45 border border-[#8b5cf6]/40 text-xs font-semibold text-[#e9d5ff] hover:text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        className="press-scale min-h-[48px] flex-1 px-4 py-2 rounded-xl bg-[#8b5cf6]/20 hover:bg-[#8b5cf6] disabled:opacity-45 border border-[#8b5cf6]/40 text-xs font-semibold text-[#e9d5ff] hover:text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
-                        <Coins className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Rekrut Manajer ({formatRupiah(def.managerCost)})</span>
+                        <Coins className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Rekrut Manajer ({formatCompactRupiah(def.managerCost)})</span>
                       </button>
                     )}
                   </div>

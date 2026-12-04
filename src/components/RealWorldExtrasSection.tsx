@@ -13,7 +13,6 @@ import {
 import { FRIENDS, GameConfig } from '../game/config';
 import {
   formatCompactRupiah,
-  formatRupiah,
   getCareerRankMeta,
   getEffectiveBankInterestCap,
   getHeroTier,
@@ -22,6 +21,7 @@ import {
   ScaleConfig,
 } from '../game/engine';
 import type { GameSaveData } from '../game/types';
+import { EmptyStateCard } from './EmptyStateCard';
 
 interface RealWorldExtrasSectionProps {
   save: GameSaveData;
@@ -56,17 +56,17 @@ export function RealWorldExtrasSection({
     return (
       <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/45 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0 flex-1">
             <p className="text-[11px] font-semibold text-[#f59e0b]">Akhir Pekan · Hari ke-{player.day}</p>
             <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <CalendarHeart className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <CalendarHeart className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
               <span>Bonus Akhir Pekan (Setiap 7 Hari)</span>
             </h2>
             <p className="text-xs text-[#a8a49c]">
               Pilih salah satu kegiatan spesial akhir pekan gratis untuk memulihkan diri atau berburu bazar!
             </p>
           </div>
-          {claimed && <span className="text-xs font-semibold text-[#4ade80]">Sudah Diambil Hari Ini</span>}
+          {claimed && <span className="text-xs font-semibold text-[#4ade80] shrink-0">Sudah Diambil</span>}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -74,7 +74,7 @@ export function RealWorldExtrasSection({
             type="button"
             disabled={claimed}
             onClick={() => onClaimWeekend?.('REST_BONUS')}
-            className="press-scale min-h-[46px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
+            className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
           >
             Tidur Siang Nyenyak (+35 Energi, +30 HP)
           </button>
@@ -82,9 +82,9 @@ export function RealWorldExtrasSection({
             type="button"
             disabled={claimed}
             onClick={() => onClaimWeekend?.('MARKET_FESTIVAL')}
-            className="press-scale min-h-[46px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
+            className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
           >
-            Bazar Akhir Pekan (+Rp 35.000, +15 XP Negosiasi)
+            Bazar Akhir Pekan (+Rp 35rb, +15 XP Negosiasi)
           </button>
         </div>
       </section>
@@ -119,19 +119,19 @@ export function RealWorldExtrasSection({
     return (
       <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0 flex-1">
             <p className="text-[11px] font-semibold text-[#f59e0b] tracking-wide">
-              Jenjang Karier Dunia Nyata (Peringkat 1–{ScaleConfig.MAX_CAREER_RANK})
+              Jenjang Karier Dunia Nyata (1–{ScaleConfig.MAX_CAREER_RANK})
             </p>
             <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-              <span>{careerMeta.title}</span>
+              <Briefcase className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
+              <span className="break-words">{careerMeta.title}</span>
             </h2>
             <p className="text-xs text-[#a8a49c]">
-              Pengali Gaji Aktif: <strong className="text-[#4ade80]">×{careerMeta.payMultiplier.toFixed(2)}</strong> ·{' '}
+              Pengali Gaji: <strong className="text-[#4ade80]">×{careerMeta.payMultiplier.toFixed(2)}</strong> ·{' '}
               {isMax
                 ? 'Peringkat karier tertinggi tercapai!'
-                : `Syarat Promosi: Kerja ${daysWorked}/${careerMeta.daysNeededForNext}× · Total Keahlian ${skillSum}/${careerMeta.skillSumNeededForNext}`}
+                : `Syarat: Kerja ${daysWorked}/${careerMeta.daysNeededForNext}× · Total Keahlian ${skillSum}/${careerMeta.skillSumNeededForNext}`}
             </p>
             {hasHighRankReqs && (
               <p className="text-[11px] text-[#a8a49c]">
@@ -158,10 +158,10 @@ export function RealWorldExtrasSection({
             type="button"
             disabled={!canPromote}
             onClick={onPromoteCareer}
-            className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+            className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isMax ? 'Peringkat Puncak' : `Promosi ke Peringkat ${rank + 1}`}</span>
+            <span>{isMax ? 'Peringkat Puncak' : `Promosi ke #${rank + 1}`}</span>
           </button>
         </div>
       </section>
@@ -174,23 +174,23 @@ export function RealWorldExtrasSection({
     const parsedAmount = Math.max(0, Math.floor(Number(bankInput) || 0));
 
     return (
-      <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+      <section className="rounded-2xl bg-[#1a1a24] border border-white/[0.07] p-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0 flex-1">
             <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <Landmark className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
+              <Landmark className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
               <span>Bank Kota · Tabungan Berbunga</span>
             </h2>
             <p className="text-xs text-[#a8a49c]">
-              Simpan uang aman dan raih bunga {Math.round(GameConfig.BANK_DAILY_INTEREST_RATE * 100)}%/hari (maks {formatRupiah(cap)}/hari).
+              Simpan uang aman dan raih bunga {Math.round(GameConfig.BANK_DAILY_INTEREST_RATE * 100)}%/hari (maks {formatCompactRupiah(cap)}/hari).
             </p>
           </div>
-          <div className="text-right font-mono">
+          <div className="sm:text-right font-mono shrink-0">
             <div className="text-[11px] text-[#8e8a82]">Saldo Tabungan</div>
             <div className="text-base font-semibold text-[#f59e0b] tabular-nums">
-              {formatRupiah(player.bankBalance ?? 0)}
+              {formatCompactRupiah(player.bankBalance ?? 0)}
             </div>
-            <div className="text-[11px] text-[#4ade80]">Estimasi bunga besok: +{formatRupiah(estInterest)}</div>
+            <div className="text-[11px] text-[#4ade80]">Bunga besok: +{formatCompactRupiah(estInterest)}</div>
           </div>
         </div>
 
@@ -205,14 +205,14 @@ export function RealWorldExtrasSection({
             step={5000}
             value={bankInput}
             onChange={(e) => setBankInput(e.target.value)}
-            className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0f0f14] border border-white/[0.08] text-sm font-mono text-[#f3f1ec]"
+            className="flex-1 min-h-[48px] px-3 rounded-xl bg-[#0f0f14] border border-white/[0.08] text-sm font-mono text-[#f3f1ec]"
           />
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={parsedAmount <= 0 || player.money < parsedAmount}
               onClick={() => onDepositBank?.(parsedAmount)}
-              className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
+              className="press-scale flex-1 sm:flex-none min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
             >
               Setor
             </button>
@@ -220,7 +220,7 @@ export function RealWorldExtrasSection({
               type="button"
               disabled={parsedAmount <= 0 || (player.bankBalance ?? 0) < parsedAmount}
               onClick={() => onWithdrawBank?.(parsedAmount)}
-              className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-white text-xs font-semibold whitespace-nowrap"
+              className="press-scale flex-1 sm:flex-none min-h-[48px] px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-white text-xs font-semibold whitespace-nowrap"
             >
               Tarik
             </button>
@@ -233,16 +233,16 @@ export function RealWorldExtrasSection({
               key={preset}
               type="button"
               onClick={() => setBankInput(String(preset))}
-              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0f0f14] border border-white/[0.08] text-[11px] font-mono text-[#cbc6bc] hover:text-[#f59e0b]"
+              className="min-h-[48px] px-3 py-2 rounded-xl bg-[#0f0f14] border border-white/[0.08] text-xs font-mono text-[#cbc6bc] hover:text-[#f59e0b]"
             >
-              {formatRupiah(preset)}
+              {formatCompactRupiah(preset)}
             </button>
           ))}
           {player.money > 0 && (
             <button
               type="button"
               onClick={() => setBankInput(String(player.money))}
-              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0f0f14] border border-white/[0.08] text-[11px] font-mono text-[#f59e0b]"
+              className="min-h-[48px] px-3 py-2 rounded-xl bg-[#0f0f14] border border-white/[0.08] text-xs font-mono text-[#f59e0b]"
             >
               Semua Dompet
             </button>
@@ -258,92 +258,98 @@ export function RealWorldExtrasSection({
   const repBonus = player.charityRepBonusPct ?? 0;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Charity / Donasi Sosial */}
-      <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
-              <HeartHandshake className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
-              <span>Donasi Sosial &amp; Reputasi (+25% XP Maks)</span>
-            </h2>
-            <p className="text-xs text-[#a8a49c]">
-              Setiap Rp 50.000 donasi memberi +1% XP Misi permanen (Total: {formatRupiah(donatedTotal)} · Bonus +{repBonus}% XP).
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            {[50_000, 250_000, 1_000_000].map((amt) => (
-              <button
-                key={amt}
-                type="button"
-                disabled={player.money < amt}
-                onClick={() => onDonateCharity?.(amt)}
-                className="press-scale min-h-[40px] px-3 py-1.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
-              >
-                Donasi {formatRupiah(amt)}
-              </button>
-            ))}
-          </div>
+      <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 space-y-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
+            <HeartHandshake className="w-4 h-4 text-[#f59e0b] shrink-0" aria-hidden="true" />
+            <span>Donasi Sosial &amp; Reputasi (+25% XP Maks)</span>
+          </h2>
+          <p className="text-xs text-[#a8a49c]">
+            Setiap Rp 50rb donasi memberi +1% XP Misi permanen (Total: {formatCompactRupiah(donatedTotal)} · Bonus +{repBonus}% XP).
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {[50_000, 250_000, 1_000_000].map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              disabled={player.money < amt}
+              onClick={() => onDonateCharity?.(amt)}
+              className="press-scale min-h-[48px] flex-1 min-w-[110px] px-3 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold whitespace-nowrap"
+            >
+              Donasi {formatCompactRupiah(amt)}
+            </button>
+          ))}
         </div>
       </section>
 
       {/* 3 Daily Quick Tasks */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
             <span>3 Tugas Cepat Harian (Hari ke-{player.day})</span>
           </h2>
-          <span className="text-xs text-[#9e9a91]">Hadiah uang, energi &amp; XP keahlian</span>
+          <span className="text-xs text-[#9e9a91]">Hadiah uang, energi &amp; XP</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {tasks.map((task) => {
-            const done = task.currentCount >= task.targetCount;
-            const canClaim = done && !task.claimed;
-            return (
-              <div
-                key={task.id}
-                className={`rounded-2xl bg-[#1a1a24] border p-4 flex flex-col justify-between gap-3 ${
-                  task.claimed ? 'border-[#4ade80]/30 opacity-80' : 'border-white/[0.07]'
-                }`}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-[#f3f1ec]">{task.title}</h3>
-                    <span className="text-xs font-mono text-[#f59e0b]">
-                      {task.currentCount}/{task.targetCount}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#a8a49c]">{task.description}</p>
-                  <p className="text-[11px] font-mono text-[#cbc6bc]">
-                    +{formatRupiah(task.rewardMoney)} · +{task.rewardEnergy} En · +{task.rewardSkillXp} XP
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={!canClaim}
-                  onClick={() => onClaimQuickTask?.(task.id)}
-                  className="press-scale min-h-[42px] w-full px-3 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold flex items-center justify-center gap-1.5"
+        {tasks.length === 0 ? (
+          <EmptyStateCard
+            icon={Sparkles}
+            title="Belum Ada Tugas Harian"
+            message="Tugas harian akan muncul otomatis di awal hari."
+          />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {tasks.map((task) => {
+              const done = task.currentCount >= task.targetCount;
+              const canClaim = done && !task.claimed;
+              return (
+                <div
+                  key={task.id}
+                  className={`rounded-2xl bg-[#1a1a24] border p-4 flex flex-col justify-between gap-3 ${
+                    task.claimed ? 'border-[#4ade80]/30 opacity-80' : 'border-white/[0.07]'
+                  }`}
                 >
-                  {task.claimed && <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80]" aria-hidden="true" />}
-                  <span>{task.claimed ? 'Sudah Diklaim' : canClaim ? 'Klaim Hadiah' : 'Belum Selesai'}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[#f3f1ec] truncate">{task.title}</h3>
+                      <span className="text-xs font-mono text-[#f59e0b] shrink-0">
+                        {task.currentCount}/{task.targetCount}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#a8a49c]">{task.description}</p>
+                    <p className="text-[11px] font-mono text-[#cbc6bc]">
+                      +{formatCompactRupiah(task.rewardMoney)} · +{task.rewardEnergy} En · +{task.rewardSkillXp} XP
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!canClaim}
+                    onClick={() => onClaimQuickTask?.(task.id)}
+                    className="press-scale min-h-[48px] w-full px-3 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    {task.claimed && <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80]" aria-hidden="true" />}
+                    <span>{task.claimed ? 'Sudah Diklaim' : canClaim ? 'Klaim Hadiah' : 'Belum Selesai'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* 3 NPC Friends */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-2">
             <Users className="w-4 h-4 text-[#f59e0b]" aria-hidden="true" />
             <span>Teman Kota &amp; Jejaring</span>
           </h2>
-          <span className="text-xs text-[#9e9a91]">Persahabatan Lv {GameConfig.FRIEND_PERK_LEVEL}+ membuka diskon &amp; buff</span>
+          <span className="text-xs text-[#9e9a91]">Lv {GameConfig.FRIEND_PERK_LEVEL}+ membuka diskon &amp; buff</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -362,8 +368,8 @@ export function RealWorldExtrasSection({
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-[#f3f1ec]">{friend.name}</h3>
-                    <span className="text-xs font-mono text-[#f59e0b]">
+                    <h3 className="text-base font-semibold text-[#f3f1ec] truncate">{friend.name}</h3>
+                    <span className="text-xs font-mono text-[#f59e0b] shrink-0">
                       Lv {level}/{GameConfig.MAX_FRIENDSHIP_LEVEL}
                     </span>
                   </div>
@@ -377,10 +383,10 @@ export function RealWorldExtrasSection({
                   type="button"
                   disabled={!canChat}
                   onClick={() => onChatFriend?.(friend.id)}
-                  className="press-scale min-h-[44px] w-full px-3 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-xs font-semibold text-[#f3f1ec] flex items-center justify-center gap-1.5"
+                  className="press-scale min-h-[48px] w-full px-3 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-xs font-semibold text-[#f3f1ec] flex items-center justify-center gap-1.5"
                 >
-                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{chattedToday ? 'Sudah Ngobrol Hari Ini' : `Ngobrol (-${friend.chatEnergyCost} Energi)`}</span>
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{chattedToday ? 'Sudah Ngobrol' : `Ngobrol (-${friend.chatEnergyCost}E)`}</span>
                 </button>
               </div>
             );

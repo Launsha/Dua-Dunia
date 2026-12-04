@@ -1,31 +1,40 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BackupReminderCard } from './components/BackupReminderCard';
-import { BottomNav } from './components/BottomNav';
-import { ConfirmNewGameModal } from './components/ConfirmNewGameModal';
-import { DebugMenuModal } from './components/DebugMenuModal';
-import { EndingModal } from './components/EndingModal';
-import { FantasyView } from './components/FantasyView';
+import { FantasyView, type FantasySubTab } from './components/FantasyView';
 import { HeroSidebar } from './components/HeroSidebar';
-import { InventoryView } from './components/InventoryView';
-import { LogView } from './components/LogView';
-import { QuickBar } from './components/QuickBar';
-import { QuickRecoverySheet } from './components/QuickRecoverySheet';
-import { RandomEventModal } from './components/RandomEventModal';
-import { RealWorldView } from './components/RealWorldView';
-import { RelationshipsView } from './components/RelationshipsView';
-import { SettingsModal } from './components/SettingsModal';
+import { InventoryView, type InventoryTab } from './components/InventoryView';
+import { LogView, type LogSubTab } from './components/LogView';
+import { PopupHost } from './components/PopupHost';
+import { RealWorldView, type RealSubTab } from './components/RealWorldView';
+import { RelationshipsView, type RelFilter } from './components/RelationshipsView';
+import { SettingsView } from './components/SettingsView';
 import { TitleScreen } from './components/TitleScreen';
+import { ToastStack } from './components/ToastStack';
 import { TopStatusBar } from './components/TopStatusBar';
+import { UnifiedBottomDock } from './components/UnifiedBottomDock';
 import { soundFx } from './game/audio';
-import { RANDOM_EVENT_MAP } from './game/config';
+import { GOALS, RANDOM_EVENT_MAP } from './game/config';
 import {
   createInitialSaveData,
   GameEngine,
-  getPlayerMaxEnergy,
+  getGoalProgress,
   hydrateSaveData,
   ScaleConfig,
 } from './game/engine';
+import {
+  createInitialPopupQueueState,
+  dismissActivePopup,
+  dismissPopupsByKind,
+  dismissToastById,
+  enqueuePopup,
+  getNextPopupWaitMs,
+  type PopupQueueState,
+  promoteNextPopupIfReady,
+  pruneExpiredToasts,
+  pushToast,
+  recordUserTap,
+} from './game/popupQueue';
 import {
   appendRollingAutosave,
   exportSaveToJson,
@@ -48,6 +57,9 @@ import type {
 } from './game/types';
 
 const STORAGE_KEY = 'duadunia_save_v1';
+
+type PrimaryTab = Exclude<GameTab, 'LOG'>;
+type SubScreen = 'NONE' | 'LOG' | 'SETTINGS';
 
 function loadSavedGame(): { save: GameSaveData; hasExisting: boolean } {
   if (typeof window === 'undefined') {
@@ -81,23 +93,55 @@ export default function App() {
     }
     return 'title';
   });
-  const [activeTab, setActiveTab] = useState<GameTab>('REAL');
+
+  const [activeTab, setActiveTab] = useState<PrimaryTab>('REAL');
+  const [subScreen, setSubScreen] = useState<SubScreen>('NONE');
+  const [realSubTab, setRealSubTab] = useState<RealSubTab>('DAILY');
+  const [fantasySubTab, setFantasySubTab] = useState<FantasySubTab>('MAP');
+  const [relSubTab, setRelSubTab] = useState<RelFilter>('ALL');
+  const [invSubTab, setInvSubTab] = useState<InventoryTab>('ALL');
+  const [logSubTab, setLogSubTab] = useState<LogSubTab>('LOG');
+
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const lastRootBackTapRef = useRef<number>(0);
+
   const [muted, setMuted] = useState(false);
-  const [confirmNewGameOpen, setConfirmNewGameOpen] = useState(false);
-  const [endingOpen, setEndingOpen] = useState(false);
-  const [debugOpen, setDebugOpen] = useState(false);
-  const [quickRecoveryOpen, setQuickRecoveryOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [dismissedBackupDay, setDismissedBackupDay] = useState<number>(-1);
   const [autosaves, setAutosaves] = useState<InternalBackupRecord[]>(() => loadRollingAutosaves());
   const [preImportBackup, setPreImportBackup] = useState<InternalBackupRecord | null>(() => loadPreImportBackup());
   const [versionTapCount, setVersionTapCount] = useState(0);
   const [lastExploreOutcome, setLastExploreOutcome] = useState<ExploreOutcome | null>(null);
-  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+  const [dockHeight, setDockHeight] = useState<number>(156);
+  const [popupState, setPopupState] = useState<PopupQueueState>(() =>
+    createInitialPopupQueueState(Date.now())
+  );
 
   const pendingEvent = save.player.pendingEventId
     ? RANDOM_EVENT_MAP[save.player.pendingEventId] ?? null
     : null;
+  const pendingRelConflict = save.player.pendingRelationshipConflict ?? null;
+
+  const currentNavKey = subScreen !== 'NONE' ? `SUB_${subScreen}` : `TAB_${activeTab}`;
+
+  const navigateTo = useCallback(
+    (nextTab: PrimaryTab, nextSub: SubScreen) => {
+      const nextKey = nextSub !== 'NONE' ? `SUB_${nextSub}` : `TAB_${nextTab}`;
+      if (nextKey === currentNavKey) return;
+      if (typeof window !== 'undefined') {
+        scrollPositionsRef.current[currentNavKey] = window.scrollY;
+      }
+      soundFx.playClick();
+      setActiveTab(nextTab);
+      setSubScreen(nextSub);
+      if (typeof window !== 'undefined') {
+        const restoreY = scrollPositionsRef.current[nextKey] ?? 0;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: restoreY, behavior: 'auto' });
+        });
+      }
+    },
+    [currentNavKey]
+  );
 
   // Sync body state attribute
   useEffect(() => {
@@ -115,47 +159,229 @@ export default function App() {
     }
   }, [save, screen]);
 
-  // Clear feedback toast after 4.2s
+  // Global tap tracking so auto-popups always respect the >=2s post-tap cooldown
   useEffect(() => {
-    if (!feedback) return;
-    const timer = window.setTimeout(() => setFeedback(null), 4200);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
-
-  const applyAction = useCallback((result: ActionResult, soundType: 'coin' | 'rest' | 'day' | 'battle' | 'click') => {
-    if (result.ok) {
-      setSave(result.state);
-      if (result.exploreOutcome) {
-        setLastExploreOutcome(result.exploreOutcome);
-      }
-      const extras: string[] = [];
-      if (result.unlockToasts && result.unlockToasts.length > 0) {
-        extras.push(...result.unlockToasts);
-      }
-      if (result.completedGoalTitles && result.completedGoalTitles.length > 0) {
-        extras.push(`Tujuan tercapai: ${result.completedGoalTitles.join(', ')}!`);
-      }
-      const combinedMessage = extras.length > 0 ? `${result.message} • ${extras.join(' • ')}` : result.message;
-      setFeedback({ text: combinedMessage, isError: false });
-
-      if (result.endingTriggered) {
-        setEndingOpen(true);
-      }
-
-      if (soundType === 'coin') soundFx.playCoin();
-      else if (soundType === 'rest') soundFx.playRest();
-      else if (soundType === 'day') soundFx.playDayAdvance();
-      else if (soundType === 'battle') {
-        if (result.battleReport?.won) soundFx.playBattleWin();
-        else soundFx.playBattleLose();
-      } else {
-        soundFx.playClick();
-      }
-    } else {
-      setFeedback({ text: result.message, isError: true });
-      soundFx.playBattleLose();
-    }
+    const onPointerDown = () => {
+      setPopupState((prev) => recordUserTap(prev, Date.now()));
+    };
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    return () => window.removeEventListener('pointerdown', onPointerDown);
   }, []);
+
+  // Schedule promotion of queued popups once >= 2000ms idle after last tap
+  useEffect(() => {
+    if (screen !== 'playing' && popupState.queue.length === 0) return;
+    const waitMs = getNextPopupWaitMs(popupState, Date.now());
+    if (waitMs === null) return;
+    const timer = window.setTimeout(() => {
+      setPopupState((prev) => promoteNextPopupIfReady(prev, Date.now()));
+    }, waitMs);
+    return () => window.clearTimeout(timer);
+  }, [screen, popupState.active, popupState.queue, popupState.lastTapAt]);
+
+  // Auto-dismiss minor toasts after 2.5s
+  useEffect(() => {
+    if (popupState.toasts.length === 0) return;
+    const interval = window.setInterval(() => {
+      setPopupState((prev) => pruneExpiredToasts(prev, Date.now()));
+    }, 350);
+    return () => window.clearInterval(interval);
+  }, [popupState.toasts.length]);
+
+  // Sync persistent RandomEvent into popup queue
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    if (pendingEvent) {
+      setPopupState((prev) =>
+        enqueuePopup(
+          prev,
+          { kind: 'RANDOM_EVENT', event: pendingEvent },
+          { key: `event_${pendingEvent.id}_${save.player.day}` }
+        )
+      );
+    } else {
+      setPopupState((prev) => dismissPopupsByKind(prev, 'RANDOM_EVENT'));
+    }
+  }, [screen, pendingEvent, save.player.day]);
+
+  // Sync persistent RelationshipConflict into popup queue
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    if (pendingRelConflict) {
+      setPopupState((prev) =>
+        enqueuePopup(
+          prev,
+          { kind: 'REL_CONFLICT', conflict: pendingRelConflict },
+          {
+            key: `rel_conflict_${pendingRelConflict.createdDay}_${pendingRelConflict.primaryCharId}`,
+          }
+        )
+      );
+    } else {
+      setPopupState((prev) => dismissPopupsByKind(prev, 'REL_CONFLICT'));
+    }
+  }, [screen, pendingRelConflict]);
+
+  const showToast = useCallback((text: string, isError = false) => {
+    setPopupState((prev) => pushToast(prev, text, isError, Date.now()));
+  }, []);
+
+  const handleDismissPopup = useCallback((force = false) => {
+    setPopupState((prev) => {
+      const closingScene =
+        prev.active?.payload.kind === 'REL_SCENE' && (force || prev.active.dismissibleOutside);
+      const nextQueue = dismissActivePopup(prev, force);
+      if (closingScene && nextQueue !== prev) {
+        window.setTimeout(() => {
+          setSave((s) => GameEngine.clearRelationshipScene(s).state);
+        }, 0);
+      }
+      return nextQueue;
+    });
+  }, []);
+
+  const applyAction = useCallback(
+    (result: ActionResult, soundType: 'coin' | 'rest' | 'day' | 'battle' | 'click') => {
+      if (result.ok) {
+        const prevHeroLevel = save.player.heroLevel;
+        const prevScene = save.player.lastRelationshipScene;
+        const nextScene = result.state.player.lastRelationshipScene;
+
+        setSave(result.state);
+        if (result.exploreOutcome) {
+          setLastExploreOutcome(result.exploreOutcome);
+        }
+
+        const now = Date.now();
+        setPopupState((prev) => {
+          let q = pushToast(prev, result.message, false, now);
+
+          if (result.autoRunSummary) {
+            // Suppress intermediate popups during Auto Run; show ONE summary popup at the end
+            q = enqueuePopup(
+              q,
+              {
+                kind: 'AUTO_RUN_SUMMARY',
+                questName: result.battleReport?.questName ?? 'Misi Otomatis',
+                summary: result.autoRunSummary,
+                finalLevel: result.state.player.heroLevel,
+                completedGoalTitles: result.completedGoalTitles ?? [],
+                unlockToasts: result.unlockToasts ?? [],
+              },
+              { key: `autorun_${now}`, now }
+            );
+            if (result.endingTriggered) {
+              const p = result.state.player;
+              const canRebirth =
+                p.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+                (p.lastBossClearedTier >= 20 || Boolean(p.regionBossCleared?.reg_tier_20));
+              q = enqueuePopup(
+                q,
+                {
+                  kind: 'ENDING',
+                  totalDays: p.day,
+                  questsWon: p.questsWon,
+                  totalMoneyEarned: p.totalMoneyEarned,
+                  canRebirth,
+                },
+                { key: `ending_${p.rebirthCount}_${now}`, now }
+              );
+            }
+            return q;
+          }
+
+          if (result.battleReport?.difficulty === 'BOSS') {
+            q = enqueuePopup(
+              q,
+              { kind: 'BOSS_RESULT', report: result.battleReport },
+              { key: `boss_${result.battleReport.id ?? now}`, now }
+            );
+          }
+
+          if (result.battleReport?.leveledUp) {
+            q = enqueuePopup(
+              q,
+              {
+                kind: 'LEVEL_UP',
+                newLevel: result.battleReport.newLevel,
+                questName: result.battleReport.questName,
+                oldLevel: prevHeroLevel,
+              },
+              { key: `lvl_${result.battleReport.newLevel}_${now}`, now }
+            );
+          }
+
+          if (result.exploreOutcome) {
+            q = enqueuePopup(
+              q,
+              { kind: 'EXPLORE_OUTCOME', outcome: result.exploreOutcome },
+              { key: `explore_${now}`, now }
+            );
+          }
+
+          if (result.completedGoalTitles && result.completedGoalTitles.length > 0) {
+            q = enqueuePopup(
+              q,
+              { kind: 'GOAL_COMPLETE', titles: result.completedGoalTitles },
+              { key: `goal_${result.state.player.activeGoalIndex}_${now}`, now }
+            );
+          }
+
+          const sceneChanged =
+            nextScene &&
+            (!prevScene ||
+              nextScene.day !== prevScene.day ||
+              nextScene.characterId !== prevScene.characterId ||
+              nextScene.title !== prevScene.title);
+          if (sceneChanged && nextScene) {
+            q = enqueuePopup(
+              q,
+              { kind: 'REL_SCENE', scene: nextScene },
+              { key: `rel_scene_${nextScene.day}_${nextScene.characterId}_${now}`, now }
+            );
+          }
+
+          if (result.endingTriggered) {
+            const p = result.state.player;
+            const canRebirth =
+              p.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+              (p.lastBossClearedTier >= 20 || Boolean(p.regionBossCleared?.reg_tier_20));
+            q = enqueuePopup(
+              q,
+              {
+                kind: 'ENDING',
+                totalDays: p.day,
+                questsWon: p.questsWon,
+                totalMoneyEarned: p.totalMoneyEarned,
+                canRebirth,
+              },
+              { key: `ending_${p.rebirthCount}_${now}`, now }
+            );
+          }
+
+          if (result.unlockToasts && result.unlockToasts.length > 0) {
+            q = pushToast(q, result.unlockToasts.join(' • '), false, now);
+          }
+
+          return q;
+        });
+
+        if (soundType === 'coin') soundFx.playCoin();
+        else if (soundType === 'rest') soundFx.playRest();
+        else if (soundType === 'day') soundFx.playDayAdvance();
+        else if (soundType === 'battle') {
+          if (result.battleReport?.won) soundFx.playBattleWin();
+          else soundFx.playBattleLose();
+        } else {
+          soundFx.playClick();
+        }
+      } else {
+        showToast(result.message, true);
+        soundFx.playBattleLose();
+      }
+    },
+    [save.player.heroLevel, save.player.lastRelationshipScene, showToast]
+  );
 
   const handleStart = useCallback((reset: boolean) => {
     if (document.activeElement instanceof HTMLElement) {
@@ -168,6 +394,8 @@ export default function App() {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
       setHasSavedProgress(true);
     }
+    setPopupState(createInitialPopupQueueState(Date.now()));
+    setSubScreen('NONE');
     soundFx.playClick();
     setScreen('playing');
   }, []);
@@ -176,20 +404,29 @@ export default function App() {
     setMuted((prev) => {
       const next = !prev;
       soundFx.setMuted(next);
+      showToast(next ? 'Efek suara dibisukan.' : 'Efek suara diaktifkan.');
       return next;
     });
-  }, []);
+  }, [showToast]);
 
   const currentSettingsSnapshot = useCallback(
     () => ({
       muted,
-      activeTab,
+      activeTab: subScreen === 'LOG' ? ('LOG' as GameTab) : activeTab,
       autoRestEnabled: Boolean(save.player.autoRestEnabled),
       autoRestThresholdPct: save.player.autoRestThresholdPct ?? ScaleConfig.DEFAULT_AUTO_REST_THRESHOLD_PCT,
       quickBarSlots: save.player.quickBarSlots,
       quickBarCollapsed: Boolean(save.player.quickBarCollapsed),
     }),
-    [activeTab, muted, save.player.autoRestEnabled, save.player.autoRestThresholdPct, save.player.quickBarCollapsed, save.player.quickBarSlots]
+    [
+      activeTab,
+      muted,
+      save.player.autoRestEnabled,
+      save.player.autoRestThresholdPct,
+      save.player.quickBarCollapsed,
+      save.player.quickBarSlots,
+      subScreen,
+    ]
   );
 
   const handleAdvanceDay = useCallback(() => {
@@ -226,12 +463,12 @@ export default function App() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setFeedback({ text: `Simpanan berhasil diekspor: ${filename}`, isError: false });
+      showToast(`Simpanan berhasil diekspor: ${filename}`);
       soundFx.playCoin();
     } catch {
-      setFeedback({ text: 'Gagal mengunduh file ekspor simpanan.', isError: true });
+      showToast('Gagal mengunduh file ekspor simpanan.', true);
     }
-  }, [currentSettingsSnapshot, save]);
+  }, [currentSettingsSnapshot, save, showToast]);
 
   const applyImportedPayload = useCallback(
     (payload: SaveImportPreview['payload'], label: string, backupBefore: boolean) => {
@@ -251,14 +488,18 @@ export default function App() {
       setMuted(importedMuted);
       soundFx.setMuted(importedMuted);
       const tab = payload.settings?.activeTab;
-      setActiveTab(
-        tab === 'FANTASY' || tab === 'RELATIONSHIPS' || tab === 'INVENTORY' || tab === 'LOG' ? tab : 'REAL'
-      );
+      if (tab === 'LOG') {
+        setActiveTab('REAL');
+        setSubScreen('LOG');
+      } else {
+        setSubScreen('NONE');
+        setActiveTab(
+          tab === 'FANTASY' || tab === 'RELATIONSHIPS' || tab === 'INVENTORY' ? tab : 'REAL'
+        );
+      }
       setLastExploreOutcome(null);
-      setEndingOpen(false);
-      setSettingsOpen(false);
+      setPopupState(() => pushToast(createInitialPopupQueueState(Date.now()), label, false, Date.now()));
       setScreen('playing');
-      setFeedback({ text: label, isError: false });
       soundFx.playDayAdvance();
     },
     [currentSettingsSnapshot, hasSavedProgress, save]
@@ -290,7 +531,7 @@ export default function App() {
     if (!preImportBackup) return;
     const payload = parseBackupRecordPayload(preImportBackup);
     if (!payload) {
-      setFeedback({ text: 'Cadangan pra-impor rusak atau tidak dapat dibaca.', isError: true });
+      showToast('Cadangan pra-impor rusak atau tidak dapat dibaca.', true);
       return;
     }
     applyImportedPayload(
@@ -298,13 +539,13 @@ export default function App() {
       `Simpanan sebelumnya dipulihkan (Hari ${preImportBackup.day}, Level ${preImportBackup.heroLevel}).`,
       false
     );
-  }, [applyImportedPayload, preImportBackup]);
+  }, [applyImportedPayload, preImportBackup, showToast]);
 
   const handleRestoreAutosave = useCallback(
     (record: InternalBackupRecord) => {
       const payload = parseBackupRecordPayload(record);
       if (!payload) {
-        setFeedback({ text: 'Cadangan otomatis rusak atau tidak dapat dibaca.', isError: true });
+        showToast('Cadangan otomatis rusak atau tidak dapat dibaca.', true);
         return;
       }
       applyImportedPayload(
@@ -313,140 +554,256 @@ export default function App() {
         true
       );
     },
-    [applyImportedPayload]
+    [applyImportedPayload, showToast]
   );
 
   const handleVersionTap = useCallback(() => {
     setVersionTapCount((prev) => {
       const next = prev + 1;
       if (next >= 7) {
-        setDebugOpen(true);
+        setPopupState((q) =>
+          enqueuePopup(q, { kind: 'DEBUG_MENU' }, { key: 'debug_menu', bypassCooldown: true })
+        );
         return 0;
       }
       return next;
     });
   }, []);
 
-  // Keyboard shortcuts during gameplay
-  useEffect(() => {
-    if (screen !== 'playing') return;
-    const onEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (quickRecoveryOpen) setQuickRecoveryOpen(false);
-        else if (settingsOpen) setSettingsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onEscape);
-    return () => window.removeEventListener('keydown', onEscape);
-  }, [screen, quickRecoveryOpen, settingsOpen]);
+  const handleOpenQuickRecovery = useCallback(() => {
+    setPopupState((q) =>
+      enqueuePopup(q, { kind: 'QUICK_RECOVERY' }, { key: 'quick_recovery', bypassCooldown: true })
+    );
+  }, []);
 
-  useEffect(() => {
-    if (
-      screen !== 'playing' ||
-      confirmNewGameOpen ||
-      endingOpen ||
-      debugOpen ||
-      quickRecoveryOpen ||
-      settingsOpen ||
-      Boolean(pendingEvent)
-    ) {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === '1') setActiveTab('REAL');
-      else if (e.key === '2') setActiveTab('FANTASY');
-      else if (e.key === '3') setActiveTab('RELATIONSHIPS');
-      else if (e.key === '4') setActiveTab('INVENTORY');
-      else if (e.key === '5') setActiveTab('LOG');
-      else if (e.key === 'n' || e.key === 'N') handleAdvanceDay();
-      else if (e.key === 'm' || e.key === 'M') handleToggleMute();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    screen,
-    confirmNewGameOpen,
-    endingOpen,
-    debugOpen,
-    quickRecoveryOpen,
-    settingsOpen,
-    pendingEvent,
-    handleAdvanceDay,
-    handleToggleMute,
-  ]);
+  const handleRequestNewGame = useCallback(() => {
+    setPopupState((q) =>
+      enqueuePopup(
+        q,
+        { kind: 'CONFIRM_NEW_GAME' },
+        { key: 'confirm_new_game', bypassCooldown: true }
+      )
+    );
+  }, []);
 
-  const handleConfirmNewGame = () => {
+  const handleConfirmNewGame = useCallback(() => {
     const fresh = createInitialSaveData();
     setSave(fresh);
     setLastExploreOutcome(null);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    setConfirmNewGameOpen(false);
-    setEndingOpen(false);
+    setSubScreen('NONE');
     setActiveTab('REAL');
-    setFeedback({ text: 'Permainan baru dimulai dari Hari ke-1.', isError: false });
+    setPopupState(() =>
+      pushToast(createInitialPopupQueueState(Date.now()), 'Permainan baru dimulai dari Hari ke-1.', false, Date.now())
+    );
     soundFx.playDayAdvance();
-  };
+  }, []);
 
+  // Deterministic Back / Escape hierarchy + keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (popupState.active) {
+          if (popupState.active.dismissibleOutside) {
+            e.preventDefault();
+            handleDismissPopup(false);
+          }
+          return;
+        }
+        if (subScreen !== 'NONE') {
+          e.preventDefault();
+          navigateTo(activeTab, 'NONE');
+          return;
+        }
+        if (screen === 'playing') {
+          if (activeTab !== 'REAL') {
+            e.preventDefault();
+            navigateTo('REAL', 'NONE');
+            return;
+          }
+          const now = Date.now();
+          if (now - lastRootBackTapRef.current < 2000) {
+            lastRootBackTapRef.current = 0;
+            setScreen('title');
+          } else {
+            lastRootBackTapRef.current = now;
+            showToast('Tekan Esc sekali lagi untuk kembali ke Layar Judul.');
+          }
+        }
+        return;
+      }
+
+      if (screen !== 'playing' || popupState.active) return;
+      if (e.key === '1') navigateTo('REAL', 'NONE');
+      else if (e.key === '2') navigateTo('FANTASY', 'NONE');
+      else if (e.key === '3') navigateTo('RELATIONSHIPS', 'NONE');
+      else if (e.key === '4') navigateTo('INVENTORY', 'NONE');
+      else if (e.key === '5') navigateTo(activeTab, subScreen === 'LOG' ? 'NONE' : 'LOG');
+      else if (e.key === 'n' || e.key === 'N') handleAdvanceDay();
+      else if (e.key === 'm' || e.key === 'M') handleToggleMute();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    handleAdvanceDay,
+    handleDismissPopup,
+    handleToggleMute,
+    navigateTo,
+    popupState.active,
+    screen,
+    showToast,
+    subScreen,
+  ]);
+
+  const sharedPopupHost = (
+    <PopupHost
+      activePopup={popupState.active}
+      player={save.player}
+      onDismiss={handleDismissPopup}
+      onOpenQuickRecovery={handleOpenQuickRecovery}
+      onRecovery={(actionId) =>
+        applyAction(
+          GameEngine.performRecovery(
+            save,
+            actionId,
+            Date.now(),
+            activeTab === 'FANTASY' ? 'FANTASY' : 'REAL'
+          ),
+          'rest'
+        )
+      }
+      onSelectEventChoice={(choiceId) =>
+        applyAction(GameEngine.resolveRandomEvent(save, choiceId), 'click')
+      }
+      onResolveRelConflict={(choice) =>
+        applyAction(GameEngine.resolveRelationshipConflict(save, choice), 'rest')
+      }
+      onClearRelScene={() => setSave(GameEngine.clearRelationshipScene(save).state)}
+      onConfirmNewGame={handleConfirmNewGame}
+      onPerformRebirth={() => {
+        handleDismissPopup(true);
+        applyAction(GameEngine.performRebirth(save), 'day');
+      }}
+      onApplyDebug={(overrides) =>
+        applyAction(GameEngine.applyDebugOverride(save, overrides), 'click')
+      }
+      onRunSelfTest={() => runExportImportSelfTest(save, currentSettingsSnapshot())}
+    />
+  );
+
+  // Title Screen & Title-mode Settings Sub-screen
   if (screen === 'title') {
+    if (subScreen === 'SETTINGS') {
+      return (
+        <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] safe-pt safe-pb">
+          <main className="max-w-3xl mx-auto px-3 sm:px-6 pt-5 pb-16">
+            <SettingsView
+              isTitleMode={true}
+              player={save.player}
+              muted={muted}
+              preImportBackup={preImportBackup}
+              autosaves={autosaves}
+              versionTapCount={versionTapCount}
+              onBack={() => setSubScreen('NONE')}
+              onToggleMute={handleToggleMute}
+              onSetAutoRest={(enabled, thresholdPct) =>
+                applyAction(GameEngine.setAutoRestConfig(save, enabled, thresholdPct), 'click')
+              }
+              onExportSave={handleExportSave}
+              onConfirmImport={handleImportFromTitle}
+              onRestorePreImport={handleRestorePreImport}
+              onRestoreAutosave={handleRestoreAutosave}
+              onVersionTap={handleVersionTap}
+            />
+          </main>
+          <ToastStack
+            toasts={popupState.toasts}
+            dockHeight={16}
+            onDismissToast={(id) => setPopupState((prev) => dismissToastById(prev, id))}
+          />
+          {sharedPopupHost}
+        </div>
+      );
+    }
+
     return (
-      <TitleScreen
-        hasSavedProgress={hasSavedProgress}
-        savedDay={save.player.day}
-        savedLevel={save.player.heroLevel}
-        onStart={handleStart}
-        onImportSave={handleImportFromTitle}
-      />
+      <>
+        <TitleScreen
+          hasSavedProgress={hasSavedProgress}
+          savedDay={save.player.day}
+          savedLevel={save.player.heroLevel}
+          onStart={handleStart}
+          onImportSave={handleImportFromTitle}
+          onOpenSettings={() => setSubScreen('SETTINGS')}
+        />
+        <ToastStack
+          toasts={popupState.toasts}
+          dockHeight={16}
+          onDismissToast={(id) => setPopupState((prev) => dismissToastById(prev, id))}
+        />
+        {sharedPopupHost}
+      </>
     );
   }
 
   const totalInventoryItems = save.inventory.reduce((sum, entry) => sum + entry.quantity, 0);
-  const canRebirthInEnding =
-    save.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
-    (save.player.lastBossClearedTier >= 20 || Boolean(save.player.regionBossCleared?.reg_tier_20));
-
   const backupDue = isBackupReminderDue(save.player);
-  const showBackupBanner = backupDue && dismissedBackupDay !== save.player.day;
+  const showBackupBanner = backupDue && dismissedBackupDay !== save.player.day && subScreen === 'NONE';
+
+  // Attention badge calculations across tabs and top bar
+  const claimableQuickTask = (save.player.quickTasks ?? []).some(
+    (t) => !t.claimed && t.currentCount >= t.targetCount
+  );
+  const weekendReady =
+    save.player.day % 7 === 0 && save.player.weekendActionClaimedDay !== save.player.day;
+  const claimableBounty = (save.player.bounties ?? []).some(
+    (b) => !b.claimed && b.currentCount >= b.targetCount
+  );
+  const activeGoal = GOALS[save.player.activeGoalIndex] ?? null;
+  const activeGoalReady = activeGoal
+    ? (() => {
+        const p = getGoalProgress(activeGoal, save.player, save.inventory);
+        return p.current >= p.target;
+      })()
+    : false;
+
+  const dockBadges = {
+    real: claimableQuickTask || weekendReady,
+    fantasy: Boolean(save.player.home?.upkeepUnpaid) || claimableBounty,
+    relationships: Boolean(save.player.pendingRelationshipConflict),
+    inventory: false,
+  };
 
   return (
     <div className="min-h-screen bg-[#0f0f14] text-[#f3f1ec] flex flex-col">
       <TopStatusBar
         player={save.player}
         activeTab={activeTab}
-        muted={muted}
+        inLog={subScreen === 'LOG'}
+        inSettings={subScreen === 'SETTINGS'}
         backupDue={backupDue}
-        onToggleMute={handleToggleMute}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onRequestNewGame={() => setConfirmNewGameOpen(true)}
+        logAttention={activeGoalReady}
+        onOpenLog={() => navigateTo(activeTab, subScreen === 'LOG' ? 'NONE' : 'LOG')}
+        onOpenSettings={() => navigateTo(activeTab, subScreen === 'SETTINGS' ? 'NONE' : 'SETTINGS')}
+        onRequestNewGame={handleRequestNewGame}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-5 pb-24">
+      <main
+        className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-4"
+        style={{ paddingBottom: `${dockHeight + 16}px` }}
+      >
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
           <div className="min-w-0 space-y-4">
-            {/* Inline Action Feedback Banner */}
-            <AnimatePresence mode="wait">
-              {feedback && (
-                <motion.div
-                  key={feedback.text}
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  role="status"
-                  aria-live="polite"
-                  className={`rounded-xl px-4 py-2.5 text-sm border ${
-                    feedback.isError
-                      ? 'bg-[#ef4444]/12 border-[#ef4444]/40 text-[#fecaca]'
-                      : activeTab === 'FANTASY'
-                        ? 'bg-[#8b5cf6]/12 border-[#8b5cf6]/35 text-[#e9d5ff]'
-                        : 'bg-[#f59e0b]/12 border-[#f59e0b]/35 text-[#fef3c7]'
-                  }`}
-                >
-                  {feedback.text}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             {showBackupBanner && (
               <BackupReminderCard
                 daysSinceExport={save.player.day - Math.max(0, save.player.lastExportDay ?? 0)}
@@ -455,27 +812,48 @@ export default function App() {
               />
             )}
 
-            {/* Quick Bar (4 Consumable Slots) + Quick Recovery Button */}
-            <QuickBar
-              save={save}
-              onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
-              onSetSlot={(slotIdx, itemId) => applyAction(GameEngine.setQuickBarSlot(save, slotIdx, itemId), 'click')}
-              onToggleCollapse={() => applyAction(GameEngine.toggleQuickBarCollapsed(save), 'click')}
-              onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
-            />
-
-            {/* Tab Views */}
             <AnimatePresence mode="wait">
               <motion.div
-                key={activeTab}
+                key={currentNavKey}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.15 }}
+                transition={{ duration: 0.14 }}
               >
-                {activeTab === 'REAL' && (
+                {subScreen === 'SETTINGS' ? (
+                  <SettingsView
+                    isTitleMode={false}
+                    player={save.player}
+                    muted={muted}
+                    preImportBackup={preImportBackup}
+                    autosaves={autosaves}
+                    versionTapCount={versionTapCount}
+                    onBack={() => navigateTo(activeTab, 'NONE')}
+                    onToggleMute={handleToggleMute}
+                    onSetAutoRest={(enabled, thresholdPct) =>
+                      applyAction(GameEngine.setAutoRestConfig(save, enabled, thresholdPct), 'click')
+                    }
+                    onExportSave={handleExportSave}
+                    onConfirmImport={handleConfirmImport}
+                    onRestorePreImport={handleRestorePreImport}
+                    onRestoreAutosave={handleRestoreAutosave}
+                    onVersionTap={handleVersionTap}
+                  />
+                ) : subScreen === 'LOG' ? (
+                  <LogView
+                    save={save}
+                    selectedSubTab={logSubTab}
+                    onSelectSubTab={setLogSubTab}
+                    onBack={() => navigateTo(activeTab, 'NONE')}
+                    onRequestNewGame={handleRequestNewGame}
+                    onVersionTap={handleVersionTap}
+                    versionTapCount={versionTapCount}
+                  />
+                ) : activeTab === 'REAL' ? (
                   <RealWorldView
                     save={save}
+                    selectedSubTab={realSubTab}
+                    onSelectSubTab={setRealSubTab}
                     onJob={(jobId) => applyAction(GameEngine.performJob(save, jobId), 'coin')}
                     onRecovery={(actionId) => applyAction(GameEngine.performRecovery(save, actionId), 'rest')}
                     onAdvanceDay={handleAdvanceDay}
@@ -494,11 +872,11 @@ export default function App() {
                     onPromoteCareer={() => applyAction(GameEngine.promoteCareer(save), 'coin')}
                     onDonateCharity={(amount) => applyAction(GameEngine.donateCharity(save, amount), 'coin')}
                   />
-                )}
-
-                {activeTab === 'FANTASY' && (
+                ) : activeTab === 'FANTASY' ? (
                   <FantasyView
                     save={save}
+                    selectedSubTab={fantasySubTab}
+                    onSelectSubTab={setFantasySubTab}
                     lastExploreOutcome={lastExploreOutcome}
                     onRunQuest={(questId) => applyAction(GameEngine.runQuest(save, questId), 'battle')}
                     onAutoRunQuest={(questId, maxRuns) =>
@@ -514,7 +892,7 @@ export default function App() {
                     onSetAutoRest={(enabled, thresholdPct) =>
                       applyAction(GameEngine.setAutoRestConfig(save, enabled, thresholdPct), 'click')
                     }
-                    onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
+                    onOpenQuickRecovery={handleOpenQuickRecovery}
                     onFieldRest={() => applyAction(GameEngine.fieldRest(save), 'rest')}
                     onPerformRebirth={() => applyAction(GameEngine.performRebirth(save), 'day')}
                     onExploreRegion={(regionId) => applyAction(GameEngine.exploreRegion(save, regionId), 'click')}
@@ -532,10 +910,7 @@ export default function App() {
                     onStartDungeon={() => applyAction(GameEngine.startDungeon(save), 'battle')}
                     onContinueDungeon={() => applyAction(GameEngine.continueDungeon(save), 'battle')}
                     onRetreatDungeon={() => applyAction(GameEngine.retreatDungeon(save), 'coin')}
-                    onGoToRest={() => {
-                      soundFx.playClick();
-                      setActiveTab('REAL');
-                    }}
+                    onGoToRest={() => navigateTo('REAL', 'NONE')}
                     onQuickHeal={() => applyAction(GameEngine.usePotion(save, 'pot_healing'), 'rest')}
                     onBuyHome={(tierId) => applyAction(GameEngine.buyHome(save, tierId), 'coin')}
                     onUpgradeRoom={(roomId) => applyAction(GameEngine.upgradeHomeRoom(save, roomId), 'coin')}
@@ -559,11 +934,11 @@ export default function App() {
                       applyAction(GameEngine.buyVillageMerchantItem(save, itemId), 'coin')
                     }
                   />
-                )}
-
-                {activeTab === 'RELATIONSHIPS' && (
+                ) : activeTab === 'RELATIONSHIPS' ? (
                   <RelationshipsView
                     save={save}
+                    selectedSubTab={relSubTab}
+                    onSelectSubTab={setRelSubTab}
                     onChat={(charId) => applyAction(GameEngine.interactRelationshipChat(save, charId), 'click')}
                     onGiveGift={(charId, itemId) =>
                       applyAction(GameEngine.giveRelationshipGift(save, charId, itemId), 'rest')
@@ -591,26 +966,17 @@ export default function App() {
                     }
                     onClearScene={() => setSave(GameEngine.clearRelationshipScene(save).state)}
                   />
-                )}
-
-                {activeTab === 'INVENTORY' && (
+                ) : (
                   <InventoryView
                     save={save}
+                    selectedSubTab={invSubTab}
+                    onSelectSubTab={setInvSubTab}
                     onEquipItem={(itemId) => applyAction(GameEngine.equipItem(save, itemId), 'click')}
                     onUseItem={(itemId, targetRegionId) =>
                       applyAction(GameEngine.useItem(save, itemId, Date.now(), targetRegionId), 'rest')
                     }
                     onSellItem={(itemId, sellAll) => applyAction(GameEngine.sellItem(save, itemId, sellAll), 'coin')}
                     onBulkSellCommons={() => applyAction(GameEngine.bulkSellCommons(save), 'coin')}
-                  />
-                )}
-
-                {activeTab === 'LOG' && (
-                  <LogView
-                    save={save}
-                    onRequestNewGame={() => setConfirmNewGameOpen(true)}
-                    onVersionTap={handleVersionTap}
-                    versionTapCount={versionTapCount}
                   />
                 )}
               </motion.div>
@@ -621,83 +987,29 @@ export default function App() {
         </div>
       </main>
 
-      <BottomNav
+      <ToastStack
+        toasts={popupState.toasts}
+        dockHeight={dockHeight}
+        onDismissToast={(id) => setPopupState((prev) => dismissToastById(prev, id))}
+      />
+
+      <UnifiedBottomDock
+        save={save}
         activeTab={activeTab}
-        onSelectTab={(tab) => {
-          soundFx.playClick();
-          setActiveTab(tab);
-        }}
+        inSubScreen={subScreen !== 'NONE'}
         inventoryCount={totalInventoryItems}
-        hasRelationshipAlert={Boolean(save.player.pendingRelationshipConflict)}
-      />
-
-      <RandomEventModal
-        event={pendingEvent}
-        playerMoney={save.player.money}
-        onSelectChoice={(choiceId) => applyAction(GameEngine.resolveRandomEvent(save, choiceId), 'click')}
-        onOpenQuickRecovery={() => setQuickRecoveryOpen(true)}
-      />
-
-      <QuickRecoverySheet
-        open={quickRecoveryOpen}
-        player={save.player}
-        onRecovery={(actionId) =>
-          applyAction(
-            GameEngine.performRecovery(
-              save,
-              actionId,
-              Date.now(),
-              activeTab === 'FANTASY' ? 'FANTASY' : 'REAL'
-            ),
-            'rest'
-          )
+        badges={dockBadges}
+        onSelectTab={(tab) => navigateTo(tab, 'NONE')}
+        onUseItem={(itemId) => applyAction(GameEngine.useItem(save, itemId), 'rest')}
+        onSetSlot={(slotIdx, itemId) =>
+          applyAction(GameEngine.setQuickBarSlot(save, slotIdx, itemId), 'click')
         }
-        onClose={() => setQuickRecoveryOpen(false)}
+        onToggleCollapse={() => applyAction(GameEngine.toggleQuickBarCollapsed(save), 'click')}
+        onOpenQuickRecovery={handleOpenQuickRecovery}
+        onHeightChange={setDockHeight}
       />
 
-      <SettingsModal
-        open={settingsOpen}
-        player={save.player}
-        preImportBackup={preImportBackup}
-        autosaves={autosaves}
-        onExportSave={handleExportSave}
-        onConfirmImport={handleConfirmImport}
-        onRestorePreImport={handleRestorePreImport}
-        onRestoreAutosave={handleRestoreAutosave}
-        onClose={() => setSettingsOpen(false)}
-      />
-
-      <EndingModal
-        open={endingOpen && !pendingEvent}
-        totalDays={save.player.day}
-        questsWon={save.player.questsWon}
-        totalMoneyEarned={save.player.totalMoneyEarned}
-        canRebirth={canRebirthInEnding}
-        onPerformRebirth={() => {
-          setEndingOpen(false);
-          applyAction(GameEngine.performRebirth(save), 'day');
-        }}
-        onPlayAgain={handleConfirmNewGame}
-        onContinueExploring={() => setEndingOpen(false)}
-      />
-
-      <ConfirmNewGameModal
-        open={confirmNewGameOpen}
-        onConfirm={handleConfirmNewGame}
-        onCancel={() => setConfirmNewGameOpen(false)}
-      />
-
-      <DebugMenuModal
-        open={debugOpen}
-        currentLevel={save.player.heroLevel}
-        currentMoney={save.player.money}
-        currentEnergy={save.player.energy}
-        currentCareerRank={save.player.careerRank ?? 1}
-        maxEnergy={getPlayerMaxEnergy(save.player)}
-        onApply={(overrides) => applyAction(GameEngine.applyDebugOverride(save, overrides), 'click')}
-        onRunSelfTest={() => runExportImportSelfTest(save, currentSettingsSnapshot())}
-        onClose={() => setDebugOpen(false)}
-      />
+      {sharedPopupHost}
     </div>
   );
 }

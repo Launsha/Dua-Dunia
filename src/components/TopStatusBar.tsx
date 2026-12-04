@@ -8,14 +8,13 @@ import {
   Flame,
   Moon,
   RotateCcw,
+  ScrollText,
   Settings,
   Shield,
   Sparkles,
   Sun,
   Sword,
   Utensils,
-  Volume2,
-  VolumeX,
   Wind,
   Zap,
 } from 'lucide-react';
@@ -31,9 +30,11 @@ import type { GameTab, PlayerState } from '../game/types';
 interface TopStatusBarProps {
   player: PlayerState;
   activeTab: GameTab;
-  muted: boolean;
+  inLog: boolean;
+  inSettings: boolean;
   backupDue?: boolean;
-  onToggleMute: () => void;
+  logAttention?: boolean;
+  onOpenLog: () => void;
   onOpenSettings: () => void;
   onRequestNewGame: () => void;
 }
@@ -41,9 +42,11 @@ interface TopStatusBarProps {
 export function TopStatusBar({
   player,
   activeTab,
-  muted,
+  inLog,
+  inSettings,
   backupDue = false,
-  onToggleMute,
+  logAttention = false,
+  onOpenLog,
   onOpenSettings,
   onRequestNewGame,
 }: TopStatusBarProps) {
@@ -150,116 +153,176 @@ export function TopStatusBar({
   }
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0f0f14] border-b border-white/[0.07]">
-      <div className="max-w-6xl mx-auto px-2.5 min-[400px]:px-3 sm:px-6 h-14 flex items-center justify-between gap-1.5 min-[400px]:gap-2.5 sm:gap-4">
-        {/* Left: Day + Tier/Lv + Energy Bar */}
-        <div className="flex items-center gap-2 min-[400px]:gap-2.5 sm:gap-4 flex-1 min-w-0">
-          <div className="flex items-center gap-1 min-[400px]:gap-1.5 shrink-0">
-            <Calendar className="w-3.5 h-3.5 min-[400px]:w-4 min-[400px]:h-4 shrink-0" style={{ color: accentHex }} aria-hidden="true" />
-            <span className="text-sm sm:text-base font-semibold text-[#f3f1ec] tabular-nums whitespace-nowrap">
-              Hari {day}
-            </span>
-          </div>
+    <header className="sticky top-0 z-30 bg-[#0f0f14]/98 backdrop-blur-md border-b border-white/[0.07] safe-pt">
+      <div className="max-w-6xl mx-auto px-2.5 sm:px-6 py-1.5 space-y-1.5 sm:space-y-0 sm:h-16 sm:flex sm:items-center sm:justify-between sm:gap-4">
+        {/* Row 1 (Mobile) / Left+Actions (Desktop) */}
+        <div className="flex items-center justify-between gap-2 min-w-0 sm:flex-1">
+          {/* Day + Tier/Lv + Desktop Energy */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Calendar className="w-4 h-4 shrink-0" style={{ color: accentHex }} aria-hidden="true" />
+              <span className="text-sm sm:text-base font-semibold text-[#f3f1ec] tabular-nums whitespace-nowrap">
+                Hari {day}
+              </span>
+            </div>
 
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1a1a24] border border-white/[0.07] text-[11px] font-mono text-[#a78bfa] shrink-0 whitespace-nowrap">
-            {(player.rebirthCount ?? 0) > 0 && <Crown className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />}
-            <span>
-              T{heroTier} · Lv {player.heroLevel}
-              {(player.rebirthCount ?? 0) > 0 ? ` · R${player.rebirthCount}` : ''}
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1a1a24] border border-white/[0.07] text-[11px] font-mono text-[#a78bfa] shrink-0 whitespace-nowrap">
+              {(player.rebirthCount ?? 0) > 0 && <Crown className="w-3 h-3 text-[#f59e0b]" aria-hidden="true" />}
+              <span>
+                T{heroTier}·Lv{player.heroLevel}
+                {(player.rebirthCount ?? 0) > 0 ? `·R${player.rebirthCount}` : ''}
+              </span>
             </span>
-          </span>
 
-          <div className="flex items-center gap-1 min-[400px]:gap-1.5 sm:gap-2 flex-1 min-w-0 max-w-[180px]">
-            <Zap
-              className="w-3.5 h-3.5 min-[400px]:w-4 min-[400px]:h-4 shrink-0"
-              style={{ color: isLowEnergy ? '#ef4444' : accentHex }}
-              aria-hidden="true"
-            />
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between text-[11px] font-medium leading-none mb-1 tabular-nums">
-                <span className="hidden min-[400px]:inline text-[#9e9a91] whitespace-nowrap">Energi</span>
-                <span className={`${isLowEnergy ? 'text-[#ef4444]' : 'text-[#f3f1ec]'} whitespace-nowrap`}>
-                  {energy}/{maxEnergy}
-                </span>
-              </div>
-              <div
-                className="h-1.5 w-full rounded-full bg-[#1a1a24] overflow-hidden"
-                role="progressbar"
-                aria-label="Energi"
-                aria-valuenow={energy}
-                aria-valuemin={0}
-                aria-valuemax={maxEnergy}
-              >
+            {/* Desktop inline Energy */}
+            <div className="hidden sm:flex items-center gap-2 flex-1 min-w-[140px] max-w-[200px]">
+              <Zap
+                className="w-4 h-4 shrink-0"
+                style={{ color: isLowEnergy ? '#ef4444' : accentHex }}
+                aria-hidden="true"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between text-[11px] font-medium leading-none mb-1 tabular-nums">
+                  <span className="text-[#9e9a91] whitespace-nowrap">Energi</span>
+                  <span className={`${isLowEnergy ? 'text-[#ef4444]' : 'text-[#f3f1ec]'} whitespace-nowrap font-mono`}>
+                    {energy}/{maxEnergy}
+                  </span>
+                </div>
                 <div
-                  className="h-full rounded-full transition-[width,background-color] duration-200"
-                  style={{
-                    width: `${energyPct}%`,
-                    backgroundColor: isLowEnergy ? '#ef4444' : accentHex,
-                  }}
-                />
+                  className="h-1.5 w-full rounded-full bg-[#1a1a24] overflow-hidden"
+                  role="progressbar"
+                  aria-label="Energi"
+                  aria-valuenow={energy}
+                  aria-valuemin={0}
+                  aria-valuemax={maxEnergy}
+                >
+                  <div
+                    className="h-full rounded-full transition-[width,background-color] duration-200"
+                    style={{
+                      width: `${energyPct}%`,
+                      backgroundColor: isLowEnergy ? '#ef4444' : accentHex,
+                    }}
+                  />
+                </div>
               </div>
             </div>
+
+            {/* Desktop inline active quest buffs */}
+            {activeBuffs.length > 0 && (
+              <div className="hidden lg:flex items-center gap-1.5" aria-label="Buff Misi Aktif">
+                {activeBuffs.slice(0, 3).map(({ id, label, color, Icon }) => (
+                  <span
+                    key={id}
+                    title={`Buff 1 misi: ${label}`}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1a1a24] border border-white/[0.08] text-[11px] font-medium text-[#e6e2d8] whitespace-nowrap"
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" style={{ color }} aria-hidden="true" />
+                    <span>{label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Desktop inline active quest buff icons */}
-          {activeBuffs.length > 0 && (
-            <div className="hidden md:flex items-center gap-1.5" aria-label="Buff Misi Aktif">
-              {activeBuffs.slice(0, 3).map(({ id, label, color, Icon }) => (
-                <span
-                  key={id}
-                  title={`Buff 1 misi: ${label}`}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1a1a24] border border-white/[0.08] text-[11px] font-medium text-[#e6e2d8] whitespace-nowrap"
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" style={{ color }} aria-hidden="true" />
-                  <span>{label}</span>
-                </span>
-              ))}
+          {/* Right: Money + 48x48 Utility Buttons (Log, Settings, New Game) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#1a1a24] border border-white/[0.06] min-h-[40px]">
+              <Coins className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" aria-hidden="true" />
+              <span className="text-xs sm:text-sm font-semibold text-[#f3f1ec] font-mono tabular-nums whitespace-nowrap">
+                <span className="md:hidden">{formatCompactRupiah(money)}</span>
+                <span className="hidden md:inline">{formatRupiah(money)}</span>
+              </span>
             </div>
-          )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenLog();
+              }}
+              aria-label="Catatan & Tujuan"
+              title="Catatan & Tujuan"
+              aria-current={inLog ? 'page' : undefined}
+              className={`relative press-scale min-w-[48px] min-h-[48px] rounded-xl border flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8b5cf6] ${
+                inLog
+                  ? 'bg-[#8b5cf6]/20 border-[#8b5cf6]/60 text-[#a78bfa]'
+                  : 'bg-[#1a1a24] hover:bg-[#242433] border-white/[0.06] text-[#b8b3a8] hover:text-[#a78bfa]'
+              }`}
+            >
+              <ScrollText className="w-4 h-4" aria-hidden="true" />
+              {logAttention && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#f59e0b]"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenSettings();
+              }}
+              aria-label="Pengaturan & Ekspor Simpanan"
+              title="Pengaturan & Cadangan"
+              aria-current={inSettings ? 'page' : undefined}
+              className={`relative press-scale min-w-[48px] min-h-[48px] rounded-xl border flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b] ${
+                inSettings
+                  ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#f59e0b]'
+                  : 'bg-[#1a1a24] hover:bg-[#242433] border-white/[0.06] text-[#b8b3a8] hover:text-[#f59e0b]'
+              }`}
+            >
+              <Settings className="w-4 h-4" aria-hidden="true" />
+              {backupDue && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#f59e0b]"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRequestNewGame();
+              }}
+              aria-label="Permainan Baru"
+              title="Permainan Baru"
+              className="hidden sm:flex press-scale min-w-[48px] min-h-[48px] rounded-xl bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] items-center justify-center text-[#b8b3a8] hover:text-[#ef4444] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ef4444]"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        {/* Right: Money + Utility Actions */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <div className="flex items-center gap-1 px-2 min-[400px]:px-2.5 py-1.5 rounded-lg bg-[#1a1a24] border border-white/[0.06]">
-            <Coins className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" aria-hidden="true" />
-            <span className="text-xs sm:text-sm font-semibold text-[#f3f1ec] font-mono tabular-nums whitespace-nowrap">
-              <span className="min-[400px]:hidden">{formatCompactRupiah(money)}</span>
-              <span className="hidden min-[400px]:inline">{formatRupiah(money)}</span>
-            </span>
+        {/* Row 2 (Mobile < sm): Full Energy Readout Always Visible */}
+        <div className="sm:hidden flex items-center gap-2 pb-0.5">
+          <Zap
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: isLowEnergy ? '#ef4444' : accentHex }}
+            aria-hidden="true"
+          />
+          <span className="text-xs font-medium text-[#cbc6bc] shrink-0 whitespace-nowrap font-mono tabular-nums">
+            Energi <strong className={isLowEnergy ? 'text-[#ef4444]' : 'text-[#f3f1ec]'}>{energy}/{maxEnergy}</strong>
+          </span>
+          <div
+            className="flex-1 h-1.5 rounded-full bg-[#1a1a24] overflow-hidden"
+            role="progressbar"
+            aria-label="Energi"
+            aria-valuenow={energy}
+            aria-valuemin={0}
+            aria-valuemax={maxEnergy}
+          >
+            <div
+              className="h-full rounded-full transition-[width,background-color] duration-200"
+              style={{
+                width: `${energyPct}%`,
+                backgroundColor: isLowEnergy ? '#ef4444' : accentHex,
+              }}
+            />
           </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleMute();
-            }}
-            aria-label={muted ? 'Aktifkan suara' : 'Bisukan suara'}
-            title={muted ? 'Aktifkan suara (M)' : 'Bisukan suara (M)'}
-            className="press-scale w-9 h-9 min-[400px]:w-11 min-[400px]:h-11 rounded-lg bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] flex items-center justify-center text-[#b8b3a8] hover:text-[#f3f1ec] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b]"
-          >
-            {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenSettings();
-            }}
-            aria-label="Pengaturan & Ekspor Simpanan"
-            title="Pengaturan & Cadangan"
-            className="relative press-scale w-9 h-9 min-[400px]:w-11 min-[400px]:h-11 rounded-lg bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] flex items-center justify-center text-[#b8b3a8] hover:text-[#f59e0b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b]"
-          >
-            <Settings className="w-4 h-4" aria-hidden="true" />
-            {backupDue && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#f59e0b]"
-              />
-            )}
-          </button>
-
           <button
             type="button"
             onClick={(e) => {
@@ -268,24 +331,24 @@ export function TopStatusBar({
             }}
             aria-label="Permainan Baru"
             title="Permainan Baru"
-            className="press-scale w-9 h-9 min-[400px]:w-11 min-[400px]:h-11 rounded-lg bg-[#1a1a24] hover:bg-[#242433] border border-white/[0.06] flex items-center justify-center text-[#b8b3a8] hover:text-[#ef4444] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ef4444]"
+            className="press-scale min-w-[48px] min-h-[48px] -my-2 rounded-xl flex items-center justify-center text-[#9e9a91] hover:text-[#ef4444] shrink-0"
           >
-            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Mobile compact buff bar */}
+      {/* Compact buff bar on < lg viewports */}
       {activeBuffs.length > 0 && (
         <div
-          className="md:hidden border-t border-white/[0.05] px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto"
+          className="lg:hidden border-t border-white/[0.05] px-2.5 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
           aria-label="Buff Misi Aktif"
         >
           <span className="text-[10px] font-medium text-[#9e9a91] shrink-0">Buff:</span>
           {activeBuffs.map(({ id, label, color, Icon }) => (
             <span
               key={id}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1a1a24] border border-white/[0.08] text-[10px] font-medium text-[#e6e2d8] shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1a1a24] border border-white/[0.08] text-[11px] font-medium text-[#e6e2d8] shrink-0 whitespace-nowrap"
             >
               <Icon className="w-3 h-3 shrink-0" style={{ color }} aria-hidden="true" />
               <span>{label}</span>

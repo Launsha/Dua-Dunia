@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, Check, Crown, Home, Lock, Palette, Sofa, Sparkles, Wrench } from 'lucide-react';
 import { GameConfig, HOME_FURNITURE, HOME_ROOMS, HOME_TIERS, WALL_THEMES } from '../game/config';
 import {
-  formatRupiah,
+  formatCompactRupiah,
   getHomeBonuses,
   getHomeComfortScore,
   getHomeLuxuryCost,
@@ -61,11 +61,11 @@ export function FantasyHomeSection({
         }}
       >
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1 min-w-0">
+          <div className="space-y-1 min-w-0 flex-1">
             <p className="text-[11px] font-semibold tracking-wide" style={{ color: activeTheme.accentHex }}>
               Desa Fantasi · {currentTier ? `${currentTier.name} (${activeTheme.name})` : 'Belum Memiliki Rumah'}
             </p>
-            <h2 className="font-['Fraunces',Georgia,serif] text-xl font-semibold text-[#f3f1ec] flex items-center gap-2">
+            <h2 className="font-['Fraunces',Georgia,serif] text-xl font-semibold text-[#f3f1ec] flex items-center gap-2 min-w-0">
               <Home className="w-5 h-5 shrink-0" style={{ color: activeTheme.accentHex }} aria-hidden="true" />
               <span className="truncate">{currentTier ? home.customName : 'Hunian Pengelana'}</span>
             </h2>
@@ -76,7 +76,7 @@ export function FantasyHomeSection({
             </p>
             {favDecor && (
               <p className="text-xs text-[#e6e2d8] flex items-center gap-1.5 pt-0.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" aria-hidden="true" />
+                <Sparkles className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" aria-hidden="true" />
                 <span>Dekorasi Favorit: {favDecor.name}</span>
               </p>
             )}
@@ -90,9 +90,9 @@ export function FantasyHomeSection({
                   setNameDraft(home.customName);
                   setEditingCustom((prev) => !prev);
                 }}
-                className="press-scale min-h-[42px] px-3.5 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.1] text-xs font-semibold text-[#f3f1ec] flex items-center gap-1.5"
+                className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#242433] border border-white/[0.1] text-xs font-semibold text-[#f3f1ec] flex items-center gap-1.5"
               >
-                <Palette className="w-3.5 h-3.5" style={{ color: activeTheme.accentHex }} aria-hidden="true" />
+                <Palette className="w-4 h-4 shrink-0" style={{ color: activeTheme.accentHex }} aria-hidden="true" />
                 <span>{editingCustom ? 'Tutup Ubah Tampilan' : 'Ubah Nama & Tema'}</span>
               </button>
             </div>
@@ -102,23 +102,23 @@ export function FantasyHomeSection({
         {/* Upkeep Alert / Status */}
         {currentTier && (
           <div
-            className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
               home.upkeepUnpaid
                 ? 'bg-[#ef4444]/12 border-[#ef4444]/40'
                 : 'bg-[#0f0f14]/80 border-white/[0.06]'
             }`}
           >
-            <div className="flex items-start gap-2.5 text-xs">
+            <div className="flex items-start gap-2.5 text-xs min-w-0 flex-1">
               {home.upkeepUnpaid ? (
                 <AlertTriangle className="w-4 h-4 text-[#ef4444] shrink-0 mt-0.5" aria-hidden="true" />
               ) : (
                 <Check className="w-4 h-4 text-[#4ade80] shrink-0 mt-0.5" aria-hidden="true" />
               )}
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 min-w-0">
                 <p className="font-semibold text-[#f3f1ec]">
                   {home.upkeepUnpaid
                     ? 'Tunggakan Perawatan Mingguan! Semua bonus ruangan & kenyamanan dinonaktifkan.'
-                    : `Perawatan 7 Hari sekali: ${formatRupiah(currentTier.weeklyUpkeep)} (Hari ke-${home.upkeepPaidDay + GameConfig.HOME_UPKEEP_INTERVAL_DAYS})`}
+                    : `Perawatan 7 Hari sekali: ${formatCompactRupiah(currentTier.weeklyUpkeep)} (Hari ke-${home.upkeepPaidDay + GameConfig.HOME_UPKEEP_INTERVAL_DAYS})`}
                 </p>
                 {homeBonuses.active && (
                   <p className="text-[#a8a49c]">
@@ -135,9 +135,9 @@ export function FantasyHomeSection({
                 type="button"
                 disabled={player.money < currentTier.weeklyUpkeep}
                 onClick={onPayHomeUpkeep}
-                className="press-scale min-h-[44px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
+                className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
               >
-                Lunasi ({formatRupiah(currentTier.weeklyUpkeep)})
+                Lunasi ({formatCompactRupiah(currentTier.weeklyUpkeep)})
               </button>
             )}
           </div>
@@ -145,10 +145,10 @@ export function FantasyHomeSection({
 
         {/* Home Luxury Upgrade Card */}
         {currentTier && (
-          <div className="rounded-xl bg-[#0f0f14]/85 border border-[#f59e0b]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
+          <div className="rounded-2xl bg-[#0f0f14]/85 border border-[#f59e0b]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#f59e0b] flex items-center gap-1.5">
-                <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                <Crown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>Tingkat Kemewahan Rumah: Lv {luxuryLv}/10</span>
               </div>
               <p className="text-xs text-[#a8a49c]">
@@ -159,16 +159,16 @@ export function FantasyHomeSection({
               type="button"
               disabled={!canUpgradeLuxury}
               onClick={onUpgradeHomeLuxury}
-              className="press-scale min-h-[42px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
+              className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#242433] disabled:text-[#7c7870] text-[#0f0f14] text-xs font-semibold shrink-0 whitespace-nowrap"
             >
-              {luxuryLv >= 10 ? 'Kemewahan Maksimal' : `Tingkatkan (${formatRupiah(luxuryCost)})`}
+              {luxuryLv >= 10 ? 'Kemewahan Maksimal' : `Tingkatkan (${formatCompactRupiah(luxuryCost)})`}
             </button>
           </div>
         )}
 
         {/* Customization Panel */}
         {currentTier && editingCustom && (
-          <div className="rounded-xl bg-[#0f0f14] border border-white/[0.08] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#0f0f14] border border-white/[0.08] p-4 space-y-3">
             <div className="space-y-1.5">
               <label htmlFor="home-custom-name" className="block text-xs font-semibold text-[#cbc6bc]">
                 Nama Rumah
@@ -180,7 +180,7 @@ export function FantasyHomeSection({
                   maxLength={28}
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
-                  className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#1a1a24] border border-white/[0.1] text-sm text-[#f3f1ec] focus-visible:outline-2 focus-visible:outline-[#8b5cf6]"
+                  className="flex-1 min-h-[48px] px-3 rounded-xl bg-[#1a1a24] border border-white/[0.1] text-sm text-[#f3f1ec] focus-visible:outline-2 focus-visible:outline-[#8b5cf6]"
                 />
                 <button
                   type="button"
@@ -188,7 +188,7 @@ export function FantasyHomeSection({
                     onCustomizeHome({ customName: nameDraft });
                     setEditingCustom(false);
                   }}
-                  className="press-scale min-h-[42px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-xs font-semibold whitespace-nowrap"
+                  className="press-scale min-h-[48px] px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-xs font-semibold whitespace-nowrap"
                 >
                   Simpan Nama
                 </button>
@@ -205,7 +205,7 @@ export function FantasyHomeSection({
                       key={theme.id}
                       type="button"
                       onClick={() => onCustomizeHome({ wallTheme: theme.id })}
-                      className={`press-scale min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                      className={`press-scale min-h-[48px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
                         selected ? 'border-white text-[#f3f1ec]' : 'border-white/[0.08] text-[#a8a49c]'
                       }`}
                       style={{ backgroundColor: theme.surfaceTintHex }}
@@ -247,17 +247,18 @@ export function FantasyHomeSection({
               >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5">
-                      {!meetsLevel && <Lock className="w-4 h-4 text-[#8e8a82]" aria-hidden="true" />}
-                      <span>{tier.name}</span>
+                    <h4 className="text-base font-semibold text-[#f3f1ec] flex items-center gap-1.5 min-w-0">
+                      {!meetsLevel && <Lock className="w-4 h-4 text-[#8e8a82] shrink-0" aria-hidden="true" />}
+                      <span className="truncate">{tier.name}</span>
                     </h4>
-                    <span className="text-xs font-mono text-[#a78bfa]">
+                    <span className="text-xs font-mono text-[#a78bfa] shrink-0">
                       {isCurrent ? 'Aktif' : `Lv ${tier.unlockLevel}+`}
                     </span>
                   </div>
                   <p className="text-xs text-[#a8a49c]">{tier.subtitle}</p>
                   <p className="text-xs text-[#cbc6bc] font-mono tabular-nums pt-0.5">
-                    Maks Kamar Lv {tier.maxRoomLevel} · {tier.furnitureSlots} Slot Dekorasi · Perawatan {formatRupiah(tier.weeklyUpkeep)}/7hr
+                    Maks Kamar Lv {tier.maxRoomLevel} · {tier.furnitureSlots} Slot Dekorasi · Perawatan{' '}
+                    {formatCompactRupiah(tier.weeklyUpkeep)}/7hr
                   </p>
                 </div>
 
@@ -265,7 +266,7 @@ export function FantasyHomeSection({
                   type="button"
                   disabled={!canBuy}
                   onClick={() => onBuyHome(tier.id)}
-                  className="press-scale min-h-[44px] w-full px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-xs font-semibold"
+                  className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-[#242433] disabled:text-[#7c7870] text-white text-xs font-semibold"
                 >
                   {isCurrent
                     ? 'Hunian Saat Ini'
@@ -273,7 +274,7 @@ export function FantasyHomeSection({
                       ? 'Sudah Ditingkatkan'
                       : !meetsLevel
                         ? `Buka di Level ${tier.unlockLevel}`
-                        : `Beli (${formatRupiah(tier.price)})`}
+                        : `Beli (${formatCompactRupiah(tier.price)})`}
                 </button>
               </div>
             );
@@ -303,8 +304,8 @@ export function FantasyHomeSection({
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-base font-semibold text-[#f3f1ec]">{room.name}</h4>
-                      <span className="text-xs font-mono text-[#f59e0b]">
+                      <h4 className="text-base font-semibold text-[#f3f1ec] min-w-0 truncate">{room.name}</h4>
+                      <span className="text-xs font-mono text-[#f59e0b] shrink-0">
                         Lv {curLv}/{room.maxLevel}
                       </span>
                     </div>
@@ -316,13 +317,13 @@ export function FantasyHomeSection({
                     type="button"
                     disabled={!canUpgrade}
                     onClick={() => onUpgradeRoom(room.id)}
-                    className="press-scale min-h-[44px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-[#f3f1ec] text-xs font-semibold"
+                    className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#f59e0b] hover:text-[#0f0f14] disabled:opacity-45 text-[#f3f1ec] text-xs font-semibold"
                   >
                     {curLv >= room.maxLevel
                       ? 'Level Maksimal'
                       : isMaxed
                         ? `Tingkatkan Hunian (Batas Lv ${maxAllowed})`
-                        : `Bangun ke Lv ${curLv + 1} (${formatRupiah(cost)})`}
+                        : `Bangun ke Lv ${curLv + 1} (${formatCompactRupiah(cost)})`}
                   </button>
                 </div>
               );
@@ -360,11 +361,11 @@ export function FantasyHomeSection({
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-semibold text-[#f3f1ec]">{furn.name}</h4>
-                      <span className="text-xs font-mono text-[#f59e0b]">+{furn.comfortPoints} Nyaman</span>
+                      <h4 className="text-sm font-semibold text-[#f3f1ec] min-w-0 truncate">{furn.name}</h4>
+                      <span className="text-xs font-mono text-[#f59e0b] shrink-0">+{furn.comfortPoints} Nyaman</span>
                     </div>
                     <p className="text-xs text-[#a8a49c]">{furn.description}</p>
-                    <p className="text-xs font-mono text-[#cbc6bc]">Harga: {formatRupiah(furn.price)}</p>
+                    <p className="text-xs font-mono text-[#cbc6bc]">Harga: {formatCompactRupiah(furn.price)}</p>
                   </div>
 
                   {placed ? (
@@ -373,7 +374,7 @@ export function FantasyHomeSection({
                         type="button"
                         disabled={isFavorite}
                         onClick={() => onCustomizeHome({ favoriteDecorId: furn.id })}
-                        className="press-scale min-h-[42px] flex-1 px-3 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#8b5cf6]/25 disabled:border-[#f59e0b]/40 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
+                        className="press-scale min-h-[48px] flex-1 px-3 py-2 rounded-xl bg-[#0f0f14] hover:bg-[#8b5cf6]/25 disabled:border-[#f59e0b]/40 border border-white/[0.08] text-xs font-semibold text-[#f3f1ec]"
                       >
                         {isFavorite ? 'Favorit Aktif' : 'Jadikan Favorit'}
                       </button>
@@ -383,9 +384,9 @@ export function FantasyHomeSection({
                       type="button"
                       disabled={!canBuy}
                       onClick={() => onBuyFurniture(furn.id)}
-                      className="press-scale min-h-[42px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-white text-xs font-semibold"
+                      className="press-scale min-h-[48px] w-full px-4 py-2 rounded-xl bg-[#242433] hover:bg-[#8b5cf6] disabled:opacity-45 text-white text-xs font-semibold"
                     >
-                      {slotsFull ? 'Slot Dekorasi Penuh' : `Pasang (${formatRupiah(furn.price)})`}
+                      {slotsFull ? 'Slot Dekorasi Penuh' : `Pasang (${formatCompactRupiah(furn.price)})`}
                     </button>
                   )}
                 </div>

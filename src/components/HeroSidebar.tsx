@@ -227,7 +227,7 @@ export function HeroSidebar({ save, onVersionTap }: HeroSidebarProps) {
         <button
           type="button"
           onClick={onVersionTap}
-          className="text-center text-[11px] font-mono text-[#7c7870] hover:text-[#a8a49c] py-1 select-none"
+          className="min-h-[48px] text-center text-[11px] font-mono text-[#7c7870] hover:text-[#a8a49c] px-3 rounded-xl select-none"
         >
           Dua Dunia v6.0.0 · Skala Level 1–1000
         </button>

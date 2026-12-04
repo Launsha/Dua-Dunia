@@ -5,10 +5,22 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duadunia.app.config.BusinessId
 import com.duadunia.app.config.FriendId
+import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.HomeTierId
+import com.duadunia.app.config.PartnerMood
+import com.duadunia.app.config.QuestDifficulty
+import com.duadunia.app.config.RelationshipCatalog
+import com.duadunia.app.config.RelationshipConfig
+import com.duadunia.app.config.RelationshipStage
 import com.duadunia.app.config.RoomId
 import com.duadunia.app.config.ScaleConfig
+import com.duadunia.app.config.SkillId
 import com.duadunia.app.config.WallThemeId
+import com.duadunia.app.config.formatCompactNumber
+import com.duadunia.app.config.getCareerRankMeta
+import com.duadunia.app.config.getHeroTier
+import com.duadunia.app.config.getMaxTotalSkillLevel
+import com.duadunia.app.config.getTierMeta
 import com.duadunia.app.config.validateProgressionRequirements
 import com.duadunia.app.data.backup.ParseImportResult
 import com.duadunia.app.data.backup.SaveBackupManager
@@ -42,11 +54,18 @@ import com.duadunia.app.engine.clearRelationshipScene
 import com.duadunia.app.engine.customizeBusiness
 import com.duadunia.app.engine.customizeHome
 import com.duadunia.app.engine.depositBank
+import com.duadunia.app.engine.getHomeState
+import com.duadunia.app.engine.getQuickTasks
+import com.duadunia.app.engine.getStringBoolMap
+import com.duadunia.app.engine.getStringIntMap
 import com.duadunia.app.engine.giveRelationshipGift
 import com.duadunia.app.engine.goOnRelationshipDate
 import com.duadunia.app.engine.helpRelationshipQuest
 import com.duadunia.app.engine.hireBusinessManager
 import com.duadunia.app.engine.interactRelationshipChat
+import com.duadunia.app.engine.parseRelConflict
+import com.duadunia.app.engine.parseRelScene
+import com.duadunia.app.engine.parseRelationshipsMap
 import com.duadunia.app.engine.payHomeUpkeep
 import com.duadunia.app.engine.proposeRelationshipConfession
 import com.duadunia.app.engine.resolveRelationshipConflict
@@ -62,21 +81,45 @@ import com.duadunia.app.engine.useVillageHealer
 import com.duadunia.app.engine.useVillageTrainer
 import com.duadunia.app.engine.visitRegionLocation
 import com.duadunia.app.engine.withdrawBank
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class MainTab {
-    REAL, FANTASY, RELATIONSHIPS, INVENTORY, LOG
+    REAL, FANTASY, RELATIONSHIPS, INVENTORY
 }
+
+enum class AppSubScreen {
+    NONE, LOG, SETTINGS
+}
+
+data class TabAttentionBadges(
+    val real: Boolean = false,
+    val fantasy: Boolean = false,
+    val relationships: Boolean = false,
+    val inventory: Boolean = false,
+    val log: Boolean = false,
+    val settings: Boolean = false
+)
 
 data class GameUiState(
     val isReady: Boolean = false,
     val showTitleScreen: Boolean = false,
     val activeTab: MainTab = MainTab.REAL,
+    val subScreen: AppSubScreen = AppSubScreen.NONE,
+    val selectedSubTabByTab: Map<String, String> = mapOf(
+        "REAL" to "DAILY",
+        "FANTASY" to "MAP",
+        "RELATIONSHIPS" to "ALL",
+        "INVENTORY" to "ALL",
+        "LOG" to "LOG"
+    ),
     val muted: Boolean = false,
     val player: PlayerEntity = PlayerEntity(),
     val itemsById: Map<String, ItemEntity> = emptyMap(),
@@ -87,36 +130,48 @@ data class GameUiState(
     val preImportBackup: BackupEntity? = null,
     val lastBattleReport: BattleReport? = null,
     val lastExploreOutcome: ExploreOutcome? = null,
-    val feedbackMessage: String? = null,
-    val feedbackIsError: Boolean = false,
-    val showNewGameDialog: Boolean = false,
-    val showEndingDialog: Boolean = false,
-    val showQuickRecoverySheet: Boolean = false,
-    val showSettingsDialog: Boolean = false,
+    val popupState: PopupManagerState = PopupManagerState(),
+    val badges: TabAttentionBadges = TabAttentionBadges(),
     val dismissedBackupReminderDay: Int = -1,
     val pendingImportPreview: SaveImportPreview? = null,
     val pendingImportError: String? = null,
-    val lastSelfTestReport: SelfTestReport? = null
+    val lastSelfTestReport: SelfTestReport? = null,
+    val versionTapCount: Int = 0
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = GameRepository(DuaDuniaDatabase.getInstance(application))
     val engine = GameEngine()
+    private val popupReducer = PopupQueueReducer()
 
     private val activeTab = MutableStateFlow(MainTab.REAL)
+    private val subScreen = MutableStateFlow(AppSubScreen.NONE)
+    private val selectedSubTabByTab = MutableStateFlow(
+        mapOf(
+            "REAL" to "DAILY",
+            "FANTASY" to "MAP",
+            "RELATIONSHIPS" to "ALL",
+            "INVENTORY" to "ALL",
+            "LOG" to "LOG"
+        )
+    )
     private val muted = MutableStateFlow(false)
     private val showTitleScreen = MutableStateFlow(false)
     private val lastBattleReport = MutableStateFlow<BattleReport?>(null)
     private val lastExploreOutcome = MutableStateFlow<ExploreOutcome?>(null)
-    private val feedback = MutableStateFlow<Pair<String, Boolean>?>(null)
-    private val showNewGameDialog = MutableStateFlow(false)
-    private val showEndingDialog = MutableStateFlow(false)
-    private val showQuickRecoverySheet = MutableStateFlow(false)
-    private val showSettingsDialog = MutableStateFlow(false)
+    private val popupState = MutableStateFlow(PopupManagerState())
+    private val hasUnseenInventory = MutableStateFlow(false)
+    private val hasUnreadLog = MutableStateFlow(false)
     private val dismissedBackupReminderDay = MutableStateFlow(-1)
     private val pendingImportPreview = MutableStateFlow<SaveImportPreview?>(null)
     private val pendingImportError = MutableStateFlow<String?>(null)
     private val lastSelfTestReport = MutableStateFlow<SelfTestReport?>(null)
+    private val versionTapCount = MutableStateFlow(0)
+
+    private var popupSchedulerJob: Job? = null
+    private var toastPrunerJob: Job? = null
+    private var lastHandledPendingEventId: String? = null
+    private var lastHandledRelConflictId: String? = null
 
     private val baseDataFlow = combine(
         repository.playerFlow,
@@ -138,21 +193,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         ExtraSnapshot(data, backups, isMuted, titleScreen, dismissedDay)
     }
 
+    private val navStateFlow = combine(
+        activeTab,
+        subScreen,
+        selectedSubTabByTab,
+        hasUnseenInventory,
+        hasUnreadLog
+    ) { tab, sub, subTabs, unseenInv, unreadLog ->
+        NavSnapshot(tab, sub, subTabs, unseenInv, unreadLog)
+    }
+
     private val reportStateFlow = combine(
         lastBattleReport,
         lastExploreOutcome,
-        lastSelfTestReport
-    ) { battle, explore, selfTest ->
-        Triple(battle, explore, selfTest)
-    }
-
-    private val modalStateFlow = combine(
-        showNewGameDialog,
-        showEndingDialog,
-        showQuickRecoverySheet,
-        showSettingsDialog
-    ) { newGameDlg, endingDlg, quickRec, settingsDlg ->
-        ModalSnapshot(newGameDlg, endingDlg, quickRec, settingsDlg)
+        lastSelfTestReport,
+        versionTapCount
+    ) { battle, explore, selfTest, vCount ->
+        ReportSnapshot(battle, explore, selfTest, vCount)
     }
 
     private val importUiFlow = combine(
@@ -164,40 +221,45 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<GameUiState> = combine(
         extraDataFlow,
-        activeTab,
+        navStateFlow,
         reportStateFlow,
-        feedback,
-        combine(modalStateFlow, importUiFlow) { m, imp -> m to imp }
-    ) { extra, tab, reports, fb, modalPair ->
+        popupState,
+        importUiFlow
+    ) { extra, nav, reports, popups, imp ->
         val data = extra.data
-        val modals = modalPair.first
-        val imp = modalPair.second
+        val player = data.player ?: PlayerEntity()
+        val itemsById = data.items.associateBy { it.id }
         val autosaves = extra.backups.filter { it.kind == "AUTOSAVE" }
         val preImport = extra.backups.firstOrNull { it.kind == "PRE_IMPORT" }
+        val badges = computeBadges(
+            player = player,
+            inventory = data.inventory,
+            hasUnseenInventory = nav.hasUnseenInventory,
+            hasUnreadLog = nav.hasUnreadLog
+        )
         GameUiState(
             isReady = data.player != null,
             showTitleScreen = extra.showTitleScreen,
-            activeTab = tab,
+            activeTab = nav.activeTab,
+            subScreen = nav.subScreen,
+            selectedSubTabByTab = nav.selectedSubTabByTab,
             muted = extra.muted,
-            player = data.player ?: PlayerEntity(),
-            itemsById = data.items.associateBy { it.id },
+            player = player,
+            itemsById = itemsById,
             inventory = data.inventory,
             logs = data.logs,
             battleHistory = data.battleHistory,
             autosaves = autosaves,
             preImportBackup = preImport,
-            lastBattleReport = reports.first,
-            lastExploreOutcome = reports.second,
-            feedbackMessage = fb?.first,
-            feedbackIsError = fb?.second ?: false,
-            showNewGameDialog = modals.showNewGameDialog,
-            showEndingDialog = modals.showEndingDialog,
-            showQuickRecoverySheet = modals.showQuickRecoverySheet,
-            showSettingsDialog = modals.showSettingsDialog,
+            lastBattleReport = reports.battle,
+            lastExploreOutcome = reports.explore,
+            popupState = popups,
+            badges = badges,
             dismissedBackupReminderDay = extra.dismissedBackupReminderDay,
             pendingImportPreview = imp.first,
             pendingImportError = imp.second,
-            lastSelfTestReport = reports.third
+            lastSelfTestReport = reports.selfTest,
+            versionTapCount = reports.versionTapCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -211,6 +273,153 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val hadExistingSave = repository.ensureInitialized()
             showTitleScreen.value = !hadExistingSave
         }
+        viewModelScope.launch {
+            repository.playerFlow.collect { player ->
+                if (player == null || showTitleScreen.value) return@collect
+                val pendingId = player.pendingEventId
+                if (pendingId != null && pendingId != lastHandledPendingEventId) {
+                    val event = GameCatalog.randomEventsById[pendingId]
+                    if (event != null) {
+                        lastHandledPendingEventId = pendingId
+                        enqueuePopup(
+                            payload = PopupPayload.RandomEventPopup(event),
+                            dedupKey = "event_${event.id}_${player.day}"
+                        )
+                    }
+                } else if (pendingId == null) {
+                    lastHandledPendingEventId = null
+                    popupState.update { popupReducer.dismissByKind(it, "RANDOM_EVENT") }
+                }
+
+                val conflict = if (player.pendingRelConflictJson.isNotBlank()) {
+                    parseRelConflict(player.pendingRelConflictJson)
+                } else null
+                if (conflict != null && conflict.id != lastHandledRelConflictId) {
+                    lastHandledRelConflictId = conflict.id
+                    enqueuePopup(
+                        payload = PopupPayload.RelConflictPopup(conflict),
+                        dedupKey = "conflict_${conflict.id}"
+                    )
+                } else if (conflict == null) {
+                    lastHandledRelConflictId = null
+                    popupState.update { popupReducer.dismissByKind(it, "REL_CONFLICT") }
+                }
+            }
+        }
+    }
+
+    private fun computeBadges(
+        player: PlayerEntity,
+        inventory: List<InventoryEntity>,
+        hasUnseenInventory: Boolean,
+        hasUnreadLog: Boolean
+    ): TabAttentionBadges {
+        val quickTasksReady = engine.getQuickTasks(player).any { it.currentCount >= it.targetCount && !it.claimed }
+        val weekendReady = player.day % 7 == 0 && player.weekendActionClaimedDay != player.day
+        val rank = player.careerRank.coerceIn(1, ScaleConfig.MAX_CAREER_RANK)
+        val careerMeta = getCareerRankMeta(rank, getMaxTotalSkillLevel())
+        val skillSum = GameCatalog.skills.sumOf { engine.getSkillLevel(player, it.id) }
+        val heroTier = getHeroTier(player.heroLevel)
+        val canPromote = rank < ScaleConfig.MAX_CAREER_RANK &&
+            player.daysWorkedTotal >= careerMeta.daysNeededForNext &&
+            skillSum >= careerMeta.skillSumNeededForNext &&
+            heroTier >= careerMeta.minHeroTierForNext &&
+            player.totalMoneyEarned >= careerMeta.minTotalMoneyEarnedForNext &&
+            player.day >= careerMeta.minDaysPlayedForNext
+
+        val home = engine.getHomeState(player)
+        val bountiesReady = engine.getBounties(player).any { it.currentCount >= it.targetCount && !it.claimed }
+        val repMap = engine.getStringIntMap(player.regionReputationJson)
+        val repClaimed = engine.getStringBoolMap(player.regionRepMilestonesJson)
+        val repReady = GameCatalog.regions.any { reg ->
+            (repMap[reg.id] ?: 0) >= ScaleConfig.REGION_REP_MILESTONE_STEP && repClaimed[reg.id] != true
+        }
+        val bestiaryMap = engine.getBestiaryMap(player)
+        val bestiaryClaimed = engine.getBestiaryMilestonesMap(player)
+        val bestiaryReady = GameCatalog.bestiaryMilestones.any { m ->
+            val count = bestiaryMap[m.enemyType.name] ?: 0
+            count >= m.targetKills && bestiaryClaimed["${m.enemyType.name}_${m.targetKills}"] != true
+        }
+
+        val rels = parseRelationshipsMap(player.relationshipsJson)
+        val relConflict = player.pendingRelConflictJson.isNotBlank()
+        val partnerCount = rels.values.count { it.isPartner }
+        val canConfess = partnerCount < RelationshipConfig.MAX_PARTNERS && rels.values.any { entry ->
+            !entry.isPartner &&
+                RelationshipCatalog.stageFor(entry.affection, false) == RelationshipStage.CLOSE &&
+                entry.affection >= RelationshipConfig.CONFESSION_ACCEPT_MIN
+        }
+        val upsetPartner = rels.values.any { it.isPartner && it.mood == PartnerMood.UPSET }
+
+        val mapFragQty = inventory.find { it.itemId == "item_map_fragment" }?.quantity ?: 0
+
+        return TabAttentionBadges(
+            real = quickTasksReady || weekendReady || canPromote,
+            fantasy = home.upkeepUnpaid || bountiesReady || repReady || bestiaryReady,
+            relationships = relConflict || canConfess || upsetPartner,
+            inventory = mapFragQty > 0 || hasUnseenInventory,
+            log = hasUnreadLog,
+            settings = SaveBackupManager.isBackupReminderDue(player)
+        )
+    }
+
+    fun recordUserTap() {
+        val now = System.currentTimeMillis()
+        popupState.update { popupReducer.recordTap(it, now) }
+        schedulePopupPromotion()
+    }
+
+    private fun enqueuePopup(
+        payload: PopupPayload,
+        dedupKey: String = payload.kindKey,
+        bypassCooldown: Boolean = payload.defaultBypassCooldown
+    ) {
+        val now = System.currentTimeMillis()
+        popupState.update { popupReducer.enqueue(it, payload, dedupKey, bypassCooldown, now) }
+        schedulePopupPromotion()
+    }
+
+    private fun schedulePopupPromotion() {
+        popupSchedulerJob?.cancel()
+        popupSchedulerJob = viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val wait = popupReducer.nextWaitMs(popupState.value, now) ?: return@launch
+            if (wait > 0L) {
+                delay(wait)
+            }
+            popupState.update { popupReducer.promoteIfReady(it, System.currentTimeMillis()) }
+        }
+    }
+
+    fun showToast(text: String, isError: Boolean = false) {
+        val now = System.currentTimeMillis()
+        popupState.update { popupReducer.pushToast(it, text, isError, now) }
+        scheduleToastPruner()
+    }
+
+    private fun scheduleToastPruner() {
+        toastPrunerJob?.cancel()
+        toastPrunerJob = viewModelScope.launch {
+            while (popupState.value.toasts.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val earliest = popupState.value.toasts.minOfOrNull { it.createdAtMs } ?: break
+                val wait = ((earliest + PopupConfig.TOAST_AUTO_DISMISS_MS) - now).coerceAtLeast(100L)
+                delay(wait)
+                popupState.update { popupReducer.pruneToasts(it, System.currentTimeMillis()) }
+            }
+        }
+    }
+
+    fun dismissToast(id: Long) {
+        popupState.update { popupReducer.dismissToast(it, id) }
+    }
+
+    fun dismissActivePopup(force: Boolean = false) {
+        popupState.update { state ->
+            val updated = popupReducer.dismissActive(state, force)
+            popupReducer.recordTap(updated, System.currentTimeMillis())
+        }
+        schedulePopupPromotion()
     }
 
     fun startNewAdventure() {
@@ -219,6 +428,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: MainTab) {
         activeTab.value = tab
+        subScreen.value = AppSubScreen.NONE
+        if (tab == MainTab.INVENTORY) {
+            hasUnseenInventory.value = false
+        }
+    }
+
+    fun selectSubTab(sectionKey: String, subTabKey: String) {
+        selectedSubTabByTab.update { it + (sectionKey to subTabKey) }
+    }
+
+    fun openLogSubScreen() {
+        subScreen.value = AppSubScreen.LOG
+        hasUnreadLog.value = false
+    }
+
+    fun openSettings() {
+        pendingImportError.value = null
+        subScreen.value = AppSubScreen.SETTINGS
+    }
+
+    fun closeSubScreen() {
+        subScreen.value = AppSubScreen.NONE
+    }
+
+    fun handleVersionTap() {
+        val next = versionTapCount.value + 1
+        if (next >= 7) {
+            versionTapCount.value = 0
+            openDebugMenu()
+        } else {
+            versionTapCount.value = next
+        }
     }
 
     fun toggleMute() {
@@ -226,40 +467,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openQuickRecovery() {
-        showQuickRecoverySheet.value = true
+        enqueuePopup(PopupPayload.QuickRecovery, dedupKey = "quick_recovery", bypassCooldown = true)
     }
 
-    fun closeQuickRecovery() {
-        showQuickRecoverySheet.value = false
+    fun openNewGameDialog() {
+        enqueuePopup(PopupPayload.ConfirmNewGame, dedupKey = "confirm_new_game", bypassCooldown = true)
     }
 
-    fun openSettings() {
-        pendingImportError.value = null
-        showSettingsDialog.value = true
-    }
-
-    fun closeSettings() {
-        showSettingsDialog.value = false
+    fun openDebugMenu() {
+        enqueuePopup(PopupPayload.DebugMenu, dedupKey = "debug_menu", bypassCooldown = true)
     }
 
     fun dismissBackupReminder() {
         dismissedBackupReminderDay.value = uiState.value.player.day
-    }
-
-    fun dismissFeedback() {
-        feedback.value = null
-    }
-
-    fun openNewGameDialog() {
-        showNewGameDialog.value = true
-    }
-
-    fun closeNewGameDialog() {
-        showNewGameDialog.value = false
-    }
-
-    fun dismissEndingDialog() {
-        showEndingDialog.value = false
     }
 
     fun confirmNewGame() {
@@ -267,11 +487,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             repository.resetNewGame()
             lastBattleReport.value = null
             lastExploreOutcome.value = null
-            showNewGameDialog.value = false
-            showEndingDialog.value = false
+            lastHandledPendingEventId = null
+            lastHandledRelConflictId = null
+            hasUnseenInventory.value = false
+            hasUnreadLog.value = false
+            popupState.value = PopupManagerState()
+            subScreen.value = AppSubScreen.NONE
             showTitleScreen.value = false
             activeTab.value = MainTab.REAL
-            feedback.value = "Permainan baru dimulai dari Hari ke-1." to false
+            showToast("Permainan baru dimulai dari Hari ke-1.")
         }
     }
 
@@ -386,8 +610,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.retreatDungeon(state.player, state.inventoryMap(), state.itemsById)
     }
 
-    fun resolveRandomEvent(choiceId: String) = executeMutation { state ->
-        engine.resolveRandomEvent(state.player, state.inventoryMap(), state.itemsById, choiceId)
+    fun resolveRandomEvent(choiceId: String) {
+        popupState.update { popupReducer.dismissByKind(it, "RANDOM_EVENT") }
+        executeMutation { state ->
+            engine.resolveRandomEvent(state.player, state.inventoryMap(), state.itemsById, choiceId)
+        }
     }
 
     // ---- Fantasy Life: Home & Businesses ----
@@ -515,7 +742,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun performRebirth() = executeMutation { state ->
         engine.performRebirth(state.player, state.inventoryMap(), state.itemsById).also { res ->
-            if (res.ok) showEndingDialog.value = false
+            if (res.ok) popupState.update { popupReducer.dismissByKind(it, "ENDING") }
         }
     }
 
@@ -557,18 +784,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.assignPartnerBusiness(state.player, state.inventoryMap(), characterId, businessId)
     }
 
-    fun resolveRelationshipConflict(choice: String) = executeMutation { state ->
-        engine.resolveRelationshipConflict(state.player, state.inventoryMap(), choice)
+    fun resolveRelationshipConflict(choice: String) {
+        popupState.update { popupReducer.dismissByKind(it, "REL_CONFLICT") }
+        executeMutation { state ->
+            engine.resolveRelationshipConflict(state.player, state.inventoryMap(), choice)
+        }
     }
 
-    fun clearRelationshipScene() = executeMutation { state ->
-        engine.clearRelationshipScene(state.player, state.inventoryMap())
+    fun clearRelationshipScene() {
+        popupState.update { popupReducer.dismissByKind(it, "REL_SCENE") }
+        executeMutation { state ->
+            engine.clearRelationshipScene(state.player, state.inventoryMap())
+        }
     }
 
     fun currentSettingsSnapshot(state: GameUiState = uiState.value): SaveSettingsSnapshot {
+        val serializedTab = if (state.subScreen == AppSubScreen.LOG) "LOG" else state.activeTab.name
         return SaveSettingsSnapshot(
             muted = state.muted,
-            activeTab = state.activeTab.name,
+            activeTab = serializedTab,
             autoRestEnabled = state.player.autoRestEnabled,
             autoRestThresholdPct = state.player.autoRestThresholdPct,
             quickBarSlotsJson = state.player.quickBarSlotsJson,
@@ -580,7 +814,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.buildExportJsonAndMarkExported(currentSettingsSnapshot())
             if (res == null) {
-                feedback.value = "Gagal mengekspor data simpanan." to true
+                showToast("Gagal mengekspor data simpanan.", isError = true)
                 return@launch
             }
             dismissedBackupReminderDay.value = uiState.value.player.day
@@ -589,11 +823,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun notifyExportSuccess(message: String) {
-        feedback.value = message to false
+        showToast(message)
     }
 
     fun notifyFeedbackError(message: String) {
-        feedback.value = message to true
+        showToast(message, isError = true)
     }
 
     fun inspectImportJson(rawText: String) {
@@ -605,9 +839,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             is ParseImportResult.Failure -> {
                 pendingImportPreview.value = null
                 pendingImportError.value = res.error
-                if (uiState.value.showTitleScreen) {
-                    feedback.value = res.error to true
-                }
+                showToast(res.error, isError = true)
             }
         }
     }
@@ -627,20 +859,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 currentSettings = currentSettingsSnapshot()
             )
             muted.value = preview.payload.settings.muted
-            activeTab.value = when (preview.payload.settings.activeTab) {
-                "FANTASY" -> MainTab.FANTASY
-                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
-                "INVENTORY" -> MainTab.INVENTORY
-                "LOG" -> MainTab.LOG
-                else -> MainTab.REAL
-            }
+            applyImportedTab(preview.payload.settings.activeTab)
             lastBattleReport.value = null
             lastExploreOutcome.value = null
             pendingImportPreview.value = null
             pendingImportError.value = null
-            showSettingsDialog.value = false
+            popupState.value = PopupManagerState()
             showTitleScreen.value = false
-            feedback.value = "Simpanan berhasil diimpor: Hari ${preview.day}, Level ${preview.heroLevel}." to false
+            showToast("Simpanan berhasil diimpor: Hari ${preview.day}, Level ${preview.heroLevel}.")
         }
     }
 
@@ -648,7 +874,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val backup = uiState.value.preImportBackup ?: return
         val payload = SaveBackupManager.parsePayloadJsonString(backup.payloadJson)
         if (payload == null) {
-            feedback.value = "Cadangan pra-impor rusak atau tidak dapat dibaca." to true
+            showToast("Cadangan pra-impor rusak atau tidak dapat dibaca.", isError = true)
             return
         }
         viewModelScope.launch {
@@ -658,24 +884,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 currentSettings = currentSettingsSnapshot()
             )
             muted.value = payload.settings.muted
-            activeTab.value = when (payload.settings.activeTab) {
-                "FANTASY" -> MainTab.FANTASY
-                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
-                "INVENTORY" -> MainTab.INVENTORY
-                "LOG" -> MainTab.LOG
-                else -> MainTab.REAL
-            }
+            applyImportedTab(payload.settings.activeTab)
             lastBattleReport.value = null
             lastExploreOutcome.value = null
-            showSettingsDialog.value = false
-            feedback.value = "Simpanan sebelumnya dipulihkan (Hari ${backup.day}, Lv ${backup.heroLevel})." to false
+            popupState.value = PopupManagerState()
+            showToast("Simpanan sebelumnya dipulihkan (Hari ${backup.day}, Lv ${backup.heroLevel}).")
         }
     }
 
     fun restoreAutosave(backup: BackupEntity) {
         val payload = SaveBackupManager.parsePayloadJsonString(backup.payloadJson)
         if (payload == null) {
-            feedback.value = "Cadangan otomatis rusak atau tidak dapat dibaca." to true
+            showToast("Cadangan otomatis rusak atau tidak dapat dibaca.", isError = true)
             return
         }
         viewModelScope.launch {
@@ -685,17 +905,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 currentSettings = currentSettingsSnapshot()
             )
             muted.value = payload.settings.muted
-            activeTab.value = when (payload.settings.activeTab) {
-                "FANTASY" -> MainTab.FANTASY
-                "RELATIONSHIPS" -> MainTab.RELATIONSHIPS
-                "INVENTORY" -> MainTab.INVENTORY
-                "LOG" -> MainTab.LOG
-                else -> MainTab.REAL
-            }
+            applyImportedTab(payload.settings.activeTab)
             lastBattleReport.value = null
             lastExploreOutcome.value = null
-            showSettingsDialog.value = false
-            feedback.value = "Cadangan otomatis Hari ${backup.day} (Lv ${backup.heroLevel}) dipulihkan." to false
+            popupState.value = PopupManagerState()
+            showToast("Cadangan otomatis Hari ${backup.day} (Lv ${backup.heroLevel}) dipulihkan.")
+        }
+    }
+
+    private fun applyImportedTab(savedTab: String) {
+        when (savedTab) {
+            "FANTASY" -> {
+                activeTab.value = MainTab.FANTASY
+                subScreen.value = AppSubScreen.NONE
+            }
+            "RELATIONSHIPS" -> {
+                activeTab.value = MainTab.RELATIONSHIPS
+                subScreen.value = AppSubScreen.NONE
+            }
+            "INVENTORY" -> {
+                activeTab.value = MainTab.INVENTORY
+                subScreen.value = AppSubScreen.NONE
+            }
+            "LOG" -> {
+                activeTab.value = MainTab.REAL
+                subScreen.value = AppSubScreen.LOG
+            }
+            else -> {
+                activeTab.value = MainTab.REAL
+                subScreen.value = AppSubScreen.NONE
+            }
         }
     }
 
@@ -729,10 +968,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val current = uiState.value
         if (!current.isReady) return
         val previousDay = current.player.day
-        val previousKeys = current.inventory.map { it.itemId }.toSet()
+        val previousLevel = current.player.heroLevel
+        val previousInv = current.inventoryMap()
+        val previousKeys = previousInv.keys
+        val previousSceneJson = current.player.lastRelSceneJson
         val mutation = block(current)
         if (!mutation.ok) {
-            feedback.value = mutation.message to true
+            showToast(mutation.message, isError = true)
             return
         }
         viewModelScope.launch {
@@ -744,15 +986,98 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     currentSettingsSnapshot(current.copy(player = mutation.player))
                 )
             }
+
             if (mutation.battleReport != null) {
                 lastBattleReport.value = mutation.battleReport
             }
             if (mutation.exploreOutcome != null) {
                 lastExploreOutcome.value = mutation.exploreOutcome
             }
-            if (mutation.endingTriggered) {
-                showEndingDialog.value = true
+
+            // Track tab attention dots
+            if (activeTab.value != MainTab.INVENTORY) {
+                val gainedItem = mutation.updatedInventory.any { (id, qty) -> qty > (previousInv[id] ?: 0) }
+                if (gainedItem) hasUnseenInventory.value = true
             }
+            if (subScreen.value != AppSubScreen.LOG && mutation.logs.isNotEmpty()) {
+                hasUnreadLog.value = true
+            }
+
+            val autoSummary = mutation.autoRunSummary
+            if (autoSummary != null) {
+                // Consolidated Auto-Run Summary popup (no intermediate level-up/boss/goal popups during Auto Run)
+                val qName = mutation.battleReport?.questName ?: "Misi Otomatis"
+                enqueuePopup(
+                    payload = PopupPayload.AutoRunSummaryPopup(
+                        questName = qName,
+                        summary = autoSummary,
+                        finalLevel = mutation.player.heroLevel,
+                        completedGoalTitles = mutation.completedGoalTitles,
+                        unlockToasts = mutation.unlockToasts
+                    ),
+                    dedupKey = "autorun_${System.currentTimeMillis()}"
+                )
+            } else {
+                mutation.battleReport?.let { rep ->
+                    val isBossFight = rep.difficulty == QuestDifficulty.BOSS || rep.questId.startsWith("boss_")
+                    if (isBossFight) {
+                        enqueuePopup(
+                            payload = PopupPayload.BossResult(rep),
+                            dedupKey = "boss_${rep.questId}_${mutation.player.day}_${rep.won}"
+                        )
+                    }
+                    if (rep.leveledUp) {
+                        enqueuePopup(
+                            payload = PopupPayload.LevelUp(
+                                newLevel = rep.newLevel,
+                                questName = rep.questName,
+                                oldLevel = previousLevel
+                            ),
+                            dedupKey = "levelup_${rep.newLevel}"
+                        )
+                    }
+                }
+                if (mutation.completedGoalTitles.isNotEmpty()) {
+                    enqueuePopup(
+                        payload = PopupPayload.GoalCompletePopup(mutation.completedGoalTitles),
+                        dedupKey = "goal_${mutation.completedGoalTitles.joinToString("_")}"
+                    )
+                }
+                mutation.exploreOutcome?.let { outcome ->
+                    if (outcome.type == "HIDDEN_PATH" || outcome.regionCompletedNow) {
+                        enqueuePopup(
+                            payload = PopupPayload.ExploreOutcomePopup(outcome),
+                            dedupKey = "explore_${outcome.title}_${mutation.player.day}"
+                        )
+                    }
+                }
+            }
+
+            if (mutation.endingTriggered) {
+                enqueuePopup(
+                    payload = PopupPayload.Ending(
+                        totalDays = mutation.player.day,
+                        questsWon = mutation.player.questsWon,
+                        totalMoneyEarnedFormatted = engine.formatCompactRupiah(mutation.player.totalMoneyEarned),
+                        canRebirth = mutation.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL &&
+                            (mutation.player.lastBossClearedTier >= 20 ||
+                                engine.getRegionBossClearedMap(mutation.player)["reg_tier_20"] == true)
+                    ),
+                    dedupKey = "ending_${mutation.player.rebirthCount}"
+                )
+            }
+
+            if (mutation.player.lastRelSceneJson.isNotBlank() &&
+                mutation.player.lastRelSceneJson != previousSceneJson
+            ) {
+                parseRelScene(mutation.player.lastRelSceneJson)?.let { scene ->
+                    enqueuePopup(
+                        payload = PopupPayload.RelScenePopup(scene),
+                        dedupKey = "rel_scene_${scene.id}"
+                    )
+                }
+            }
+
             val extras = buildList {
                 addAll(mutation.unlockToasts)
                 if (mutation.completedGoalTitles.isNotEmpty()) {
@@ -764,7 +1089,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 mutation.message
             }
-            feedback.value = finalMsg to false
+            showToast(finalMsg)
         }
     }
 
@@ -788,10 +1113,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val dismissedBackupReminderDay: Int
     )
 
-    private data class ModalSnapshot(
-        val showNewGameDialog: Boolean,
-        val showEndingDialog: Boolean,
-        val showQuickRecoverySheet: Boolean,
-        val showSettingsDialog: Boolean
+    private data class NavSnapshot(
+        val activeTab: MainTab,
+        val subScreen: AppSubScreen,
+        val selectedSubTabByTab: Map<String, String>,
+        val hasUnseenInventory: Boolean,
+        val hasUnreadLog: Boolean
+    )
+
+    private data class ReportSnapshot(
+        val battle: BattleReport?,
+        val explore: ExploreOutcome?,
+        val selfTest: SelfTestReport?,
+        val versionTapCount: Int
     )
 }

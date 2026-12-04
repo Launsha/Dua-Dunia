@@ -3,84 +3,59 @@ package com.duadunia.app
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Backpack
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Work
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.duadunia.app.config.GameCatalog
 import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.data.backup.SaveBackupManager
 import com.duadunia.app.engine.getPlayerMaxEnergy
 import com.duadunia.app.ui.components.BackupReminderBanner
-import com.duadunia.app.ui.components.DebugMenuDialog
 import com.duadunia.app.ui.components.DuaDuniaTitleScreen
-import com.duadunia.app.ui.components.EndingDialog
-import com.duadunia.app.ui.components.NewGameConfirmationDialog
-import com.duadunia.app.ui.components.QuickBar
-import com.duadunia.app.ui.components.QuickRecoveryDialog
-import com.duadunia.app.ui.components.RandomEventDialog
-import com.duadunia.app.ui.components.SettingsBackupDialog
+import com.duadunia.app.ui.components.PopupHost
+import com.duadunia.app.ui.components.ToastStackOverlay
 import com.duadunia.app.ui.components.TopStatusBar
+import com.duadunia.app.ui.components.UnifiedBottomDock
 import com.duadunia.app.ui.screens.FantasyScreen
 import com.duadunia.app.ui.screens.InventoryScreen
 import com.duadunia.app.ui.screens.LogScreen
 import com.duadunia.app.ui.screens.RealWorldScreen
 import com.duadunia.app.ui.screens.RelationshipsScreen
+import com.duadunia.app.ui.screens.SettingsScreen
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.theme.DuaDuniaTheme
+import com.duadunia.app.ui.viewmodel.AppSubScreen
 import com.duadunia.app.ui.viewmodel.GameViewModel
 import com.duadunia.app.ui.viewmodel.MainTab
+import com.duadunia.app.ui.viewmodel.PopupPayload
 import java.io.File
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -94,14 +69,28 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsState()
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
-            val isFantasy = uiState.activeTab == MainTab.FANTASY
-            val activeAccent = if (isFantasy) DuaDuniaColors.FantasyAccent else DuaDuniaColors.RealWorldAccent
+            val isFantasy = uiState.activeTab == MainTab.FANTASY && uiState.subScreen == AppSubScreen.NONE
+            val activeAccent = when {
+                uiState.subScreen == AppSubScreen.LOG -> DuaDuniaColors.FantasyAccent
+                isFantasy -> DuaDuniaColors.FantasyAccent
+                uiState.activeTab == MainTab.RELATIONSHIPS && uiState.subScreen == AppSubScreen.NONE ->
+                    androidx.compose.ui.graphics.Color(0xFFFB7185)
+                else -> DuaDuniaColors.RealWorldAccent
+            }
             val maxEnergy = viewModel.engine.getPlayerMaxEnergy(uiState.player)
-            var versionTapCount by remember { mutableIntStateOf(0) }
-            var showDebugDialog by remember { mutableStateOf(false) }
 
             var pendingExportJson by remember { mutableStateOf<String?>(null) }
             var pendingExportFilename by remember { mutableStateOf<String?>(null) }
+            var bottomDockHeightDp by remember { mutableStateOf(156.dp) }
+            var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+            // Remembered LazyListState per tab & sub-screen
+            val realListState: LazyListState = rememberLazyListState()
+            val fantasyListState: LazyListState = rememberLazyListState()
+            val relListState: LazyListState = rememberLazyListState()
+            val invListState: LazyListState = rememberLazyListState()
+            val logListState: LazyListState = rememberLazyListState()
+            val settingsListState: LazyListState = rememberLazyListState()
 
             val createSaveLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("application/json")
@@ -197,29 +186,87 @@ class MainActivity : ComponentActivity() {
                 SaveBackupManager.isBackupReminderDue(uiState.player)
             }
 
-            LaunchedEffect(uiState.feedbackMessage) {
-                if (uiState.feedbackMessage != null) {
-                    delay(3_200)
-                    viewModel.dismissFeedback()
+            // Back navigation hierarchy: Popup -> Sub-screen -> Root tab (REAL) -> Press twice to exit
+            BackHandler {
+                val activePopup = uiState.popupState.active
+                if (activePopup != null) {
+                    if (activePopup.payload.dismissibleOutside) {
+                        viewModel.dismissActivePopup(false)
+                    } else if (activePopup.payload is PopupPayload.ConfirmNewGame) {
+                        viewModel.dismissActivePopup(true)
+                    }
+                    return@BackHandler
+                }
+                if (uiState.subScreen != AppSubScreen.NONE) {
+                    viewModel.closeSubScreen()
+                    return@BackHandler
+                }
+                if (!uiState.showTitleScreen && uiState.activeTab != MainTab.REAL) {
+                    viewModel.selectTab(MainTab.REAL)
+                    return@BackHandler
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs <= 2_000L) {
+                    finish()
+                } else {
+                    lastBackPressMs = now
+                    viewModel.showToast("Tekan sekali lagi untuk keluar")
                 }
             }
 
             DuaDuniaTheme(isFantasyTab = isFantasy) {
-                if (uiState.showTitleScreen) {
-                    DuaDuniaTitleScreen(
-                        engine = viewModel.engine,
-                        pendingImportPreview = uiState.pendingImportPreview,
-                        pendingImportError = uiState.pendingImportError,
-                        onStartAdventure = viewModel::startNewAdventure,
-                        onPickImportFile = triggerPickImport,
-                        onConfirmImport = viewModel::confirmImportSave,
-                        onCancelImportPreview = viewModel::clearImportPreview
-                    )
-                } else {
-                    Scaffold(
-                        containerColor = DuaDuniaColors.Background,
-                        contentWindowInsets = WindowInsets.safeDrawing,
-                        topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(DuaDuniaColors.Background)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                        viewModel.recordUserTap()
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    if (uiState.showTitleScreen) {
+                        if (uiState.subScreen == AppSubScreen.SETTINGS) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                SettingsScreen(
+                                    uiState = uiState,
+                                    engine = viewModel.engine,
+                                    onBack = viewModel::closeSubScreen,
+                                    onToggleMute = viewModel::toggleMute,
+                                    onSetAutoRest = viewModel::setAutoRestConfig,
+                                    onExportSave = triggerExportSave,
+                                    onShareSave = triggerShareSave,
+                                    onPickImportFile = triggerPickImport,
+                                    onConfirmImport = viewModel::confirmImportSave,
+                                    onCancelImportPreview = viewModel::clearImportPreview,
+                                    onRestorePreImport = viewModel::restorePreImportBackup,
+                                    onRestoreAutosave = viewModel::restoreAutosave,
+                                    onVersionTap = viewModel::handleVersionTap,
+                                    listState = settingsListState,
+                                    bottomPadding = 24.dp
+                                )
+                            }
+                        } else {
+                            DuaDuniaTitleScreen(
+                                engine = viewModel.engine,
+                                pendingImportPreview = uiState.pendingImportPreview,
+                                pendingImportError = uiState.pendingImportError,
+                                onStartAdventure = viewModel::startNewAdventure,
+                                onPickImportFile = triggerPickImport,
+                                onOpenSettings = viewModel::openSettings,
+                                onConfirmImport = viewModel::confirmImportSave,
+                                onCancelImportPreview = viewModel::clearImportPreview
+                            )
+                        }
+                    } else {
+                        val contentBottomPadding = bottomDockHeightDp + 16.dp
+
+                        Column(modifier = Modifier.fillMaxSize()) {
                             TopStatusBar(
                                 day = uiState.player.day,
                                 energy = uiState.player.energy,
@@ -228,99 +275,29 @@ class MainActivity : ComponentActivity() {
                                 moneyCompactFormatted = viewModel.engine.formatCompactRupiah(uiState.player.money),
                                 accentColor = activeAccent,
                                 player = uiState.player,
-                                backupDue = backupDue,
-                                onSettingsClick = viewModel::openSettings,
-                                onNewGameClick = { viewModel.openNewGameDialog() }
+                                subScreen = uiState.subScreen,
+                                badges = uiState.badges,
+                                onLogClick = {
+                                    if (uiState.subScreen == AppSubScreen.LOG) {
+                                        viewModel.closeSubScreen()
+                                    } else {
+                                        viewModel.openLogSubScreen()
+                                    }
+                                },
+                                onSettingsClick = {
+                                    if (uiState.subScreen == AppSubScreen.SETTINGS) {
+                                        viewModel.closeSubScreen()
+                                    } else {
+                                        viewModel.openSettings()
+                                    }
+                                },
+                                onNewGameClick = viewModel::openNewGameDialog
                             )
-                        },
-                        bottomBar = {
-                            NavigationBar(
-                                containerColor = DuaDuniaColors.Surface,
-                                modifier = Modifier.navigationBarsPadding()
-                            ) {
-                                val items = listOf(
-                                    Triple(MainTab.REAL, "Nyata", Icons.Default.Work),
-                                    Triple(MainTab.FANTASY, "Fantasi", Icons.Default.Shield),
-                                    Triple(MainTab.RELATIONSHIPS, "Hubungan", Icons.Default.Favorite),
-                                    Triple(MainTab.INVENTORY, "Inventori", Icons.Default.Backpack),
-                                    Triple(MainTab.LOG, "Catatan", Icons.Default.MenuBook)
-                                )
-                                items.forEach { (tab, label, icon) ->
-                                    val selected = uiState.activeTab == tab
-                                    val tabAccent = when (tab) {
-                                        MainTab.FANTASY -> DuaDuniaColors.FantasyAccent
-                                        MainTab.RELATIONSHIPS -> Color(0xFFFB7185)
-                                        else -> activeAccent
-                                    }
-                                    val hasRelAlert = tab == MainTab.RELATIONSHIPS &&
-                                        uiState.player.pendingRelConflictJson.isNotBlank()
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { viewModel.selectTab(tab) },
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                        icon = {
-                                            Box {
-                                                Icon(imageVector = icon, contentDescription = label)
-                                                if (hasRelAlert) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFFFB7185))
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                fontSize = 10.sp,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = tabAccent,
-                                            selectedTextColor = tabAccent,
-                                            unselectedIconColor = DuaDuniaColors.TextSecondary,
-                                            unselectedTextColor = DuaDuniaColors.TextSecondary,
-                                            indicatorColor = tabAccent.copy(alpha = 0.14f)
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    ) { innerPadding ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            AnimatedVisibility(visible = uiState.feedbackMessage != null) {
-                                uiState.feedbackMessage?.let { msg ->
-                                    val borderCol = if (uiState.feedbackIsError) DuaDuniaColors.Error else activeAccent
-                                    Surface(
-                                        color = borderCol.copy(alpha = 0.15f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, borderCol.copy(alpha = 0.4f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = msg,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                        )
-                                    }
-                                }
-                            }
 
                             AnimatedVisibility(
-                                visible = backupDue && uiState.dismissedBackupReminderDay != uiState.player.day
+                                visible = backupDue &&
+                                    uiState.dismissedBackupReminderDay != uiState.player.day &&
+                                    uiState.subScreen != AppSubScreen.SETTINGS
                             ) {
                                 val daysSinceExport = maxOf(
                                     ScaleConfig.BACKUP_REMINDER_DAYS,
@@ -330,204 +307,204 @@ class MainActivity : ComponentActivity() {
                                     daysSinceExport = daysSinceExport,
                                     onExportNow = triggerExportSave,
                                     onDismiss = viewModel::dismissBackupReminder,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                 )
                             }
 
-                            Box(modifier = Modifier.weight(1f)) {
-                                when (uiState.activeTab) {
-                                    MainTab.REAL -> RealWorldScreen(
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                when (uiState.subScreen) {
+                                    AppSubScreen.SETTINGS -> SettingsScreen(
                                         uiState = uiState,
                                         engine = viewModel.engine,
-                                        onJob = viewModel::performJob,
-                                        onRecovery = viewModel::performRecovery,
-                                        onAdvanceDay = viewModel::advanceDay,
-                                        onBuyItem = viewModel::buyItem,
-                                        onSellItem = viewModel::sellItem,
-                                        onPerformActivity = viewModel::performRealActivity,
-                                        onCraftRecipe = viewModel::craftRecipe,
-                                        onUpgradeGear = viewModel::upgradeGear,
-                                        onBuyMarketDeal = viewModel::buyMarketDeal,
-                                        onSellLootOnline = viewModel::sellLootOnline,
-                                        onDepositBank = viewModel::depositBank,
-                                        onWithdrawBank = viewModel::withdrawBank,
-                                        onChatFriend = viewModel::chatWithFriend,
-                                        onClaimWeekend = viewModel::claimWeekendActivity,
-                                        onClaimQuickTask = viewModel::claimQuickTask,
-                                        onPromoteCareer = viewModel::promoteCareer,
-                                        onDonateCharity = viewModel::donateCharity
-                                    )
-                                    MainTab.FANTASY -> FantasyScreen(
-                                        uiState = uiState,
-                                        engine = viewModel.engine,
-                                        onRunQuest = viewModel::runQuest,
-                                        onAutoRunQuest = viewModel::autoRunQuest,
-                                        onFieldRest = viewModel::fieldRest,
-                                        onGoToRest = { viewModel.selectTab(MainTab.REAL) },
-                                        onQuickHeal = { viewModel.usePotion("pot_healing") },
-                                        onExploreRegion = viewModel::exploreRegion,
-                                        onChallengeRegionalBoss = viewModel::challengeRegionalBoss,
-                                        onClaimBounty = viewModel::claimBounty,
-                                        onStartDungeon = viewModel::startDungeon,
-                                        onContinueDungeon = viewModel::continueDungeon,
-                                        onRetreatDungeon = viewModel::retreatDungeon,
-                                        onToggleTimeOfDay = viewModel::toggleTimeOfDay,
-                                        onVisitLocation = viewModel::visitRegionLocation,
-                                        onUseMapFragment = viewModel::useMapFragment,
-                                        onClaimRepMilestone = viewModel::claimReputationMilestone,
-                                        onBuyHome = viewModel::buyHome,
-                                        onUpgradeRoom = viewModel::upgradeHomeRoom,
-                                        onBuyFurniture = viewModel::buyAndPlaceFurniture,
-                                        onCustomizeHome = { name, theme, fav, updateFav ->
-                                            viewModel.customizeHome(name, theme, fav, updateFav)
-                                        },
-                                        onPayHomeUpkeep = viewModel::payHomeUpkeep,
-                                        onUpgradeHomeLuxury = viewModel::upgradeHomeLuxury,
-                                        onBuildBusiness = viewModel::buildBusiness,
-                                        onUpgradeBusiness = viewModel::upgradeBusiness,
-                                        onUpgradeBusinessFranchise = viewModel::upgradeBusinessFranchise,
-                                        onHireManager = viewModel::hireBusinessManager,
-                                        onCustomizeBusiness = { bizId, name, spec ->
-                                            viewModel.customizeBusiness(bizId, name, spec)
-                                        },
-                                        onBuyCompanion = viewModel::buyCompanion,
-                                        onSetActiveCompanion = viewModel::setActiveCompanion,
-                                        onUseHealer = viewModel::useVillageHealer,
-                                        onUseTrainer = viewModel::useVillageTrainer,
-                                        onBuyMerchantItem = viewModel::buyVillageMerchantItem,
-                                        onPerformRebirth = viewModel::performRebirth,
+                                        onBack = viewModel::closeSubScreen,
+                                        onToggleMute = viewModel::toggleMute,
                                         onSetAutoRest = viewModel::setAutoRestConfig,
-                                        onOpenQuickRecovery = viewModel::openQuickRecovery
+                                        onExportSave = triggerExportSave,
+                                        onShareSave = triggerShareSave,
+                                        onPickImportFile = triggerPickImport,
+                                        onConfirmImport = viewModel::confirmImportSave,
+                                        onCancelImportPreview = viewModel::clearImportPreview,
+                                        onRestorePreImport = viewModel::restorePreImportBackup,
+                                        onRestoreAutosave = viewModel::restoreAutosave,
+                                        onVersionTap = viewModel::handleVersionTap,
+                                        listState = settingsListState,
+                                        bottomPadding = contentBottomPadding
                                     )
-                                    MainTab.RELATIONSHIPS -> RelationshipsScreen(
-                                        uiState = uiState,
-                                        engine = viewModel.engine,
-                                        onChat = viewModel::interactRelationshipChat,
-                                        onGiveGift = viewModel::giveRelationshipGift,
-                                        onGoOnDate = viewModel::goOnRelationshipDate,
-                                        onHelpQuest = viewModel::helpRelationshipQuest,
-                                        onConfess = viewModel::proposeRelationshipConfession,
-                                        onBreakUp = viewModel::breakUpRelationship,
-                                        onToggleHomeLiving = viewModel::togglePartnerHomeLiving,
-                                        onAssignBusiness = viewModel::assignPartnerBusiness,
-                                        onResolveConflict = viewModel::resolveRelationshipConflict,
-                                        onClearScene = viewModel::clearRelationshipScene
-                                    )
-                                    MainTab.INVENTORY -> InventoryScreen(
-                                        uiState = uiState,
-                                        engine = viewModel.engine,
-                                        onEquipItem = viewModel::equipItem,
-                                        onUseItem = viewModel::useItem,
-                                        onSellItem = viewModel::sellItem,
-                                        onBulkSellCommons = viewModel::bulkSellCommons
-                                    )
-                                    MainTab.LOG -> LogScreen(
-                                        uiState = uiState,
-                                        engine = viewModel.engine,
-                                        versionTapCount = versionTapCount,
-                                        onVersionTap = {
-                                            val next = versionTapCount + 1
-                                            if (next >= 7) {
-                                                versionTapCount = 0
-                                                showDebugDialog = true
-                                            } else {
-                                                versionTapCount = next
-                                            }
-                                        },
-                                        onRequestNewGame = viewModel::openNewGameDialog
-                                    )
-                                }
-                            }
 
-                            QuickBar(
-                                player = uiState.player,
-                                inventory = uiState.inventory,
-                                itemsById = uiState.itemsById,
-                                engine = viewModel.engine,
-                                onUseItem = { itemId -> viewModel.useItem(itemId) },
-                                onSetSlot = viewModel::setQuickBarSlot,
-                                onToggleCollapse = viewModel::toggleQuickBarCollapsed,
-                                onOpenQuickRecovery = viewModel::openQuickRecovery,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                                    AppSubScreen.LOG -> LogScreen(
+                                        uiState = uiState,
+                                        engine = viewModel.engine,
+                                        versionTapCount = uiState.versionTapCount,
+                                        onVersionTap = viewModel::handleVersionTap,
+                                        onRequestNewGame = viewModel::openNewGameDialog,
+                                        onBack = viewModel::closeSubScreen,
+                                        selectedSubTabKey = uiState.selectedSubTabByTab["LOG"] ?: "LOG",
+                                        onSelectSubTab = { viewModel.selectSubTab("LOG", it) },
+                                        listState = logListState,
+                                        bottomPadding = contentBottomPadding
+                                    )
+
+                                    AppSubScreen.NONE -> when (uiState.activeTab) {
+                                        MainTab.REAL -> RealWorldScreen(
+                                            uiState = uiState,
+                                            engine = viewModel.engine,
+                                            onJob = viewModel::performJob,
+                                            onRecovery = viewModel::performRecovery,
+                                            onAdvanceDay = viewModel::advanceDay,
+                                            onBuyItem = viewModel::buyItem,
+                                            onSellItem = viewModel::sellItem,
+                                            onPerformActivity = viewModel::performRealActivity,
+                                            onCraftRecipe = viewModel::craftRecipe,
+                                            onUpgradeGear = viewModel::upgradeGear,
+                                            onBuyMarketDeal = viewModel::buyMarketDeal,
+                                            onSellLootOnline = viewModel::sellLootOnline,
+                                            onDepositBank = viewModel::depositBank,
+                                            onWithdrawBank = viewModel::withdrawBank,
+                                            onChatFriend = viewModel::chatWithFriend,
+                                            onClaimWeekend = viewModel::claimWeekendActivity,
+                                            onClaimQuickTask = viewModel::claimQuickTask,
+                                            onPromoteCareer = viewModel::promoteCareer,
+                                            onDonateCharity = viewModel::donateCharity,
+                                            selectedSubTabKey = uiState.selectedSubTabByTab["REAL"] ?: "DAILY",
+                                            onSelectSubTab = { viewModel.selectSubTab("REAL", it) },
+                                            listState = realListState,
+                                            bottomPadding = contentBottomPadding
+                                        )
+
+                                        MainTab.FANTASY -> FantasyScreen(
+                                            uiState = uiState,
+                                            engine = viewModel.engine,
+                                            onRunQuest = viewModel::runQuest,
+                                            onAutoRunQuest = viewModel::autoRunQuest,
+                                            onFieldRest = viewModel::fieldRest,
+                                            onGoToRest = { viewModel.selectTab(MainTab.REAL) },
+                                            onQuickHeal = { viewModel.usePotion("pot_healing") },
+                                            onExploreRegion = viewModel::exploreRegion,
+                                            onChallengeRegionalBoss = viewModel::challengeRegionalBoss,
+                                            onClaimBounty = viewModel::claimBounty,
+                                            onStartDungeon = viewModel::startDungeon,
+                                            onContinueDungeon = viewModel::continueDungeon,
+                                            onRetreatDungeon = viewModel::retreatDungeon,
+                                            onToggleTimeOfDay = viewModel::toggleTimeOfDay,
+                                            onVisitLocation = viewModel::visitRegionLocation,
+                                            onUseMapFragment = viewModel::useMapFragment,
+                                            onClaimRepMilestone = viewModel::claimReputationMilestone,
+                                            onBuyHome = viewModel::buyHome,
+                                            onUpgradeRoom = viewModel::upgradeHomeRoom,
+                                            onBuyFurniture = viewModel::buyAndPlaceFurniture,
+                                            onCustomizeHome = { name, theme, fav, updateFav ->
+                                                viewModel.customizeHome(name, theme, fav, updateFav)
+                                            },
+                                            onPayHomeUpkeep = viewModel::payHomeUpkeep,
+                                            onUpgradeHomeLuxury = viewModel::upgradeHomeLuxury,
+                                            onBuildBusiness = viewModel::buildBusiness,
+                                            onUpgradeBusiness = viewModel::upgradeBusiness,
+                                            onUpgradeBusinessFranchise = viewModel::upgradeBusinessFranchise,
+                                            onHireManager = viewModel::hireBusinessManager,
+                                            onCustomizeBusiness = { bizId, name, spec ->
+                                                viewModel.customizeBusiness(bizId, name, spec)
+                                            },
+                                            onBuyCompanion = viewModel::buyCompanion,
+                                            onSetActiveCompanion = viewModel::setActiveCompanion,
+                                            onUseHealer = viewModel::useVillageHealer,
+                                            onUseTrainer = viewModel::useVillageTrainer,
+                                            onBuyMerchantItem = viewModel::buyVillageMerchantItem,
+                                            onPerformRebirth = viewModel::performRebirth,
+                                            onSetAutoRest = viewModel::setAutoRestConfig,
+                                            onOpenQuickRecovery = viewModel::openQuickRecovery,
+                                            selectedSubTabKey = uiState.selectedSubTabByTab["FANTASY"] ?: "MAP",
+                                            onSelectSubTab = { viewModel.selectSubTab("FANTASY", it) },
+                                            listState = fantasyListState,
+                                            bottomPadding = contentBottomPadding
+                                        )
+
+                                        MainTab.RELATIONSHIPS -> RelationshipsScreen(
+                                            uiState = uiState,
+                                            engine = viewModel.engine,
+                                            onChat = viewModel::interactRelationshipChat,
+                                            onGiveGift = viewModel::giveRelationshipGift,
+                                            onGoOnDate = viewModel::goOnRelationshipDate,
+                                            onHelpQuest = viewModel::helpRelationshipQuest,
+                                            onConfess = viewModel::proposeRelationshipConfession,
+                                            onBreakUp = viewModel::breakUpRelationship,
+                                            onToggleHomeLiving = viewModel::togglePartnerHomeLiving,
+                                            onAssignBusiness = viewModel::assignPartnerBusiness,
+                                            onResolveConflict = viewModel::resolveRelationshipConflict,
+                                            onClearScene = viewModel::clearRelationshipScene,
+                                            selectedSubTabKey = uiState.selectedSubTabByTab["RELATIONSHIPS"] ?: "ALL",
+                                            onSelectSubTab = { viewModel.selectSubTab("RELATIONSHIPS", it) },
+                                            listState = relListState,
+                                            bottomPadding = contentBottomPadding
+                                        )
+
+                                        MainTab.INVENTORY -> InventoryScreen(
+                                            uiState = uiState,
+                                            engine = viewModel.engine,
+                                            onEquipItem = viewModel::equipItem,
+                                            onUseItem = viewModel::useItem,
+                                            onSellItem = viewModel::sellItem,
+                                            onBulkSellCommons = viewModel::bulkSellCommons,
+                                            selectedSubTabKey = uiState.selectedSubTabByTab["INVENTORY"] ?: "ALL",
+                                            onSelectSubTab = { viewModel.selectSubTab("INVENTORY", it) },
+                                            listState = invListState,
+                                            bottomPadding = contentBottomPadding
+                                        )
+                                    }
+                                }
+
+                                ToastStackOverlay(
+                                    toasts = uiState.popupState.toasts,
+                                    accentColor = activeAccent,
+                                    bottomOffsetDp = bottomDockHeightDp,
+                                    onDismissToast = viewModel::dismissToast,
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                )
+
+                                UnifiedBottomDock(
+                                    player = uiState.player,
+                                    inventory = uiState.inventory,
+                                    itemsById = uiState.itemsById,
+                                    engine = viewModel.engine,
+                                    activeTab = uiState.activeTab,
+                                    badges = uiState.badges,
+                                    activeAccent = activeAccent,
+                                    onUseQuickItem = { itemId -> viewModel.useItem(itemId) },
+                                    onSetQuickSlot = viewModel::setQuickBarSlot,
+                                    onToggleQuickCollapse = viewModel::toggleQuickBarCollapsed,
+                                    onOpenQuickRecovery = viewModel::openQuickRecovery,
+                                    onSelectTab = viewModel::selectTab,
+                                    onMeasuredHeightDp = { bottomDockHeightDp = it },
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                )
+                            }
                         }
                     }
 
-                    val pendingEvent = uiState.player.pendingEventId?.let { GameCatalog.randomEventsById[it] }
-                    if (pendingEvent != null) {
-                        RandomEventDialog(
-                            event = pendingEvent,
-                            playerMoney = uiState.player.money,
-                            formatRupiah = viewModel.engine::formatRupiah,
-                            onOpenQuickRecovery = viewModel::openQuickRecovery,
-                            onSelectChoice = viewModel::resolveRandomEvent
-                        )
-                    } else if (uiState.showEndingDialog) {
-                        EndingDialog(
-                            totalDays = uiState.player.day,
-                            questsWon = uiState.player.questsWon,
-                            totalMoneyEarnedFormatted = viewModel.engine.formatRupiah(uiState.player.totalMoneyEarned),
-                            canRebirth = uiState.player.heroLevel >= ScaleConfig.MAX_HERO_LEVEL,
-                            onPlayAgain = viewModel::confirmNewGame,
-                            onPerformRebirth = viewModel::performRebirth,
-                            onContinueExploring = viewModel::dismissEndingDialog
-                        )
-                    }
-
-                    if (uiState.showNewGameDialog) {
-                        NewGameConfirmationDialog(
-                            onConfirm = viewModel::confirmNewGame,
-                            onDismiss = viewModel::closeNewGameDialog
-                        )
-                    }
-
-                    if (uiState.showQuickRecoverySheet) {
-                        QuickRecoveryDialog(
-                            player = uiState.player,
-                            itemsById = uiState.itemsById,
-                            engine = viewModel.engine,
-                            onRecovery = viewModel::performRecovery,
-                            onDismiss = viewModel::closeQuickRecovery
-                        )
-                    }
-
-                    if (uiState.showSettingsDialog) {
-                        SettingsBackupDialog(
-                            player = uiState.player,
-                            engine = viewModel.engine,
-                            autosaves = uiState.autosaves,
-                            preImportBackup = uiState.preImportBackup,
-                            pendingImportPreview = uiState.pendingImportPreview,
-                            pendingImportError = uiState.pendingImportError,
-                            onExportSave = triggerExportSave,
-                            onShareSave = triggerShareSave,
-                            onPickImportFile = triggerPickImport,
-                            onConfirmImport = viewModel::confirmImportSave,
-                            onCancelImportPreview = viewModel::clearImportPreview,
-                            onRestorePreImport = viewModel::restorePreImportBackup,
-                            onRestoreAutosave = viewModel::restoreAutosave,
-                            onDismiss = viewModel::closeSettings
-                        )
-                    }
-
-                    if (showDebugDialog) {
-                        DebugMenuDialog(
-                            currentLevel = uiState.player.heroLevel,
-                            currentMoney = uiState.player.money,
-                            currentEnergy = uiState.player.energy,
-                            currentCareerRank = uiState.player.careerRank,
-                            maxEnergy = maxEnergy,
-                            lastSelfTestReport = uiState.lastSelfTestReport,
-                            onRunSelfTest = viewModel::runBackupSelfTest,
-                            onApply = { lv, mon, eng, cr ->
-                                viewModel.applyDebugOverride(lv, mon, eng, cr)
-                            },
-                            onDismiss = { showDebugDialog = false }
-                        )
-                    }
+                    PopupHost(
+                        activePopup = uiState.popupState.active,
+                        player = uiState.player,
+                        itemsById = uiState.itemsById,
+                        engine = viewModel.engine,
+                        lastSelfTestReport = uiState.lastSelfTestReport,
+                        onDismissPopup = viewModel::dismissActivePopup,
+                        onOpenQuickRecovery = viewModel::openQuickRecovery,
+                        onRecovery = viewModel::performRecovery,
+                        onSelectEventChoice = viewModel::resolveRandomEvent,
+                        onResolveRelConflict = viewModel::resolveRelationshipConflict,
+                        onClearRelScene = viewModel::clearRelationshipScene,
+                        onConfirmNewGame = viewModel::confirmNewGame,
+                        onPerformRebirth = viewModel::performRebirth,
+                        onRunSelfTest = viewModel::runBackupSelfTest,
+                        onApplyDebug = { lv, mon, eng, cr ->
+                            viewModel.applyDebugOverride(lv, mon, eng, cr)
+                        }
+                    )
                 }
             }
         }
     }
 }
-

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -49,9 +55,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duadunia.app.config.BusinessId
@@ -70,7 +78,12 @@ import com.duadunia.app.engine.parseRelConflict
 import com.duadunia.app.engine.parseRelScene
 import com.duadunia.app.engine.parseRelationshipsMap
 import com.duadunia.app.engine.resolveItemById
+import com.duadunia.app.ui.components.EmptyStateCard
+import com.duadunia.app.ui.components.LoadingStateCard
 import com.duadunia.app.ui.components.PressScaleButton
+import com.duadunia.app.ui.components.ScreenTitleHeader
+import com.duadunia.app.ui.components.SubTabChipRow
+import com.duadunia.app.ui.components.SubTabOption
 import com.duadunia.app.ui.theme.DuaDuniaColors
 import com.duadunia.app.ui.viewmodel.GameUiState
 
@@ -87,6 +100,7 @@ private val SkyText = Color(0xFF60A5FA)
 private val VioletText = Color(0xFFA78BFA)
 private val AmberText = Color(0xFFF59E0B)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RelationshipsScreen(
     uiState: GameUiState,
@@ -100,12 +114,19 @@ fun RelationshipsScreen(
     onToggleHomeLiving: (String) -> Unit,
     onAssignBusiness: (String, BusinessId?) -> Unit,
     onResolveConflict: (String) -> Unit,
-    onClearScene: () -> Unit
+    onClearScene: () -> Unit,
+    selectedSubTabKey: String = "ALL",
+    onSelectSubTab: (String) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
+    bottomPadding: Dp = 16.dp
 ) {
-    var filter by remember { mutableStateOf(RelFilter.ALL) }
+    val filter = RelFilter.entries.find { it.name == selectedSubTabKey } ?: RelFilter.ALL
     var giftPickerCharId by remember { mutableStateOf<String?>(null) }
     var datePickerCharId by remember { mutableStateOf<String?>(null) }
     var expandedStoryCharId by remember { mutableStateOf<String?>(null) }
+    val config = LocalConfiguration.current
+    val fontScale = LocalDensity.current.fontScale
+    val narrowLayout = config.screenWidthDp < 360 || fontScale > 1.15f
 
     val player = uiState.player
     val rels = remember(player.relationshipsJson) {
@@ -147,60 +168,73 @@ fun RelationshipsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Header & Benefits Summary Card
-        item {
-            Surface(
-                color = DuaDuniaColors.Surface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    tint = RoseAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Hubungan & Romansa",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = DuaDuniaColors.TextPrimary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
+    val subTabOptions = remember(benefits.partnerCount, conflict) {
+        RelFilter.entries.map { tab ->
+            val label = when (tab) {
+                RelFilter.ALL -> "${tab.shortLabel} (${RelationshipCatalog.CHARACTERS.size})"
+                RelFilter.PARTNERS -> "${tab.shortLabel} (${benefits.partnerCount})"
+                else -> tab.shortLabel
+            }
+            SubTabOption(
+                key = tab.name,
+                label = label,
+                hasBadge = tab == RelFilter.PARTNERS && conflict != null
+            )
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTitleHeader(
+            title = "Hubungan & Romansa",
+            subtitle = "Dewasa (18+) · Tetap melajang selalu sah",
+            accentColor = RoseAccent,
+            trailingBadge = if (benefits.partnerCount == 0) {
+                "Lajang (0/${benefits.maxPartners})"
+            } else {
+                "Pasangan ${benefits.partnerCount}/${benefits.maxPartners}"
+            }
+        )
+
+        SubTabChipRow(
+            options = subTabOptions,
+            selectedKey = filter.name,
+            accentColor = RoseAccent,
+            selectedTextColor = DuaDuniaColors.Background,
+            onSelect = onSelectSubTab
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!uiState.isReady) {
+                item { LoadingStateCard(message = "Memuat daftar karakter...") }
+                return@LazyColumn
+            }
+
+            // 1. Benefits Summary Card
+            item {
+                Surface(
+                    color = DuaDuniaColors.Surface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = "Semua karakter dewasa (18+) · Tetap melajang selalu pilihan sah",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DuaDuniaColors.TextSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = if (benefits.partnerCount == 0) {
-                                    "Lajang (0/${benefits.maxPartners})"
-                                } else {
-                                    "Pasangan: ${benefits.partnerCount}/${benefits.maxPartners}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Manfaat & Harmoni Pasangan",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = DuaDuniaColors.TextPrimary
+                                color = RoseAccent
                             )
                             Text(
                                 text = "Kencan: $todayDates/${RelationshipConfig.MAX_DATES_PER_DAY}",
@@ -208,753 +242,732 @@ fun RelationshipsScreen(
                                 color = DuaDuniaColors.TextSecondary
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
-                    Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BenefitTile(
-                                title = "Pulih HP (Tabib)",
-                                value = "+${benefits.hpRecoveryBonusPct}% (Maks ${RelationshipConfig.HEALER_HP_RECOVERY_PCT_CAP}%)",
-                                valueColor = EmeraldText,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BenefitTile(
-                                title = "Harga Jual (Pedagang)",
-                                value = "+${benefits.sellPriceBonusPct}% (Maks ${RelationshipConfig.MERCHANT_SELL_PCT_CAP}%)",
-                                valueColor = AmberText,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BenefitTile(
-                                title = "Pertahanan (Ksatria)",
-                                value = "+${benefits.defenseBonus} DEF",
-                                valueColor = SkyText,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BenefitTile(
-                                title = "Bonus XP (Penyihir)",
-                                value = "+${benefits.xpBonusPct}% (Maks ${RelationshipConfig.MAGE_XP_PCT_CAP}%)",
-                                valueColor = VioletText,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BenefitTile(
-                                title = "Masakan (Koki)",
-                                value = "+${benefits.mealWinBonusPct}% Menang · +${benefits.mealHpBuffBonus} Serap",
-                                valueColor = AmberText,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BenefitTile(
-                                title = "Harmoni & Rumah",
-                                value = "${benefits.synergyPairCount} Cocok · ${benefits.homeLivingCount} di Rumah",
-                                valueColor = RoseAccent,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Pending Conflict / Jealousy Card
-        if (conflict != null) {
-            item {
-                Surface(
-                    color = Color(0xFF28151D),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${if (conflict.type == "JEALOUSY") "Peristiwa Kecemburuan" else "Perbedaan Kepribadian"} · Hari ke-${conflict.createdDay}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFDA4AF),
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = conflict.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFFFFF1F2)
-                        )
-                        Text(
-                            text = conflict.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFECDD3)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onResolveConflict("TALK") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Bicara (-${RelationshipConfig.CONFLICT_TALK_ENERGY}E)",
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = DuaDuniaColors.TextPrimary
+                                BenefitTile(
+                                    title = "Pulih HP (Tabib)",
+                                    value = "+${benefits.hpRecoveryBonusPct}% (Maks ${RelationshipConfig.HEALER_HP_RECOVERY_PCT_CAP}%)",
+                                    valueColor = EmeraldText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                BenefitTile(
+                                    title = "Harga Jual (Pedagang)",
+                                    value = "+${benefits.sellPriceBonusPct}% (Maks ${RelationshipConfig.MERCHANT_SELL_PCT_CAP}%)",
+                                    valueColor = AmberText,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            PressScaleButton(
-                                onClick = { onResolveConflict("GIFT") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = RoseAccent.copy(alpha = 0.28f),
-                                    contentColor = Color(0xFFFFE4E6)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Hadiah (${engine.formatCompactRupiah(RelationshipConfig.CONFLICT_GIFT_MONEY)})",
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                BenefitTile(
+                                    title = "Pertahanan (Ksatria)",
+                                    value = "+${benefits.defenseBonus} DEF",
+                                    valueColor = SkyText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                BenefitTile(
+                                    title = "Bonus XP (Penyihir)",
+                                    value = "+${benefits.xpBonusPct}% (Maks ${RelationshipConfig.MAGE_XP_PCT_CAP}%)",
+                                    valueColor = VioletText,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            OutlinedButton(
-                                onClick = { onResolveConflict("APOLOGIZE") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Maaf (-${RelationshipConfig.CONFLICT_APOLOGIZE_ENERGY}E)",
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = DuaDuniaColors.TextPrimary
+                                BenefitTile(
+                                    title = "Masakan (Koki)",
+                                    value = "+${benefits.mealWinBonusPct}% Menang · +${benefits.mealHpBuffBonus} Serap",
+                                    valueColor = AmberText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                BenefitTile(
+                                    title = "Harmoni & Rumah",
+                                    value = "${benefits.synergyPairCount} Cocok · ${benefits.homeLivingCount} di Rumah",
+                                    valueColor = RoseAccent,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 3. Last Wholesome Scene Card
-        if (scene != null) {
-            item {
-                Surface(
-                    color = DuaDuniaColors.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+            // 2. Pending Conflict / Jealousy Card (also handled as non-dismissible modal via PopupHost)
+            if (conflict != null) {
+                item {
+                    Surface(
+                        color = Color(0xFF28151D),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${if (conflict.type == "JEALOUSY") "Peristiwa Kecemburuan" else "Perbedaan Kepribadian"} · Hari ke-${conflict.createdDay}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFDA4AF),
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = conflict.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFFFF1F2)
+                            )
+                            Text(
+                                text = conflict.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFFECDD3)
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onResolveConflict("TALK") },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                                ) {
+                                    Text(
+                                        text = "Bicara (-${RelationshipConfig.CONFLICT_TALK_ENERGY}E)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.TextPrimary
+                                    )
+                                }
+                                PressScaleButton(
+                                    onClick = { onResolveConflict("GIFT") },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RoseAccent.copy(alpha = 0.28f),
+                                        contentColor = Color(0xFFFFE4E6)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Hadiah (${engine.formatCompactRupiah(RelationshipConfig.CONFLICT_GIFT_MONEY)})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onResolveConflict("APOLOGIZE") },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                                ) {
+                                    Text(
+                                        text = "Minta Maaf (-${RelationshipConfig.CONFLICT_APOLOGIZE_ENERGY}E)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Last Wholesome Scene Card
+            if (scene != null) {
+                item {
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = scene.avatarEmoji, fontSize = 24.sp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(text = scene.avatarEmoji, fontSize = 24.sp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = scene.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DuaDuniaColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = "Hari ke-${scene.day}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DuaDuniaColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onClearScene,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Tutup kartu adegan",
+                                        tint = DuaDuniaColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = scene.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DuaDuniaColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Empty Partners Notice
+            if (filteredChars.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Default.FavoriteBorder,
+                        title = "Belum ada Pasangan aktif",
+                        message = "Tetap melajang adalah pilihan sah. Atau jalin kedekatan hingga tahap Dekat (40+ Afeksi) lalu nyatakan perasaanmu!"
+                    )
+                }
+            } else {
+                // 5. Character Cards
+                items(filteredChars, key = { it.id }) { char ->
+                    val progress = rels[char.id] ?: RelationshipProgressState(char.id)
+                    val affection = progress.affection
+                    val isPartner = progress.isPartner
+                    val mood = progress.mood
+                    val stage = RelationshipCatalog.stageFor(affection, isPartner)
+                    val metToday = progress.lastMetDay >= player.day
+                    val datedToday = progress.lastDateDay >= player.day
+                    val chapterDone = progress.chapterUnlocked
+                    val nextChapter = char.chapters.getOrNull(chapterDone)
+
+                    val nextChapterMinAff = nextChapter?.let {
+                        RelationshipCatalog.minAffectionForStage(it.requiredStage)
+                    } ?: 100
+                    val canDoChapter = nextChapter != null &&
+                        !metToday &&
+                        if (nextChapter.requiredStage == RelationshipStage.PARTNER) {
+                            isPartner || affection >= nextChapterMinAff
+                        } else {
+                            affection >= nextChapterMinAff
+                        }
+
+                    val nextEventText = when {
+                        isPartner && nextChapter != null -> "Bab ${nextChapter.chapter}/5: ${nextChapter.questTitle}"
+                        isPartner -> "Seluruh 5 bab selesai · Jaga kebahagiaan pasangan"
+                        affection >= RelationshipConfig.CONFESSION_MIN_AFFECTION ->
+                            "Siap Nyatakan Perasaan (${RelationshipConfig.CONFESSION_ACCEPT_AFFECTION}+ untuk peluang diterima)"
+                        nextChapter != null -> "Bab ${nextChapter.chapter}/5: ${nextChapter.questTitle} (Min $nextChapterMinAff Afeksi)"
+                        else -> "Tingkatkan Afeksi dengan obrolan, hadiah & kencan"
+                    }
+
+                    val giftOpen = giftPickerCharId == char.id
+                    val dateOpen = datePickerCharId == char.id
+                    val storyOpen = expandedStoryCharId == char.id
+                    val worldLabel = if (char.world == "REAL") "Dunia Nyata" else "Fantasi"
+                    val progressBarColor = when {
+                        isPartner -> RoseAccent
+                        char.world == "FANTASY" -> DuaDuniaColors.FantasyAccent
+                        else -> DuaDuniaColors.RealWorldAccent
+                    }
+
+                    Surface(
+                        color = DuaDuniaColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isPartner) RoseAccent.copy(alpha = 0.4f) else DuaDuniaColors.BorderSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Identity Header
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(DuaDuniaColors.Background)
+                                    ) {
+                                        Text(text = char.avatarEmoji, fontSize = 24.sp)
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = char.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = DuaDuniaColors.TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${char.age} thn · ${char.gender} · $worldLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DuaDuniaColors.TextSecondary
+                                        )
+                                        Text(
+                                            text = char.occupation,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DuaDuniaColors.TextPrimary.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = scene.title,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = stage.labelId,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            isPartner -> RoseAccent
+                                            stage == RelationshipStage.CLOSE || stage == RelationshipStage.SWEETHEART -> AmberText
+                                            else -> DuaDuniaColors.TextPrimary
+                                        }
+                                    )
+                                    Text(
+                                        text = "Hati: ${mood.labelId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = when (mood) {
+                                            PartnerMood.HAPPY -> EmeraldText
+                                            PartnerMood.UPSET -> DuaDuniaColors.Error
+                                            PartnerMood.NEUTRAL -> DuaDuniaColors.TextSecondary
+                                        }
+                                    )
+                                }
+                            }
+
+                            // Affection Progress
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Afeksi",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DuaDuniaColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = "$affection/100 · Bab $chapterDone/5",
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = DuaDuniaColors.TextPrimary
                                     )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (affection / 100f).coerceIn(0f, 1f) },
+                                    color = progressBarColor,
+                                    trackColor = DuaDuniaColors.Background,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+
+                            // Personality, Likes/Dislikes, Benefit & Next Event
+                            Text(
+                                text = char.personality,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DuaDuniaColors.TextPrimary.copy(alpha = 0.9f)
+                            )
+                            HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Peran (${char.role.labelId}): ${char.role.benefitSummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                                Text(
+                                    text = "Suka: ${char.likedGiftTypes.joinToString(", ") { RelationshipCatalog.itemTypeLabel(it) }} · Kurang suka: ${char.dislikedGiftTypes.joinToString(", ") { RelationshipCatalog.itemTypeLabel(it) }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                                Text(
+                                    text = "Berikutnya: $nextEventText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFBBF24)
+                                )
+                                if (char.synergizesWith.isNotEmpty()) {
+                                    val synNames = char.synergizesWith.joinToString(", ") { sid ->
+                                        RelationshipCatalog.CHARACTER_MAP[sid]?.name ?: sid
+                                    }
                                     Text(
-                                        text = "Hari ke-${scene.day}",
+                                        text = "Cocok dengan: $synNames",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DuaDuniaColors.TextSecondary
                                     )
                                 }
                             }
-                            IconButton(onClick = onClearScene) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Tutup kartu adegan",
-                                    tint = DuaDuniaColors.TextSecondary
-                                )
-                            }
-                        }
-                        Text(
-                            text = scene.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = DuaDuniaColors.TextPrimary
-                        )
-                    }
-                }
-            }
-        }
 
-        // 4. Filter Tabs
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                RelFilter.entries.forEach { tab ->
-                    val selected = filter == tab
-                    val label = when (tab) {
-                        RelFilter.ALL -> "${tab.shortLabel} (${RelationshipCatalog.CHARACTERS.size})"
-                        RelFilter.PARTNERS -> "${tab.shortLabel} (${benefits.partnerCount})"
-                        else -> tab.shortLabel
-                    }
-                    Surface(
-                        onClick = { filter = tab },
-                        color = if (selected) RoseAccent.copy(alpha = 0.2f) else DuaDuniaColors.Surface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) RoseAccent.copy(alpha = 0.6f) else DuaDuniaColors.BorderSubtle
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 42.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) Color(0xFFFFE4E6) else DuaDuniaColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Empty Partners Notice
-        if (filteredChars.isEmpty()) {
-            item {
-                Surface(
-                    color = DuaDuniaColors.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Belum ada Pasangan aktif",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DuaDuniaColors.TextPrimary
-                        )
-                        Text(
-                            text = "Tetap melajang adalah pilihan sah. Atau jalin kedekatan hingga tahap Dekat (40+ Afeksi) lalu nyatakan perasaanmu!",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = DuaDuniaColors.TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-        }
-
-        // 6. Character Cards
-        items(filteredChars, key = { it.id }) { char ->
-            val progress = rels[char.id] ?: RelationshipProgressState(char.id)
-            val affection = progress.affection
-            val isPartner = progress.isPartner
-            val mood = progress.mood
-            val stage = RelationshipCatalog.stageFor(affection, isPartner)
-            val metToday = progress.lastMetDay >= player.day
-            val datedToday = progress.lastDateDay >= player.day
-            val chapterDone = progress.chapterUnlocked
-            val nextChapter = char.chapters.getOrNull(chapterDone)
-
-            val nextChapterMinAff = nextChapter?.let {
-                RelationshipCatalog.minAffectionForStage(it.requiredStage)
-            } ?: 100
-            val canDoChapter = nextChapter != null &&
-                !metToday &&
-                if (nextChapter.requiredStage == RelationshipStage.PARTNER) {
-                    isPartner || affection >= nextChapterMinAff
-                } else {
-                    affection >= nextChapterMinAff
-                }
-
-            val nextEventText = when {
-                isPartner && nextChapter != null -> "Bab ${nextChapter.chapter}/5: ${nextChapter.questTitle}"
-                isPartner -> "Seluruh 5 bab selesai · Jaga kebahagiaan pasangan"
-                affection >= RelationshipConfig.CONFESSION_MIN_AFFECTION ->
-                    "Siap Nyatakan Perasaan (${RelationshipConfig.CONFESSION_ACCEPT_AFFECTION}+ untuk peluang diterima)"
-                nextChapter != null -> "Bab ${nextChapter.chapter}/5: ${nextChapter.questTitle} (Min $nextChapterMinAff Afeksi)"
-                else -> "Tingkatkan Afeksi dengan obrolan, hadiah & kencan"
-            }
-
-            val giftOpen = giftPickerCharId == char.id
-            val dateOpen = datePickerCharId == char.id
-            val storyOpen = expandedStoryCharId == char.id
-            val worldLabel = if (char.world == "REAL") "Dunia Nyata" else "Fantasi"
-            val progressBarColor = when {
-                isPartner -> RoseAccent
-                char.world == "FANTASY" -> DuaDuniaColors.FantasyAccent
-                else -> DuaDuniaColors.RealWorldAccent
-            }
-
-            Surface(
-                color = DuaDuniaColors.Surface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (isPartner) RoseAccent.copy(alpha = 0.4f) else DuaDuniaColors.BorderSubtle
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Identity Header
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(DuaDuniaColors.Background)
-                            ) {
-                                Text(text = char.avatarEmoji, fontSize = 24.sp)
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = char.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = DuaDuniaColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${char.age} thn · ${char.gender} · $worldLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DuaDuniaColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = char.occupation,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DuaDuniaColors.TextPrimary.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = stage.labelId,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when {
-                                    isPartner -> RoseAccent
-                                    stage == RelationshipStage.CLOSE || stage == RelationshipStage.SWEETHEART -> AmberText
-                                    else -> DuaDuniaColors.TextPrimary
+                            // Interaction Grid (>= 48dp buttons; stacks cleanly on narrow/scaled screens)
+                            val dateDisabled = datedToday || todayDates >= RelationshipConfig.MAX_DATES_PER_DAY
+                            if (narrowLayout) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onChat(char.id) },
+                                        enabled = !metToday,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                        border = BorderStroke(1.dp, if (metToday) DuaDuniaColors.BorderSubtle else Color.White.copy(alpha = 0.18f))
+                                    ) {
+                                        Icon(imageVector = Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (metToday) "Sudah Bertemu" else "Ngobrol (-${RelationshipConfig.CHAT_ENERGY_COST}E)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            datePickerCharId = null
+                                            giftPickerCharId = if (giftOpen) null else char.id
+                                        },
+                                        enabled = !metToday,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                        border = BorderStroke(1.dp, when {
+                                            metToday -> DuaDuniaColors.BorderSubtle
+                                            giftOpen -> AmberText.copy(alpha = 0.6f)
+                                            else -> Color.White.copy(alpha = 0.18f)
+                                        })
+                                    ) {
+                                        Icon(imageVector = Icons.Default.CardGiftcard, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Hadiah (-${RelationshipConfig.GIFT_ENERGY_COST}E)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            giftPickerCharId = null
+                                            datePickerCharId = if (dateOpen) null else char.id
+                                        },
+                                        enabled = !dateDisabled,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                        border = BorderStroke(1.dp, when {
+                                            dateDisabled -> DuaDuniaColors.BorderSubtle
+                                            dateOpen -> RoseAccent.copy(alpha = 0.6f)
+                                            else -> Color.White.copy(alpha = 0.18f)
+                                        })
+                                    ) {
+                                        Icon(imageVector = Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (datedToday) "Sudah Kencan" else "Ajak Kencan", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (nextChapter != null) {
+                                        PressScaleButton(
+                                            onClick = { onHelpQuest(char.id) },
+                                            enabled = canDoChapter,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = DuaDuniaColors.FantasyAccent.copy(alpha = 0.24f),
+                                                contentColor = Color(0xFFEDE9FE),
+                                                disabledContainerColor = DuaDuniaColors.Background,
+                                                disabledContentColor = DuaDuniaColors.TextSecondary.copy(alpha = 0.5f)
+                                            )
+                                        ) {
+                                            Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Misi Bab ${nextChapter.chapter} (-${nextChapter.questEnergyCost}E)", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { expandedStoryCharId = if (storyOpen) null else char.id },
+                                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                        ) {
+                                            Text(if (storyOpen) "Tutup Kisah" else "Lihat 5 Bab Kisah", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                 }
-                            )
-                            Text(
-                                text = "Hati: ${mood.labelId}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = when (mood) {
-                                    PartnerMood.HAPPY -> EmeraldText
-                                    PartnerMood.UPSET -> DuaDuniaColors.Error
-                                    PartnerMood.NEUTRAL -> DuaDuniaColors.TextSecondary
-                                }
-                            )
-                        }
-                    }
-
-                    // Affection Progress
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Afeksi",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DuaDuniaColors.TextSecondary
-                            )
-                            Text(
-                                text = "$affection/100 · Bab $chapterDone/5",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DuaDuniaColors.TextPrimary
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { (affection / 100f).coerceIn(0f, 1f) },
-                            color = progressBarColor,
-                            trackColor = DuaDuniaColors.Background,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                        )
-                    }
-
-                    // Personality, Likes/Dislikes, Benefit & Next Event
-                    Text(
-                        text = char.personality,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DuaDuniaColors.TextPrimary.copy(alpha = 0.9f)
-                    )
-                    HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Peran (${char.role.labelId}): ${char.role.benefitSummary}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DuaDuniaColors.TextSecondary
-                        )
-                        Text(
-                            text = "Suka: ${char.likedGiftTypes.joinToString(", ") { RelationshipCatalog.itemTypeLabel(it) }} · Kurang suka: ${char.dislikedGiftTypes.joinToString(", ") { RelationshipCatalog.itemTypeLabel(it) }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DuaDuniaColors.TextSecondary
-                        )
-                        Text(
-                            text = "Berikutnya: $nextEventText",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFBBF24)
-                        )
-                        if (char.synergizesWith.isNotEmpty()) {
-                            val synNames = char.synergizesWith.joinToString(", ") { sid ->
-                                RelationshipCatalog.CHARACTER_MAP[sid]?.name ?: sid
-                            }
-                            Text(
-                                text = "Cocok dengan: $synNames",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DuaDuniaColors.TextSecondary
-                            )
-                        }
-                    }
-
-                    // 2x2 Main Interaction Grid
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onChat(char.id) },
-                            enabled = !metToday,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (metToday) DuaDuniaColors.BorderSubtle else Color.White.copy(alpha = 0.18f)
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ChatBubbleOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (metToday) "Sudah Bertemu" else "Ngobrol (-${RelationshipConfig.CHAT_ENERGY_COST}E)",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                datePickerCharId = null
-                                giftPickerCharId = if (giftOpen) null else char.id
-                            },
-                            enabled = !metToday,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    metToday -> DuaDuniaColors.BorderSubtle
-                                    giftOpen -> AmberText.copy(alpha = 0.6f)
-                                    else -> Color.White.copy(alpha = 0.18f)
-                                }
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CardGiftcard,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Hadiah (-${RelationshipConfig.GIFT_ENERGY_COST}E)",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val dateDisabled = datedToday || todayDates >= RelationshipConfig.MAX_DATES_PER_DAY
-                        OutlinedButton(
-                            onClick = {
-                                giftPickerCharId = null
-                                datePickerCharId = if (dateOpen) null else char.id
-                            },
-                            enabled = !dateDisabled,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    dateDisabled -> DuaDuniaColors.BorderSubtle
-                                    dateOpen -> RoseAccent.copy(alpha = 0.6f)
-                                    else -> Color.White.copy(alpha = 0.18f)
-                                }
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (datedToday) "Sudah Kencan" else "Ajak Kencan",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (nextChapter != null) {
-                            PressScaleButton(
-                                onClick = { onHelpQuest(char.id) },
-                                enabled = canDoChapter,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DuaDuniaColors.FantasyAccent.copy(alpha = 0.24f),
-                                    contentColor = Color(0xFFEDE9FE),
-                                    disabledContainerColor = DuaDuniaColors.Background,
-                                    disabledContentColor = DuaDuniaColors.TextSecondary.copy(alpha = 0.5f)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Misi Bab ${nextChapter.chapter} (-${nextChapter.questEnergyCost}E)",
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = { expandedStoryCharId = if (storyOpen) null else char.id },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                            ) {
-                                Text(
-                                    text = if (storyOpen) "Tutup Kisah" else "Lihat 5 Bab Kisah",
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    // Confession CTA (Close+ and not yet Partner)
-                    if (!isPartner && affection >= RelationshipConfig.CONFESSION_MIN_AFFECTION) {
-                        PressScaleButton(
-                            onClick = { onConfess(char.id) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RoseAccent.copy(alpha = 0.25f),
-                                contentColor = Color(0xFFFFE4E6)
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FavoriteBorder,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Nyatakan Perasaan (Jadi Pasangan)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    // Partner Controls: Home Living, Business Helper, Amicable Breakup
-                    if (isPartner) {
-                        Surface(
-                            color = DuaDuniaColors.Background,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val canLiveHome = homeState.tier != null && !homeState.upkeepUnpaid
                                     OutlinedButton(
-                                        onClick = { onToggleHomeLiving(char.id) },
-                                        enabled = canLiveHome,
+                                        onClick = { onChat(char.id) },
+                                        enabled = !metToday,
                                         modifier = Modifier
-                                            .weight(1.2f)
-                                            .defaultMinSize(minHeight = 40.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (metToday) DuaDuniaColors.BorderSubtle else Color.White.copy(alpha = 0.18f)
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = if (metToday) "Sudah Bertemu" else "Ngobrol (-${RelationshipConfig.CHAT_ENERGY_COST}E)",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            datePickerCharId = null
+                                            giftPickerCharId = if (giftOpen) null else char.id
+                                        },
+                                        enabled = !metToday,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                         border = BorderStroke(
                                             1.dp,
                                             when {
-                                                !canLiveHome -> DuaDuniaColors.BorderSubtle
-                                                progress.livesInHome -> EmeraldText.copy(alpha = 0.6f)
-                                                else -> Color.White.copy(alpha = 0.2f)
+                                                metToday -> DuaDuniaColors.BorderSubtle
+                                                giftOpen -> AmberText.copy(alpha = 0.6f)
+                                                else -> Color.White.copy(alpha = 0.18f)
                                             }
                                         )
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Home,
+                                            imageVector = Icons.Default.CardGiftcard,
                                             contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
-                                            tint = if (progress.livesInHome) EmeraldText else DuaDuniaColors.TextPrimary
+                                            modifier = Modifier.size(15.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
                                         Text(
-                                            text = when {
-                                                homeState.tier == null -> "Belum Ada Rumah"
-                                                progress.livesInHome -> "Tinggal (${benefits.homeLivingCount}/$maxHomeSlots)"
-                                                else -> "Ajak Tinggal (${benefits.homeLivingCount}/$maxHomeSlots)"
-                                            },
-                                            fontSize = 11.sp,
+                                            text = "Hadiah (-${RelationshipConfig.GIFT_ENERGY_COST}E)",
+                                            fontSize = 12.sp,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = if (progress.livesInHome) EmeraldText else DuaDuniaColors.TextPrimary
-                                        )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { onBreakUp(char.id) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 40.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.35f))
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PersonRemove,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
-                                            tint = Color(0xFFFDA4AF)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Akhiri",
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            color = Color(0xFFFDA4AF)
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
 
-                                if (ownedBusinesses.isNotEmpty()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Storefront,
-                                            contentDescription = null,
-                                            tint = AmberText,
-                                            modifier = Modifier.size(14.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            giftPickerCharId = null
+                                            datePickerCharId = if (dateOpen) null else char.id
+                                        },
+                                        enabled = !dateDisabled,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            when {
+                                                dateDisabled -> DuaDuniaColors.BorderSubtle
+                                                dateOpen -> RoseAccent.copy(alpha = 0.6f)
+                                                else -> Color.White.copy(alpha = 0.18f)
+                                            }
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarMonth,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
                                         Text(
-                                            text = "Bantu Usaha (+${RelationshipConfig.BUSINESS_HELPER_INCOME_PCT}%):",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = DuaDuniaColors.TextSecondary
+                                            text = if (datedToday) "Sudah Kencan" else "Ajak Kencan",
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        ownedBusinesses.chunked(2).forEach { pair ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                                    if (nextChapter != null) {
+                                        PressScaleButton(
+                                            onClick = { onHelpQuest(char.id) },
+                                            enabled = canDoChapter,
+                                            modifier = Modifier.weight(1f),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = DuaDuniaColors.FantasyAccent.copy(alpha = 0.24f),
+                                                contentColor = Color(0xFFEDE9FE),
+                                                disabledContainerColor = DuaDuniaColors.Background,
+                                                disabledContentColor = DuaDuniaColors.TextSecondary.copy(alpha = 0.5f)
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "Misi Bab ${nextChapter.chapter} (-${nextChapter.questEnergyCost}E)",
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { expandedStoryCharId = if (storyOpen) null else char.id },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                        ) {
+                                            Text(
+                                                text = if (storyOpen) "Tutup Kisah" else "Lihat 5 Bab Kisah",
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Confession CTA (Close+ and not yet Partner)
+                            if (!isPartner && affection >= RelationshipConfig.CONFESSION_MIN_AFFECTION) {
+                                PressScaleButton(
+                                    onClick = { onConfess(char.id) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RoseAccent.copy(alpha = 0.25f),
+                                        contentColor = Color(0xFFFFE4E6)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FavoriteBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Nyatakan Perasaan (Jadi Pasangan)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            // Partner Controls: Home Living, Business Helper, Amicable Breakup
+                            if (isPartner) {
+                                Surface(
+                                    color = DuaDuniaColors.Background,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val canLiveHome = homeState.tier != null && !homeState.upkeepUnpaid
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { onToggleHomeLiving(char.id) },
+                                                enabled = canLiveHome,
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        !canLiveHome -> DuaDuniaColors.BorderSubtle
+                                                        progress.livesInHome -> EmeraldText.copy(alpha = 0.6f)
+                                                        else -> Color.White.copy(alpha = 0.2f)
+                                                    }
+                                                )
                                             ) {
-                                                pair.forEach { biz ->
+                                                Icon(
+                                                    imageVector = Icons.Default.Home,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = if (progress.livesInHome) EmeraldText else DuaDuniaColors.TextPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = when {
+                                                        homeState.tier == null -> "Belum Ada Rumah"
+                                                        homeState.upkeepUnpaid -> "Bayar Perawatan"
+                                                        progress.livesInHome -> "Tinggal (${benefits.homeLivingCount}/$maxHomeSlots)"
+                                                        else -> "Ajak Tinggal (${benefits.homeLivingCount}/$maxHomeSlots)"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (progress.livesInHome) EmeraldText else DuaDuniaColors.TextPrimary
+                                                )
+                                            }
+
+                                            OutlinedButton(
+                                                onClick = { onBreakUp(char.id) },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.35f))
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PersonRemove,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = Color(0xFFFDA4AF)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Akhiri",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFFFDA4AF)
+                                                )
+                                            }
+                                        }
+
+                                        if (ownedBusinesses.isNotEmpty()) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Storefront,
+                                                    contentDescription = null,
+                                                    tint = AmberText,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Bantu Usaha (+${RelationshipConfig.BUSINESS_HELPER_INCOME_PCT}%):",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = DuaDuniaColors.TextSecondary
+                                                )
+                                            }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                ownedBusinesses.forEach { biz ->
                                                     val assigned = progress.assignedBusinessId == biz.id
                                                     val bizDef = engine.getBusinessDef(biz.id)
                                                     val label = biz.customName.ifBlank { bizDef?.name ?: biz.id.key }
@@ -963,256 +976,263 @@ fun RelationshipsScreen(
                                                             onAssignBusiness(char.id, if (assigned) null else biz.id)
                                                         },
                                                         color = if (assigned) AmberText.copy(alpha = 0.2f) else DuaDuniaColors.Surface,
-                                                        shape = RoundedCornerShape(8.dp),
+                                                        shape = RoundedCornerShape(10.dp),
                                                         border = BorderStroke(
                                                             1.dp,
                                                             if (assigned) AmberText.copy(alpha = 0.6f) else DuaDuniaColors.BorderSubtle
                                                         ),
-                                                        modifier = Modifier.weight(1f)
+                                                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                     ) {
-                                                        Text(
-                                                            text = if (assigned) "Aktif: $label" else label,
-                                                            fontSize = 11.sp,
-                                                            color = if (assigned) Color(0xFFFEF3C7) else DuaDuniaColors.TextPrimary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
-                                                        )
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (assigned) "Aktif: $label" else label,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (assigned) Color(0xFFFEF3C7) else DuaDuniaColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                if (pair.size == 1) {
-                                                    Spacer(modifier = Modifier.weight(1f))
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    // Inline Gift Picker
-                    if (giftOpen) {
-                        Surface(
-                            color = DuaDuniaColors.Background,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, AmberText.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            // Inline Gift Picker
+                            if (giftOpen) {
+                                Surface(
+                                    color = DuaDuniaColors.Background,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AmberText.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "Pilih Hadiah dari Tas:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFFEF3C7)
-                                    )
-                                    TextButton(
-                                        onClick = { giftPickerCharId = null },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text("Tutup", fontSize = 11.sp, color = DuaDuniaColors.TextSecondary)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Pilih Hadiah dari Tas:",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFFEF3C7)
+                                            )
+                                            TextButton(
+                                                onClick = { giftPickerCharId = null },
+                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            ) {
+                                                Text("Tutup", style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.TextSecondary)
+                                            }
+                                        }
+                                        if (giftableItems.isEmpty()) {
+                                            EmptyStateCard(
+                                                icon = Icons.Default.CardGiftcard,
+                                                title = "Inventori Kosong",
+                                                message = "Beli makanan, ramuan, atau kumpulkan bahan terlebih dahulu."
+                                            )
+                                        } else {
+                                            Column(
+                                                modifier = Modifier
+                                                    .heightIn(max = 220.dp)
+                                                    .verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                giftableItems.take(12).forEach { (item, qty) ->
+                                                    val liked = char.likedGiftTypes.contains(item.type)
+                                                    val disliked = char.dislikedGiftTypes.contains(item.type)
+                                                    Surface(
+                                                        onClick = {
+                                                            onGiveGift(char.id, item.id)
+                                                            giftPickerCharId = null
+                                                        },
+                                                        color = DuaDuniaColors.Surface,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .defaultMinSize(minHeight = 48.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = "${item.name} ×$qty",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = DuaDuniaColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            Text(
+                                                                text = when {
+                                                                    liked -> "Favorit"
+                                                                    disliked -> "Kurang suka"
+                                                                    else -> RelationshipCatalog.itemTypeLabel(item.type)
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = when {
+                                                                    liked -> EmeraldText
+                                                                    disliked -> DuaDuniaColors.Error
+                                                                    else -> DuaDuniaColors.TextSecondary
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                if (giftableItems.isEmpty()) {
-                                    Text(
-                                        text = "Inventori kosong. Beli makanan, ramuan, atau kumpulkan bahan.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = DuaDuniaColors.TextSecondary
-                                    )
-                                } else {
+                            }
+
+                            // Inline Date Picker
+                            if (dateOpen) {
+                                Surface(
+                                    color = DuaDuniaColors.Background,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Column(
-                                        modifier = Modifier.heightIn(max = 180.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        giftableItems.take(8).forEach { (item, qty) ->
-                                            val liked = char.likedGiftTypes.contains(item.type)
-                                            val disliked = char.dislikedGiftTypes.contains(item.type)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Pilih Aktivitas Kencan:",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFFFE4E6)
+                                            )
+                                            TextButton(
+                                                onClick = { datePickerCharId = null },
+                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            ) {
+                                                Text("Tutup", style = MaterialTheme.typography.labelSmall, color = DuaDuniaColors.TextSecondary)
+                                            }
+                                        }
+                                        RelationshipCatalog.DATE_ACTIVITIES.forEach { act ->
+                                            val liked = char.likedDateIds.contains(act.id)
                                             Surface(
                                                 onClick = {
-                                                    onGiveGift(char.id, item.id)
-                                                    giftPickerCharId = null
+                                                    onGoOnDate(char.id, act.id)
+                                                    datePickerCharId = null
                                                 },
                                                 color = DuaDuniaColors.Surface,
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = RoundedCornerShape(10.dp),
                                                 border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
-                                                modifier = Modifier.fillMaxWidth()
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .defaultMinSize(minHeight = 48.dp)
                                             ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        text = "${item.name} ×$qty",
-                                                        fontSize = 12.sp,
-                                                        color = DuaDuniaColors.TextPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "${act.icon} ${act.name}${if (liked) " · Disukai" else ""}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (liked) EmeraldText else DuaDuniaColors.TextPrimary
+                                                        )
+                                                        Text(
+                                                            text = act.subtitle,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = DuaDuniaColors.TextSecondary,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                     Spacer(modifier = Modifier.width(8.dp))
-                                                    Text(
-                                                        text = when {
-                                                            liked -> "Favorit"
-                                                            disliked -> "Kurang suka"
-                                                            else -> RelationshipCatalog.itemTypeLabel(item.type)
-                                                        },
-                                                        fontSize = 11.sp,
-                                                        color = when {
-                                                            liked -> EmeraldText
-                                                            disliked -> DuaDuniaColors.Error
-                                                            else -> DuaDuniaColors.TextSecondary
-                                                        }
-                                                    )
+                                                    Column(horizontalAlignment = Alignment.End) {
+                                                        Text(
+                                                            text = engine.formatCompactRupiah(act.moneyCost),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = AmberText,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            text = "-${act.energyCost}E",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = DuaDuniaColors.TextSecondary
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    // Inline Date Picker
-                    if (dateOpen) {
-                        Surface(
-                            color = DuaDuniaColors.Background,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RoseAccent.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Pilih Aktivitas Kencan:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFFFE4E6)
-                                    )
+                            // Expandable 5-Chapter Story Log
+                            if (storyOpen || chapterDone > 0) {
+                                if (nextChapter != null) {
                                     TextButton(
-                                        onClick = { datePickerCharId = null },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                        onClick = { expandedStoryCharId = if (storyOpen) null else char.id },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                     ) {
-                                        Text("Tutup", fontSize = 11.sp, color = DuaDuniaColors.TextSecondary)
+                                        Text(
+                                            text = if (storyOpen) "Sembunyikan catatan bab" else "Baca catatan kisah ($chapterDone/5 Bab terbuka)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = VioletText
+                                        )
                                     }
                                 }
-                                RelationshipCatalog.DATE_ACTIVITIES.forEach { act ->
-                                    val liked = char.likedDateIds.contains(act.id)
+                                if (storyOpen) {
                                     Surface(
-                                        onClick = {
-                                            onGoOnDate(char.id, act.id)
-                                            datePickerCharId = null
-                                        },
-                                        color = DuaDuniaColors.Surface,
-                                        shape = RoundedCornerShape(8.dp),
+                                        color = DuaDuniaColors.Background,
+                                        shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "${act.icon} ${act.name}${if (liked) " · Disukai" else ""}",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = if (liked) EmeraldText else DuaDuniaColors.TextPrimary
-                                                )
-                                                Text(
-                                                    text = act.subtitle,
-                                                    fontSize = 11.sp,
-                                                    color = DuaDuniaColors.TextSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text(
-                                                    text = engine.formatCompactRupiah(act.moneyCost),
-                                                    fontSize = 11.sp,
-                                                    color = AmberText,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                Text(
-                                                    text = "-${act.energyCost}E",
-                                                    fontSize = 11.sp,
-                                                    color = DuaDuniaColors.TextSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Expandable 5-Chapter Story Log
-                    if (storyOpen || chapterDone > 0) {
-                        if (nextChapter != null) {
-                            TextButton(
-                                onClick = { expandedStoryCharId = if (storyOpen) null else char.id },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (storyOpen) "Sembunyikan catatan bab" else "Baca catatan kisah ($chapterDone/5 Bab terbuka)",
-                                    fontSize = 11.sp,
-                                    color = VioletText
-                                )
-                            }
-                        }
-                        if (storyOpen) {
-                            Surface(
-                                color = DuaDuniaColors.Background,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Tujuan Pribadi: ${char.personalGoal}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = DuaDuniaColors.TextSecondary
-                                    )
-                                    char.chapters.forEach { ch ->
-                                        val unlocked = ch.chapter <= chapterDone
-                                        HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
-                                        Text(
-                                            text = "Bab ${ch.chapter}: ${ch.title} (${if (unlocked) "Selesai" else "Butuh ${ch.requiredStage.labelId}"})",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = DuaDuniaColors.TextPrimary
-                                        )
-                                        if (unlocked) {
                                             Text(
-                                                text = ch.storyText,
-                                                fontSize = 12.sp,
+                                                text = "Tujuan Pribadi: ${char.personalGoal}",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = DuaDuniaColors.TextSecondary
                                             )
+                                            char.chapters.forEach { ch ->
+                                                val unlocked = ch.chapter <= chapterDone
+                                                HorizontalDivider(color = DuaDuniaColors.BorderSubtle)
+                                                Text(
+                                                    text = "Bab ${ch.chapter}: ${ch.title} (${if (unlocked) "Selesai" else "Butuh ${ch.requiredStage.labelId}"})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = DuaDuniaColors.TextPrimary
+                                                )
+                                                if (unlocked) {
+                                                    Text(
+                                                        text = ch.storyText,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = DuaDuniaColors.TextSecondary
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1221,6 +1241,8 @@ fun RelationshipsScreen(
                     }
                 }
             }
+
+            item { Spacer(modifier = Modifier.height(8.dp)) }
         }
     }
 }
@@ -1234,25 +1256,25 @@ private fun BenefitTile(
 ) {
     Surface(
         color = DuaDuniaColors.Background,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, DuaDuniaColors.BorderSubtle),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(
                 text = title,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall,
                 color = DuaDuniaColors.TextSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = valueColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
