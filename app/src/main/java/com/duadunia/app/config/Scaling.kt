@@ -35,6 +35,7 @@ object ScaleConfig {
     const val MAX_ROLLING_AUTOSAVES = 3
     const val BACKUP_REMINDER_DAYS = 7
     const val DEFAULT_AUTO_REST_THRESHOLD_PCT = 35
+    const val REGION_REP_MILESTONE_STEP = 50
 }
 
 object RelationshipConfig {
@@ -46,6 +47,7 @@ object RelationshipConfig {
     const val STAGE_PARTNER_AFFECTION_MIN = 80
     const val CONFESSION_MIN_AFFECTION = 40
     const val CONFESSION_ACCEPT_AFFECTION = 55
+    const val CONFESSION_ACCEPT_MIN = CONFESSION_ACCEPT_AFFECTION
     const val CONFESSION_ACCEPT_BONUS = 12
     const val MAX_PARTNERS = 5
     const val MAX_DATES_PER_DAY = 2

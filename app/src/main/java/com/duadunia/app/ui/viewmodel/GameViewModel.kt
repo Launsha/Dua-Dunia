@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duadunia.app.config.BusinessId
+import com.duadunia.app.config.EnemyType
 import com.duadunia.app.config.FriendId
 import com.duadunia.app.config.GameCatalog
+import com.duadunia.app.config.GameConfig
 import com.duadunia.app.config.HomeTierId
 import com.duadunia.app.config.PartnerMood
 import com.duadunia.app.config.QuestDifficulty
@@ -329,16 +331,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         val home = engine.getHomeState(player)
         val bountiesReady = engine.getBounties(player).any { it.currentCount >= it.targetCount && !it.claimed }
-        val repMap = engine.getStringIntMap(player.regionReputationJson)
-        val repClaimed = engine.getStringBoolMap(player.regionRepMilestonesJson)
+        val repMap: Map<String, Int> = engine.getStringIntMap(player.regionReputationJson)
+        val repClaimed: Map<String, Boolean> = engine.getStringBoolMap(player.regionRepMilestonesJson)
         val repReady = GameCatalog.regions.any { reg ->
             (repMap[reg.id] ?: 0) >= ScaleConfig.REGION_REP_MILESTONE_STEP && repClaimed[reg.id] != true
         }
-        val bestiaryMap = engine.getBestiaryMap(player)
-        val bestiaryClaimed = engine.getBestiaryMilestonesMap(player)
+        val bestiaryMap: Map<EnemyType, Int> = engine.getBestiaryMap(player)
+        val bestiaryClaimed: Map<String, Boolean> = engine.getBestiaryMilestonesMap(player)
         val bestiaryReady = GameCatalog.bestiaryMilestones.any { m ->
-            val count = bestiaryMap[m.enemyType.name] ?: 0
-            count >= m.targetKills && bestiaryClaimed["${m.enemyType.name}_${m.targetKills}"] != true
+            val count: Int = bestiaryMap[m.enemyType] ?: 0
+            count >= m.targetKills && bestiaryClaimed[m.id] != true
         }
 
         val rels = parseRelationshipsMap(player.relationshipsJson)
