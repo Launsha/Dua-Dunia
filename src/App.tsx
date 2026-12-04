@@ -692,6 +692,7 @@ export default function App() {
         currentLevel={save.player.heroLevel}
         currentMoney={save.player.money}
         currentEnergy={save.player.energy}
+        currentCareerRank={save.player.careerRank ?? 1}
         maxEnergy={getPlayerMaxEnergy(save.player)}
         onApply={(overrides) => applyAction(GameEngine.applyDebugOverride(save, overrides), 'click')}
         onRunSelfTest={() => runExportImportSelfTest(save, currentSettingsSnapshot())}

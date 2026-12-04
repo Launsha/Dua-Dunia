@@ -515,11 +515,12 @@ class MainActivity : ComponentActivity() {
                             currentLevel = uiState.player.heroLevel,
                             currentMoney = uiState.player.money,
                             currentEnergy = uiState.player.energy,
+                            currentCareerRank = uiState.player.careerRank,
                             maxEnergy = maxEnergy,
                             lastSelfTestReport = uiState.lastSelfTestReport,
                             onRunSelfTest = viewModel::runBackupSelfTest,
-                            onApply = { lv, mon, eng ->
-                                viewModel.applyDebugOverride(lv, mon, eng)
+                            onApply = { lv, mon, eng, cr ->
+                                viewModel.applyDebugOverride(lv, mon, eng, cr)
                             },
                             onDismiss = { showDebugDialog = false }
                         )

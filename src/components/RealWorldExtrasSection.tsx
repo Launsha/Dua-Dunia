@@ -12,9 +12,12 @@ import {
 } from 'lucide-react';
 import { FRIENDS, GameConfig } from '../game/config';
 import {
+  formatCompactRupiah,
   formatRupiah,
   getCareerRankMeta,
   getEffectiveBankInterestCap,
+  getHeroTier,
+  getMaxTotalSkillLevel,
   getSkillLevel,
   ScaleConfig,
 } from '../game/engine';
@@ -90,18 +93,28 @@ export function RealWorldExtrasSection({
 
   if (mode === 'CAREER') {
     const rank = player.careerRank ?? 1;
-    const careerMeta = getCareerRankMeta(rank);
+    const careerMeta = getCareerRankMeta(rank, getMaxTotalSkillLevel());
     const daysWorked = player.daysWorkedTotal ?? 0;
     const skillSum =
       getSkillLevel(player, 'fitness') +
       getSkillLevel(player, 'cooking') +
       getSkillLevel(player, 'crafting') +
       getSkillLevel(player, 'negotiation');
+    const heroTier = getHeroTier(player.heroLevel);
+    const totalEarned = player.totalMoneyEarned ?? 0;
     const isMax = rank >= ScaleConfig.MAX_CAREER_RANK;
+    const hasHighRankReqs =
+      !isMax &&
+      (careerMeta.minHeroTierForNext > 1 ||
+        careerMeta.minTotalMoneyEarnedForNext > 0 ||
+        careerMeta.minDaysPlayedForNext > 0);
     const canPromote =
       !isMax &&
       daysWorked >= careerMeta.daysNeededForNext &&
-      skillSum >= careerMeta.skillSumNeededForNext;
+      skillSum >= careerMeta.skillSumNeededForNext &&
+      heroTier >= careerMeta.minHeroTierForNext &&
+      totalEarned >= careerMeta.minTotalMoneyEarnedForNext &&
+      player.day >= careerMeta.minDaysPlayedForNext;
 
     return (
       <section className="rounded-2xl bg-[#1a1a24] border border-[#f59e0b]/30 p-4 space-y-3">
@@ -120,6 +133,25 @@ export function RealWorldExtrasSection({
                 ? 'Peringkat karier tertinggi tercapai!'
                 : `Syarat Promosi: Kerja ${daysWorked}/${careerMeta.daysNeededForNext}× · Total Keahlian ${skillSum}/${careerMeta.skillSumNeededForNext}`}
             </p>
+            {hasHighRankReqs && (
+              <p className="text-[11px] text-[#a8a49c]">
+                {careerMeta.minHeroTierForNext > 1 && (
+                  <span>
+                    Tier Pahlawan {heroTier}/{careerMeta.minHeroTierForNext} ·{' '}
+                  </span>
+                )}
+                {careerMeta.minTotalMoneyEarnedForNext > 0 && (
+                  <span>
+                    Penghasilan {formatCompactRupiah(totalEarned)}/{formatCompactRupiah(careerMeta.minTotalMoneyEarnedForNext)} ·{' '}
+                  </span>
+                )}
+                {careerMeta.minDaysPlayedForNext > 0 && (
+                  <span>
+                    Hari Bermain {player.day}/{careerMeta.minDaysPlayedForNext}
+                  </span>
+                )}
+              </p>
+            )}
           </div>
 
           <button

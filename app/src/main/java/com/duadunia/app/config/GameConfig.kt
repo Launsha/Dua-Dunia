@@ -1355,3 +1355,102 @@ object GameCatalog {
         )
     )
 }
+
+data class ProgressionValidationReport(
+    val valid: Boolean,
+    val warnings: List<String>
+)
+
+fun getMaxTotalSkillLevel(): Int = GameCatalog.skills.sumOf { it.maxLevel }
+
+fun validateProgressionRequirements(
+    maxTotalSkillLevel: Int = getMaxTotalSkillLevel()
+): ProgressionValidationReport {
+    val warnings = mutableListOf<String>()
+
+    // 1. Career rank requirements (1..50)
+    var prevSkillNeeded = 0
+    for (rank in 1..ScaleConfig.MAX_CAREER_RANK) {
+        val meta = getCareerRankMeta(rank, maxTotalSkillLevel)
+        if (meta.skillSumNeededForNext > maxTotalSkillLevel || meta.skillSumNeededForNext < 0) {
+            warnings += "Career Rank ${meta.rank}: skillSumNeededForNext (${meta.skillSumNeededForNext}) exceeds max reachable total skill level ($maxTotalSkillLevel)."
+        }
+        if (meta.rank < ScaleConfig.MAX_CAREER_RANK - 1 && meta.skillSumNeededForNext >= maxTotalSkillLevel) {
+            warnings += "Career Rank ${meta.rank}: reaches max skill cap (${meta.skillSumNeededForNext}/$maxTotalSkillLevel) before final Rank ${ScaleConfig.MAX_CAREER_RANK} promotion."
+        }
+        if (meta.skillSumNeededForNext < prevSkillNeeded) {
+            warnings += "Career Rank ${meta.rank}: skill requirement decreased (${meta.skillSumNeededForNext} < $prevSkillNeeded)."
+        }
+        prevSkillNeeded = meta.skillSumNeededForNext
+
+        if (meta.minHeroTierForNext > ScaleConfig.MAX_TIER || meta.minHeroTierForNext < 1) {
+            warnings += "Career Rank ${meta.rank}: minHeroTierForNext (${meta.minHeroTierForNext}) outside 1..${ScaleConfig.MAX_TIER}."
+        }
+        if (meta.daysNeededForNext < 0 || meta.minDaysPlayedForNext < 0 || meta.minTotalMoneyEarnedForNext < 0L) {
+            warnings += "Career Rank ${meta.rank}: negative progression requirement detected."
+        }
+    }
+
+    for (job in GameCatalog.jobs) {
+        if ((job.requiredSkillLevel ?: 0) > GameConfig.MAX_SKILL_LEVEL) {
+            warnings += "Job ${job.id}: requiredSkillLevel (${job.requiredSkillLevel}) exceeds MAX_SKILL_LEVEL (${GameConfig.MAX_SKILL_LEVEL})."
+        }
+        if (job.minCareerRank > ScaleConfig.MAX_CAREER_RANK) {
+            warnings += "Job ${job.id}: minCareerRank (${job.minCareerRank}) exceeds MAX_CAREER_RANK (${ScaleConfig.MAX_CAREER_RANK})."
+        }
+    }
+
+    // 2. Goals against reachable targets
+    for (goal in GameCatalog.goals) {
+        if (goal.target <= 0L) {
+            warnings += "Goal ${goal.id}: invalid non-positive target (${goal.target})."
+        }
+        if (goal.type == GoalType.HERO_LEVEL && goal.target > ScaleConfig.MAX_HERO_LEVEL.toLong()) {
+            warnings += "Goal ${goal.id}: HERO_LEVEL target (${goal.target}) exceeds MAX_HERO_LEVEL (${ScaleConfig.MAX_HERO_LEVEL})."
+        }
+        if ((goal.type == GoalType.FIRST_WEAPON || goal.type == GoalType.DEFEAT_BOSS || goal.type == GoalType.DEFEAT_FINAL_BOSS) && goal.target > 1L) {
+            warnings += "Goal ${goal.id}: boolean milestone target (${goal.target}) exceeds 1."
+        }
+    }
+
+    // 3. Upgrade limits
+    for (skill in GameCatalog.skills) {
+        if (skill.maxLevel < 1 || skill.maxLevel > GameConfig.MAX_SKILL_LEVEL) {
+            warnings += "Skill ${skill.id}: maxLevel (${skill.maxLevel}) outside 1..${GameConfig.MAX_SKILL_LEVEL}."
+        }
+    }
+    if (GameConfig.MAX_GEAR_UPGRADE > ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED || ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED < 1) {
+        warnings += "Gear upgrade cap mismatch: MAX_GEAR_UPGRADE=${GameConfig.MAX_GEAR_UPGRADE}, EXPANDED=${ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED}."
+    }
+    val maxRoomDefLevel = ExpansionCatalog.homeRooms.maxOfOrNull { it.maxLevel } ?: 0
+    for (room in ExpansionCatalog.homeRooms) {
+        if (room.maxLevel < 1) {
+            warnings += "Home room ${room.id}: maxLevel (${room.maxLevel}) < 1."
+        }
+    }
+    for (tier in ExpansionCatalog.homeTiers) {
+        if (tier.unlockLevel > ScaleConfig.MAX_HERO_LEVEL) {
+            warnings += "Home tier ${tier.id}: unlockLevel (${tier.unlockLevel}) exceeds MAX_HERO_LEVEL."
+        }
+        if (tier.maxRoomLevel > maxRoomDefLevel) {
+            warnings += "Home tier ${tier.id}: maxRoomLevel (${tier.maxRoomLevel}) exceeds homeRooms max ($maxRoomDefLevel)."
+        }
+    }
+    if (GameConfig.MAX_BUSINESS_LEVEL < 1 || ExpansionCatalog.businesses.isEmpty()) {
+        warnings += "Business upgrade limits invalid."
+    }
+    if (ScaleConfig.MAX_CRYSTALS_PER_TIER * ScaleConfig.MAX_TIER * 2 > ScaleConfig.HARD_MAX_ENERGY_CAP) {
+        warnings += "Energy crystal total cap exceeds HARD_MAX_ENERGY_CAP."
+    }
+    if (GameConfig.MAX_FRIENDSHIP_LEVEL < GameConfig.FRIEND_PERK_LEVEL) {
+        warnings += "MAX_FRIENDSHIP_LEVEL is lower than FRIEND_PERK_LEVEL."
+    }
+
+    if (warnings.isNotEmpty()) {
+        for (w in warnings) {
+            runCatching { android.util.Log.w("DuaDuniaValidation", w) }
+        }
+    }
+
+    return ProgressionValidationReport(valid = warnings.isEmpty(), warnings = warnings)
+}

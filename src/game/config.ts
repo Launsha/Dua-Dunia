@@ -20,6 +20,7 @@ import {
   EXPANDED_RECOVERY_ACTIONS,
   ScaleConfig,
   createScaledRegions,
+  getCareerRankMeta,
 } from './scaling';
 import { hydrateRelationshipsMap } from './relationshipData';
 import type {
@@ -2104,3 +2105,144 @@ export const GOALS: GoalDefinition[] = [
 ];
 
 export const QUEST_MAP: Record<string, QuestDefinition> = Object.fromEntries(QUESTS.map((q) => [q.id, q]));
+
+export function getMaxTotalSkillLevel(): number {
+  return SKILLS.reduce((sum, s) => sum + s.maxLevel, 0);
+}
+
+export interface ProgressionValidationReport {
+  valid: boolean;
+  warnings: string[];
+}
+
+export function validateProgressionRequirements(
+  overrides?: Partial<{
+    maxTotalSkillLevel: number;
+    goals: GoalDefinition[];
+    careerRanks: Array<{
+      rank: number;
+      daysNeededForNext: number;
+      skillSumNeededForNext: number;
+      minHeroTierForNext: number;
+      minTotalMoneyEarnedForNext: number;
+      minDaysPlayedForNext: number;
+    }>;
+  }>
+): ProgressionValidationReport {
+  const warnings: string[] = [];
+  const maxSkillSum = overrides?.maxTotalSkillLevel ?? getMaxTotalSkillLevel();
+
+  // 1. Career rank requirements (1..50)
+  const careerMetas =
+    overrides?.careerRanks ??
+    Array.from({ length: ScaleConfig.MAX_CAREER_RANK }, (_, idx) =>
+      getCareerRankMeta(idx + 1, maxSkillSum)
+    );
+  let prevSkillNeeded = 0;
+  for (const meta of careerMetas) {
+    if (meta.skillSumNeededForNext > maxSkillSum || meta.skillSumNeededForNext < 0) {
+      warnings.push(
+        `Career Rank ${meta.rank}: skillSumNeededForNext (${meta.skillSumNeededForNext}) exceeds max reachable total skill level (${maxSkillSum}).`
+      );
+    }
+    if (meta.rank < ScaleConfig.MAX_CAREER_RANK - 1 && meta.skillSumNeededForNext >= maxSkillSum) {
+      warnings.push(
+        `Career Rank ${meta.rank}: reaches max skill cap (${meta.skillSumNeededForNext}/${maxSkillSum}) before final Rank ${ScaleConfig.MAX_CAREER_RANK} promotion.`
+      );
+    }
+    if (meta.skillSumNeededForNext < prevSkillNeeded) {
+      warnings.push(
+        `Career Rank ${meta.rank}: skill requirement decreased (${meta.skillSumNeededForNext} < ${prevSkillNeeded}).`
+      );
+    }
+    prevSkillNeeded = meta.skillSumNeededForNext;
+
+    if (meta.minHeroTierForNext > ScaleConfig.MAX_TIER || meta.minHeroTierForNext < 1) {
+      warnings.push(
+        `Career Rank ${meta.rank}: minHeroTierForNext (${meta.minHeroTierForNext}) outside 1..${ScaleConfig.MAX_TIER}.`
+      );
+    }
+    if (meta.daysNeededForNext < 0 || meta.minDaysPlayedForNext < 0 || meta.minTotalMoneyEarnedForNext < 0) {
+      warnings.push(`Career Rank ${meta.rank}: negative progression requirement detected.`);
+    }
+  }
+
+  for (const job of JOBS) {
+    if ((job.requiredSkillLevel ?? 0) > GameConfig.MAX_SKILL_LEVEL) {
+      warnings.push(
+        `Job ${job.id}: requiredSkillLevel (${job.requiredSkillLevel}) exceeds MAX_SKILL_LEVEL (${GameConfig.MAX_SKILL_LEVEL}).`
+      );
+    }
+    if ((job.minCareerRank ?? 1) > ScaleConfig.MAX_CAREER_RANK) {
+      warnings.push(
+        `Job ${job.id}: minCareerRank (${job.minCareerRank}) exceeds MAX_CAREER_RANK (${ScaleConfig.MAX_CAREER_RANK}).`
+      );
+    }
+  }
+
+  // 2. Goals against reachable targets
+  const goalsToCheck = overrides?.goals ?? GOALS;
+  for (const goal of goalsToCheck) {
+    if (goal.target <= 0 || !Number.isFinite(goal.target)) {
+      warnings.push(`Goal ${goal.id}: invalid non-positive target (${goal.target}).`);
+    }
+    if (goal.type === 'HERO_LEVEL' && goal.target > ScaleConfig.MAX_HERO_LEVEL) {
+      warnings.push(
+        `Goal ${goal.id}: HERO_LEVEL target (${goal.target}) exceeds MAX_HERO_LEVEL (${ScaleConfig.MAX_HERO_LEVEL}).`
+      );
+    }
+    if (
+      (goal.type === 'FIRST_WEAPON' || goal.type === 'DEFEAT_BOSS' || goal.type === 'DEFEAT_FINAL_BOSS') &&
+      goal.target > 1
+    ) {
+      warnings.push(`Goal ${goal.id}: boolean milestone target (${goal.target}) exceeds 1.`);
+    }
+  }
+
+  // 3. Upgrade limits
+  for (const skill of SKILLS) {
+    if (skill.maxLevel < 1 || skill.maxLevel > GameConfig.MAX_SKILL_LEVEL) {
+      warnings.push(
+        `Skill ${skill.id}: maxLevel (${skill.maxLevel}) outside 1..${GameConfig.MAX_SKILL_LEVEL}.`
+      );
+    }
+  }
+  if (GameConfig.MAX_GEAR_UPGRADE > ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED || ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED < 1) {
+    warnings.push(
+      `Gear upgrade cap mismatch: MAX_GEAR_UPGRADE=${GameConfig.MAX_GEAR_UPGRADE}, EXPANDED=${ScaleConfig.MAX_GEAR_UPGRADE_EXPANDED}.`
+    );
+  }
+  const maxRoomDefLevel = HOME_ROOMS.reduce((m, r) => Math.max(m, r.maxLevel), 0);
+  for (const room of HOME_ROOMS) {
+    if (room.maxLevel < 1) {
+      warnings.push(`Home room ${room.id}: maxLevel (${room.maxLevel}) < 1.`);
+    }
+  }
+  for (const tier of HOME_TIERS) {
+    if (tier.unlockLevel > ScaleConfig.MAX_HERO_LEVEL) {
+      warnings.push(`Home tier ${tier.id}: unlockLevel (${tier.unlockLevel}) exceeds MAX_HERO_LEVEL.`);
+    }
+    if (tier.maxRoomLevel > maxRoomDefLevel) {
+      warnings.push(`Home tier ${tier.id}: maxRoomLevel (${tier.maxRoomLevel}) exceeds HOME_ROOMS max (${maxRoomDefLevel}).`);
+    }
+  }
+  if (GameConfig.MAX_BUSINESS_LEVEL < 1 || BUSINESS_CATALOG.length === 0) {
+    warnings.push('Business upgrade limits invalid.');
+  }
+  if (ScaleConfig.MAX_CRYSTALS_PER_TIER * ScaleConfig.MAX_TIER * 2 > ScaleConfig.HARD_MAX_ENERGY_CAP) {
+    warnings.push('Energy crystal total cap exceeds HARD_MAX_ENERGY_CAP.');
+  }
+  if (GameConfig.MAX_FRIENDSHIP_LEVEL < GameConfig.FRIEND_PERK_LEVEL) {
+    warnings.push('MAX_FRIENDSHIP_LEVEL is lower than FRIEND_PERK_LEVEL.');
+  }
+
+  if (warnings.length > 0) {
+    for (const w of warnings) {
+      console.warn('[DuaDunia][ProgressionValidation]', w);
+    }
+  }
+
+  return { valid: warnings.length === 0, warnings };
+}
+
+validateProgressionRequirements();

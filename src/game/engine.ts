@@ -31,6 +31,8 @@ import {
   SKILLS,
   WALL_THEMES,
   WORKSHOP_RECIPES,
+  getMaxTotalSkillLevel,
+  validateProgressionRequirements,
 } from './config';
 import {
   generateQuickTasks,
@@ -185,6 +187,8 @@ export {
   getRelationshipBenefits,
   getRelationshipStage,
   getRelationshipStageLabel,
+  getMaxTotalSkillLevel,
+  validateProgressionRequirements,
 };
 
 export type RandomFn = () => number;
@@ -4205,19 +4209,44 @@ export const GameEngine = {
     if (curRank >= ScaleConfig.MAX_CAREER_RANK) {
       return { state, ok: false, message: `Sudah mencapai Peringkat Karier puncak (${ScaleConfig.MAX_CAREER_RANK})!` };
     }
-    const meta = getCareerRankMeta(curRank);
+    const meta = getCareerRankMeta(curRank, getMaxTotalSkillLevel());
     const daysWorked = state.player.daysWorkedTotal ?? 0;
     const skillSum =
       getSkillLevel(state.player, 'fitness') +
       getSkillLevel(state.player, 'cooking') +
       getSkillLevel(state.player, 'crafting') +
       getSkillLevel(state.player, 'negotiation');
+    const heroTier = getHeroTier(state.player.heroLevel);
+    const totalEarned = state.player.totalMoneyEarned ?? 0;
+    const daysPlayed = state.player.day;
 
-    if (daysWorked < meta.daysNeededForNext || skillSum < meta.skillSumNeededForNext) {
+    if (
+      daysWorked < meta.daysNeededForNext ||
+      skillSum < meta.skillSumNeededForNext ||
+      heroTier < meta.minHeroTierForNext ||
+      totalEarned < meta.minTotalMoneyEarnedForNext ||
+      daysPlayed < meta.minDaysPlayedForNext
+    ) {
+      const unmet: string[] = [];
+      if (daysWorked < meta.daysNeededForNext) {
+        unmet.push(`Kerja ${daysWorked}/${meta.daysNeededForNext}×`);
+      }
+      if (skillSum < meta.skillSumNeededForNext) {
+        unmet.push(`Total Keahlian ${skillSum}/${meta.skillSumNeededForNext}`);
+      }
+      if (heroTier < meta.minHeroTierForNext) {
+        unmet.push(`Tier Pahlawan ${heroTier}/${meta.minHeroTierForNext}`);
+      }
+      if (totalEarned < meta.minTotalMoneyEarnedForNext) {
+        unmet.push(`Penghasilan ${formatCompactRupiah(totalEarned)}/${formatCompactRupiah(meta.minTotalMoneyEarnedForNext)}`);
+      }
+      if (daysPlayed < meta.minDaysPlayedForNext) {
+        unmet.push(`Hari ${daysPlayed}/${meta.minDaysPlayedForNext}`);
+      }
       return {
         state,
         ok: false,
-        message: `Butuh ${meta.daysNeededForNext} kerja (${daysWorked}/${meta.daysNeededForNext}) & total level keahlian ${meta.skillSumNeededForNext} (${skillSum}/${meta.skillSumNeededForNext}).`,
+        message: `Syarat promosi belum terpenuhi: ${unmet.join(' · ')}.`,
       };
     }
 
@@ -4371,7 +4400,7 @@ export const GameEngine = {
 
   applyDebugOverride(
     state: GameSaveData,
-    overrides: { heroLevel?: number; money?: number; energy?: number },
+    overrides: { heroLevel?: number; money?: number; energy?: number; careerRank?: number },
     now: number = Date.now()
   ): ActionResult {
     const nextLevel =
@@ -4380,6 +4409,10 @@ export const GameEngine = {
         : state.player.heroLevel;
     const nextMoney =
       overrides.money !== undefined ? Math.max(0, Math.floor(overrides.money)) : state.player.money;
+    const nextCareerRank =
+      overrides.careerRank !== undefined
+        ? Math.max(1, Math.min(ScaleConfig.MAX_CAREER_RANK, Math.floor(overrides.careerRank)))
+        : (state.player.careerRank ?? 1);
     const rebirthCount = state.player.rebirthCount ?? 0;
     const trainerBonus = (state.player.trainerBoostCount ?? 0) * 2;
 
@@ -4388,6 +4421,7 @@ export const GameEngine = {
       heroLevel: nextLevel,
       xp: overrides.heroLevel !== undefined ? 0 : state.player.xp,
       money: nextMoney,
+      careerRank: nextCareerRank,
       attack: getHeroBaseAttackAtLevel(nextLevel, rebirthCount) + trainerBonus,
       defense: getHeroBaseDefenseAtLevel(nextLevel, rebirthCount) + trainerBonus,
     };
@@ -4405,7 +4439,7 @@ export const GameEngine = {
       mustRest: false,
     };
     const tierMeta = getTierMeta(getHeroTier(nextLevel));
-    const msg = `Debug Diterapkan: Lv ${nextLevel} (Tier ${tierMeta.tier}: ${tierMeta.name}), Uang ${formatRupiah(nextMoney)}, Energi ${nextEnergy}/${nextMaxEnergy}.`;
+    const msg = `Debug Diterapkan: Lv ${nextLevel} (Tier ${tierMeta.tier}: ${tierMeta.name}), Karier Peringkat ${nextCareerRank}, Uang ${formatRupiah(nextMoney)}, Energi ${nextEnergy}/${nextMaxEnergy}.`;
     const nextLogs = appendLog(state.logs, 'REAL', msg, nextPlayer.day, now);
     return {
       ok: true,

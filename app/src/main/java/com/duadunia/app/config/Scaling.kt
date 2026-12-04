@@ -26,6 +26,7 @@ object ScaleConfig {
     val DAILY_FIELD_REST_LIMIT: Int? get() = FREE_REST_DAILY_LIMIT
     const val DAILY_PASSIVE_INCOME_CAP = 25_000_000L
     const val MAX_CAREER_RANK = 50
+    const val MAX_TOTAL_SKILL_LEVEL = 60
     const val REBIRTH_STAT_BONUS_PCT = 10
     const val ENERGY_CONSUMABLE_SURCHARGE_PCT = 35
     const val SAVE_SCHEMA_VERSION = 3
@@ -823,18 +824,48 @@ data class CareerRankMeta(
     val title: String,
     val daysNeededForNext: Int,
     val skillSumNeededForNext: Int,
+    val minHeroTierForNext: Int,
+    val minTotalMoneyEarnedForNext: Long,
+    val minDaysPlayedForNext: Int,
     val payMultiplier: Double
 )
 
-fun getCareerRankMeta(rank: Int): CareerRankMeta {
+fun getCareerRankMeta(rank: Int, maxTotalSkillLevel: Int = ScaleConfig.MAX_TOTAL_SKILL_LEVEL): CareerRankMeta {
     val safe = rank.coerceIn(1, ScaleConfig.MAX_CAREER_RANK)
     val bracketIdx = ((safe - 1) / 5).coerceIn(0, CAREER_TITLE_BRACKETS.lastIndex)
     val mult = ((1.0 + (safe - 1) * 0.14) * 100.0).roundToInt() / 100.0
+    val maxSkillCap = max(4, maxTotalSkillLevel)
+    val skillSumNeededForNext = when {
+        safe >= ScaleConfig.MAX_CAREER_RANK -> maxSkillCap
+        safe == ScaleConfig.MAX_CAREER_RANK - 1 -> maxSkillCap
+        else -> min(
+            maxSkillCap - 1,
+            6 + (((safe - 1).toDouble() / (ScaleConfig.MAX_CAREER_RANK - 2).toDouble()) * (maxSkillCap - 6)).roundToInt()
+        )
+    }
+    val cappedRank = min(49, safe)
+    val minHeroTierForNext = if (safe < 25) {
+        1
+    } else {
+        min(
+            ScaleConfig.MAX_TIER,
+            2 + (((cappedRank - 25).toDouble() / 24.0) * 13.0).roundToInt()
+        )
+    }
+    val minDaysPlayedForNext = if (safe < 20) 0 else 20 + (safe - 20) * 2
+    val minTotalMoneyEarnedForNext = if (safe < 20) {
+        0L
+    } else {
+        ((500_000.0 * 100.0.pow((cappedRank - 20).toDouble() / 29.0)) / 100_000.0).roundToLong() * 100_000L
+    }
     return CareerRankMeta(
         rank = safe,
         title = "${CAREER_TITLE_BRACKETS[bracketIdx]} (Peringkat $safe)",
         daysNeededForNext = safe * 2,
-        skillSumNeededForNext = 4 + safe * 2,
+        skillSumNeededForNext = skillSumNeededForNext,
+        minHeroTierForNext = minHeroTierForNext,
+        minTotalMoneyEarnedForNext = minTotalMoneyEarnedForNext,
+        minDaysPlayedForNext = minDaysPlayedForNext,
         payMultiplier = mult
     )
 }

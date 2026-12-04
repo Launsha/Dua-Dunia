@@ -8,8 +8,9 @@ interface DebugMenuModalProps {
   currentLevel: number;
   currentMoney: number;
   currentEnergy: number;
+  currentCareerRank: number;
   maxEnergy: number;
-  onApply: (overrides: { heroLevel?: number; money?: number; energy?: number }) => void;
+  onApply: (overrides: { heroLevel?: number; money?: number; energy?: number; careerRank?: number }) => void;
   onRunSelfTest: () => SelfTestReport;
   onClose: () => void;
 }
@@ -19,6 +20,7 @@ export function DebugMenuModal({
   currentLevel,
   currentMoney,
   currentEnergy,
+  currentCareerRank,
   maxEnergy,
   onApply,
   onRunSelfTest,
@@ -27,6 +29,7 @@ export function DebugMenuModal({
   const [levelInput, setLevelInput] = useState(String(currentLevel));
   const [moneyInput, setMoneyInput] = useState(String(currentMoney));
   const [energyInput, setEnergyInput] = useState(String(currentEnergy));
+  const [careerRankInput, setCareerRankInput] = useState(String(currentCareerRank));
   const [selfTestReport, setSelfTestReport] = useState<SelfTestReport | null>(null);
 
   useEffect(() => {
@@ -34,8 +37,9 @@ export function DebugMenuModal({
     setLevelInput(String(currentLevel));
     setMoneyInput(String(currentMoney));
     setEnergyInput(String(currentEnergy));
+    setCareerRankInput(String(currentCareerRank));
     setSelfTestReport(null);
-  }, [open, currentLevel, currentMoney, currentEnergy]);
+  }, [open, currentLevel, currentMoney, currentEnergy, currentCareerRank]);
 
   if (!open) return null;
 
@@ -44,7 +48,8 @@ export function DebugMenuModal({
     const lv = Math.max(1, Math.min(GameConfig.MAX_HERO_LEVEL, Math.floor(Number(levelInput) || 1)));
     const mon = Math.max(0, Math.floor(Number(moneyInput) || 0));
     const eng = Math.max(0, Math.min(GameConfig.HARD_MAX_ENERGY_CAP, Math.floor(Number(energyInput) || 0)));
-    onApply({ heroLevel: lv, money: mon, energy: eng });
+    const cr = Math.max(1, Math.min(GameConfig.MAX_CAREER_RANK, Math.floor(Number(careerRankInput) || 1)));
+    onApply({ heroLevel: lv, money: mon, energy: eng, careerRank: cr });
     onClose();
   };
 
@@ -112,6 +117,21 @@ export function DebugMenuModal({
               max={GameConfig.HARD_MAX_ENERGY_CAP}
               value={energyInput}
               onChange={(e) => setEnergyInput(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#0f0f14] border border-white/[0.1] text-sm font-mono text-[#f3f1ec]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="dbg-career-rank" className="block text-xs font-medium text-[#cbc6bc]">
+              Atur Peringkat Karier (1–{GameConfig.MAX_CAREER_RANK})
+            </label>
+            <input
+              id="dbg-career-rank"
+              type="number"
+              min={1}
+              max={GameConfig.MAX_CAREER_RANK}
+              value={careerRankInput}
+              onChange={(e) => setCareerRankInput(e.target.value)}
               className="w-full min-h-[42px] px-3 rounded-xl bg-[#0f0f14] border border-white/[0.1] text-sm font-mono text-[#f3f1ec]"
             />
           </div>

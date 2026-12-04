@@ -26,6 +26,7 @@ export const ScaleConfig = {
   DAILY_FIELD_REST_LIMIT: null as number | null,
   DAILY_PASSIVE_INCOME_CAP: 25_000_000,
   MAX_CAREER_RANK: 50,
+  MAX_TOTAL_SKILL_LEVEL: 60,
   REBIRTH_STAT_BONUS_PCT: 10,
   ENERGY_CONSUMABLE_SURCHARGE_PCT: 35,
   SAVE_SCHEMA_VERSION: 3,
@@ -809,18 +810,47 @@ export interface CareerRankMeta {
   title: string;
   daysNeededForNext: number;
   skillSumNeededForNext: number;
+  minHeroTierForNext: number;
+  minTotalMoneyEarnedForNext: number;
+  minDaysPlayedForNext: number;
   payMultiplier: number;
 }
 
-export function getCareerRankMeta(rank: number): CareerRankMeta {
+export function getCareerRankMeta(
+  rank: number,
+  maxTotalSkillLevel: number = ScaleConfig.MAX_TOTAL_SKILL_LEVEL
+): CareerRankMeta {
   const safe = Math.max(1, Math.min(ScaleConfig.MAX_CAREER_RANK, Math.floor(rank)));
   const bracketIdx = Math.max(0, Math.min(CAREER_TITLE_BRACKETS.length - 1, Math.floor((safe - 1) / 5)));
   const mult = Math.round((1 + (safe - 1) * 0.14) * 100) / 100;
+  const maxSkillCap = Math.max(4, Math.floor(maxTotalSkillLevel));
+  const skillSumNeededForNext =
+    safe >= ScaleConfig.MAX_CAREER_RANK
+      ? maxSkillCap
+      : safe === ScaleConfig.MAX_CAREER_RANK - 1
+        ? maxSkillCap
+        : Math.min(
+            maxSkillCap - 1,
+            6 + Math.round(((safe - 1) / (ScaleConfig.MAX_CAREER_RANK - 2)) * (maxSkillCap - 6))
+          );
+  const minHeroTierForNext =
+    safe < 25
+      ? 1
+      : Math.min(ScaleConfig.MAX_TIER, 2 + Math.round(((Math.min(49, safe) - 25) / 24) * 13));
+  const minDaysPlayedForNext = safe < 20 ? 0 : 20 + (safe - 20) * 2;
+  const minTotalMoneyEarnedForNext =
+    safe < 20
+      ? 0
+      : Math.round((500_000 * Math.pow(100, (Math.min(49, safe) - 20) / 29)) / 100_000) * 100_000;
+
   return {
     rank: safe,
     title: `${CAREER_TITLE_BRACKETS[bracketIdx]} (Peringkat ${safe})`,
     daysNeededForNext: safe * 2,
-    skillSumNeededForNext: 4 + safe * 2,
+    skillSumNeededForNext,
+    minHeroTierForNext,
+    minTotalMoneyEarnedForNext,
+    minDaysPlayedForNext,
     payMultiplier: mult,
   };
 }

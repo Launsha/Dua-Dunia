@@ -33,6 +33,7 @@ import com.duadunia.app.config.getHeroBaseAttackAtLevel
 import com.duadunia.app.config.getHeroBaseDefenseAtLevel
 import com.duadunia.app.config.getHeroBaseMaxHpAtLevel
 import com.duadunia.app.config.getHeroTier
+import com.duadunia.app.config.getMaxTotalSkillLevel
 import com.duadunia.app.config.getScaledXpToNextLevel
 import com.duadunia.app.config.getTierMeta
 import com.duadunia.app.config.resolveDynamicQuest
@@ -3392,17 +3393,41 @@ class GameEngine(internal val random: Random = Random.Default) {
         if (curRank >= ScaleConfig.MAX_CAREER_RANK) {
             return EngineMutation(false, "Sudah mencapai Peringkat Karier puncak (${ScaleConfig.MAX_CAREER_RANK})!", player, inventory, emptyList())
         }
-        val meta = getCareerRankMeta(curRank)
+        val meta = getCareerRankMeta(curRank, getMaxTotalSkillLevel())
         val daysWorked = player.daysWorkedTotal
         val skillSum = getSkillLevel(player, SkillId.FITNESS) +
             getSkillLevel(player, SkillId.COOKING) +
             getSkillLevel(player, SkillId.CRAFTING) +
             getSkillLevel(player, SkillId.NEGOTIATION)
+        val heroTier = getHeroTier(player.heroLevel)
+        val totalEarned = player.totalMoneyEarned
+        val daysPlayed = player.day
 
-        if (daysWorked < meta.daysNeededForNext || skillSum < meta.skillSumNeededForNext) {
+        if (daysWorked < meta.daysNeededForNext ||
+            skillSum < meta.skillSumNeededForNext ||
+            heroTier < meta.minHeroTierForNext ||
+            totalEarned < meta.minTotalMoneyEarnedForNext ||
+            daysPlayed < meta.minDaysPlayedForNext
+        ) {
+            val unmet = mutableListOf<String>()
+            if (daysWorked < meta.daysNeededForNext) {
+                unmet += "Kerja $daysWorked/${meta.daysNeededForNext}×"
+            }
+            if (skillSum < meta.skillSumNeededForNext) {
+                unmet += "Total Keahlian $skillSum/${meta.skillSumNeededForNext}"
+            }
+            if (heroTier < meta.minHeroTierForNext) {
+                unmet += "Tier Pahlawan $heroTier/${meta.minHeroTierForNext}"
+            }
+            if (totalEarned < meta.minTotalMoneyEarnedForNext) {
+                unmet += "Penghasilan ${formatCompactRupiah(totalEarned)}/${formatCompactRupiah(meta.minTotalMoneyEarnedForNext)}"
+            }
+            if (daysPlayed < meta.minDaysPlayedForNext) {
+                unmet += "Hari $daysPlayed/${meta.minDaysPlayedForNext}"
+            }
             return EngineMutation(
                 false,
-                "Butuh ${meta.daysNeededForNext} kerja ($daysWorked/${meta.daysNeededForNext}) & total level keahlian ${meta.skillSumNeededForNext} ($skillSum/${meta.skillSumNeededForNext}).",
+                "Syarat promosi belum terpenuhi: ${unmet.joinToString(" • ")}.",
                 player,
                 inventory,
                 emptyList()
@@ -3501,10 +3526,12 @@ class GameEngine(internal val random: Random = Random.Default) {
         itemsById: Map<String, ItemEntity>,
         heroLevel: Int?,
         money: Long?,
-        energy: Int?
+        energy: Int?,
+        careerRank: Int? = null
     ): EngineMutation {
         val nextLevel = heroLevel?.coerceIn(1, ScaleConfig.MAX_HERO_LEVEL) ?: player.heroLevel
         val nextMoney = money?.coerceAtLeast(0L) ?: player.money
+        val nextCareerRank = careerRank?.coerceIn(1, ScaleConfig.MAX_CAREER_RANK) ?: player.careerRank
         val rebirthCount = player.rebirthCount
         val trainerBonus = player.trainerBoostCount * 2
 
@@ -3512,6 +3539,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             heroLevel = nextLevel,
             xp = if (heroLevel != null) 0L else player.xp,
             money = nextMoney,
+            careerRank = nextCareerRank,
             attack = getHeroBaseAttackAtLevel(nextLevel, rebirthCount) + trainerBonus,
             defense = getHeroBaseDefenseAtLevel(nextLevel, rebirthCount) + trainerBonus
         )
@@ -3525,7 +3553,7 @@ class GameEngine(internal val random: Random = Random.Default) {
             mustRest = false
         )
         val tierMeta = getTierMeta(getHeroTier(nextLevel))
-        val msg = "Debug Diterapkan: Lv $nextLevel (Tier ${tierMeta.tier}: ${tierMeta.name}), Uang ${formatRupiah(nextMoney)}, Energi $nextEnergy/$nextMaxEnergy."
+        val msg = "Debug Diterapkan: Lv $nextLevel (Tier ${tierMeta.tier}: ${tierMeta.name}), Karier Peringkat $nextCareerRank, Uang ${formatRupiah(nextMoney)}, Energi $nextEnergy/$nextMaxEnergy."
         return EngineMutation(true, msg, nextPlayer, inventory, listOf("REAL" to msg))
     }
 

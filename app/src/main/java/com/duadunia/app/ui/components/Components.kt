@@ -1053,15 +1053,17 @@ fun DebugMenuDialog(
     currentLevel: Int,
     currentMoney: Long,
     currentEnergy: Int,
+    currentCareerRank: Int = 1,
     maxEnergy: Int,
     lastSelfTestReport: SelfTestReport? = null,
     onRunSelfTest: (() -> Unit)? = null,
-    onApply: (Int, Long, Int) -> Unit,
+    onApply: (Int, Long, Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     var levelText by remember(currentLevel) { mutableStateOf(currentLevel.toString()) }
     var moneyText by remember(currentMoney) { mutableStateOf(currentMoney.toString()) }
     var energyText by remember(currentEnergy) { mutableStateOf(currentEnergy.toString()) }
+    var careerRankText by remember(currentCareerRank) { mutableStateOf(currentCareerRank.toString()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1110,6 +1112,14 @@ fun DebugMenuDialog(
                     value = energyText,
                     onValueChange = { energyText = it.filter { ch -> ch.isDigit() }.take(3) },
                     label = { Text("Energi (Saat ini maks $maxEnergy)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = careerRankText,
+                    onValueChange = { careerRankText = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = { Text("Atur Peringkat Karier (1–${ScaleConfig.MAX_CAREER_RANK})") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -1209,7 +1219,8 @@ fun DebugMenuDialog(
                     val lv = (levelText.toIntOrNull() ?: currentLevel).coerceIn(1, ScaleConfig.MAX_HERO_LEVEL)
                     val mon = (moneyText.toLongOrNull() ?: currentMoney).coerceAtLeast(0L)
                     val eng = (energyText.toIntOrNull() ?: currentEnergy).coerceIn(0, ScaleConfig.HARD_MAX_ENERGY_CAP)
-                    onApply(lv, mon, eng)
+                    val cr = (careerRankText.toIntOrNull() ?: currentCareerRank).coerceIn(1, ScaleConfig.MAX_CAREER_RANK)
+                    onApply(lv, mon, eng, cr)
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(

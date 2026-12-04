@@ -66,6 +66,7 @@ import com.duadunia.app.config.formatCompactNumber
 import com.duadunia.app.config.getCareerRankMeta
 import com.duadunia.app.config.getEnergyCrystalPrice
 import com.duadunia.app.config.getHeroTier
+import com.duadunia.app.config.getMaxTotalSkillLevel
 import com.duadunia.app.config.getTierShopStock
 import com.duadunia.app.data.model.ItemEntity
 import com.duadunia.app.engine.GameEngine
@@ -149,7 +150,7 @@ fun RealWorldScreen(
     }
 
     val careerMeta = remember(uiState.player.careerRank) {
-        getCareerRankMeta(uiState.player.careerRank)
+        getCareerRankMeta(uiState.player.careerRank, getMaxTotalSkillLevel())
     }
     val jobCategories = remember {
         listOf("Semua") + GameCatalog.jobs.map { it.category }.distinct()
@@ -462,10 +463,20 @@ fun RealWorldScreen(
                     val rank = uiState.player.careerRank.coerceIn(1, ScaleConfig.MAX_CAREER_RANK)
                     val daysWorked = uiState.player.daysWorkedTotal
                     val skillSum = GameCatalog.skills.sumOf { engine.getSkillLevel(uiState.player, it.id) }
+                    val heroTier = getHeroTier(uiState.player.heroLevel)
+                    val totalEarned = uiState.player.totalMoneyEarned
                     val isMaxCareer = rank >= ScaleConfig.MAX_CAREER_RANK
+                    val hasHighRankReqs = !isMaxCareer && (
+                        careerMeta.minHeroTierForNext > 1 ||
+                            careerMeta.minTotalMoneyEarnedForNext > 0L ||
+                            careerMeta.minDaysPlayedForNext > 0
+                        )
                     val canPromote = !isMaxCareer &&
                         daysWorked >= careerMeta.daysNeededForNext &&
-                        skillSum >= careerMeta.skillSumNeededForNext
+                        skillSum >= careerMeta.skillSumNeededForNext &&
+                        heroTier >= careerMeta.minHeroTierForNext &&
+                        totalEarned >= careerMeta.minTotalMoneyEarnedForNext &&
+                        uiState.player.day >= careerMeta.minDaysPlayedForNext
                     Surface(
                         color = DuaDuniaColors.Surface,
                         shape = RoundedCornerShape(16.dp),
@@ -492,6 +503,24 @@ fun RealWorldScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DuaDuniaColors.TextSecondary
                             )
+                            if (hasHighRankReqs) {
+                                val parts = buildList {
+                                    if (careerMeta.minHeroTierForNext > 1) {
+                                        add("Tier Pahlawan $heroTier/${careerMeta.minHeroTierForNext}")
+                                    }
+                                    if (careerMeta.minTotalMoneyEarnedForNext > 0L) {
+                                        add("Penghasilan ${engine.formatCompactRupiah(totalEarned)}/${engine.formatCompactRupiah(careerMeta.minTotalMoneyEarnedForNext)}")
+                                    }
+                                    if (careerMeta.minDaysPlayedForNext > 0) {
+                                        add("Hari Bermain ${uiState.player.day}/${careerMeta.minDaysPlayedForNext}")
+                                    }
+                                }
+                                Text(
+                                    text = parts.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DuaDuniaColors.TextSecondary
+                                )
+                            }
                             PressScaleButton(
                                 onClick = onPromoteCareer,
                                 enabled = canPromote,

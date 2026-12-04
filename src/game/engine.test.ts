@@ -40,6 +40,7 @@ import {
   generateRegionDailyQuests,
   getAvailableBossTier,
   getBusinessDailyFinance,
+  getCareerRankMeta,
   getDailyMarketDeals,
   getEquippedSetBonuses,
   getGearUpgradeSpec,
@@ -49,6 +50,7 @@ import {
   getHomeBonuses,
   getHomeComfortScore,
   getInventoryCapacity,
+  getMaxTotalSkillLevel,
   getOnlinePriceInfo,
   getPlayerMaxEnergy,
   getPlayerMaxHp,
@@ -63,6 +65,8 @@ import {
   hydrateSaveData,
   RELATIONSHIP_CHARACTERS,
   RelationshipConfig,
+  ScaleConfig,
+  validateProgressionRequirements,
   resolveItemById,
 } from './engine';
 
@@ -1298,6 +1302,128 @@ test('Romance & Relationship system: 12 adult characters, daily limits, gifts, d
   }
   assert.equal(getRelationshipBenefits(save.player).partnerCount, 0);
 });
+
+test('Career Rank 1-50 Fix: skill cap <= real max (60), Rank 29->30 unblocked, high-rank requirements, validation, and debug override', () => {
+  const realMaxSkillSum = getMaxTotalSkillLevel();
+  assert.equal(realMaxSkillSum, SKILLS.reduce((s, sk) => s + sk.maxLevel, 0));
+  assert.equal(realMaxSkillSum, 60);
+
+  // All ranks 1..50 must never require more than reachable max skills, reaching cap only at Rank 49->50
+  for (let r = 1; r <= ScaleConfig.MAX_CAREER_RANK; r++) {
+    const meta = getCareerRankMeta(r, realMaxSkillSum);
+    assert.ok(
+      meta.skillSumNeededForNext <= realMaxSkillSum,
+      `Rank ${r} skillSumNeededForNext=${meta.skillSumNeededForNext} must <= ${realMaxSkillSum}`
+    );
+    if (r < ScaleConfig.MAX_CAREER_RANK - 1) {
+      assert.ok(
+        meta.skillSumNeededForNext < realMaxSkillSum,
+        `Rank ${r} must not hit cap ${realMaxSkillSum} before Rank 50 promotion`
+      );
+    }
+    assert.ok(meta.minHeroTierForNext <= ScaleConfig.MAX_TIER);
+  }
+  assert.equal(getCareerRankMeta(ScaleConfig.MAX_CAREER_RANK - 1, realMaxSkillSum).skillSumNeededForNext, realMaxSkillSum);
+
+  // Progression validation passes on real config and catches impossible thresholds
+  const cleanReport = validateProgressionRequirements();
+  assert.equal(cleanReport.valid, true);
+  assert.equal(cleanReport.warnings.length, 0);
+
+  const origWarn = console.warn;
+  const capturedWarns: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    capturedWarns.push(args.map(String).join(' '));
+  };
+  try {
+    const badReport = validateProgressionRequirements({
+      maxTotalSkillLevel: 60,
+      careerRanks: [
+        {
+          rank: 29,
+          daysNeededForNext: 58,
+          skillSumNeededForNext: 62,
+          minHeroTierForNext: 25,
+          minTotalMoneyEarnedForNext: 0,
+          minDaysPlayedForNext: 0,
+        },
+      ],
+      goals: [
+        {
+          id: 'goal_impossible',
+          title: 'Impossible Goal',
+          description: 'Lv 9999',
+          type: 'HERO_LEVEL',
+          target: 9999,
+          reward: { label: 'None' },
+        },
+      ],
+    });
+    assert.equal(badReport.valid, false);
+    assert.ok(badReport.warnings.length >= 3);
+    assert.ok(capturedWarns.length >= 3);
+  } finally {
+    console.warn = origWarn;
+  }
+
+  // Existing save stuck at Rank 29 can immediately promote to Rank 30 when meeting corrected requirements
+  let stuckSave = hydrateSaveData({
+    player: {
+      careerRank: 29,
+      heroLevel: 200, // Tier 4
+      daysWorkedTotal: 60,
+      totalMoneyEarned: 3_000_000,
+      day: 40,
+      skills: {
+        fitness: { level: 15, xp: 0 },
+        cooking: { level: 15, xp: 0 },
+        crafting: { level: 15, xp: 0 },
+        negotiation: { level: 15, xp: 0 },
+      },
+    } as unknown as GameSaveData['player'],
+  });
+
+  // Check high-rank non-skill requirement blocks if totalMoneyEarned is too low
+  const blockedByMoney = GameEngine.promoteCareer(
+    { ...stuckSave, player: { ...stuckSave.player, totalMoneyEarned: 100_000 } },
+    3000
+  );
+  assert.equal(blockedByMoney.ok, false);
+
+  // Check high-rank hero Tier blocks if Tier too low
+  const blockedByTier = GameEngine.promoteCareer(
+    { ...stuckSave, player: { ...stuckSave.player, heroLevel: 1 } },
+    3100
+  );
+  assert.equal(blockedByTier.ok, false);
+
+  // Check Rank 29 -> 30 promotion succeeds when met
+  const promoted30 = GameEngine.promoteCareer(stuckSave, 3200);
+  assert.equal(promoted30.ok, true);
+  assert.equal(promoted30.state.player.careerRank, 30);
+
+  // Debug override sets careerRank properly
+  const dbgRank = GameEngine.applyDebugOverride(promoted30.state, { careerRank: 49, heroLevel: 750, money: 50_000_000 }, 3500);
+  assert.equal(dbgRank.ok, true);
+  assert.equal(dbgRank.state.player.careerRank, 49);
+
+  // Rank 49 -> 50 promotion works with max skills (60/60) and high-rank metrics
+  const rank50Res = GameEngine.promoteCareer(
+    {
+      ...dbgRank.state,
+      player: {
+        ...dbgRank.state.player,
+        daysWorkedTotal: 100,
+        day: 80,
+        totalMoneyEarned: 60_000_000,
+      },
+    },
+    3600
+  );
+  assert.equal(rank50Res.ok, true);
+  assert.equal(rank50Res.state.player.careerRank, 50);
+});
+
 
 
 

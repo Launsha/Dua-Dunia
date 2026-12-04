@@ -9,6 +9,7 @@ import com.duadunia.app.config.HomeTierId
 import com.duadunia.app.config.RoomId
 import com.duadunia.app.config.ScaleConfig
 import com.duadunia.app.config.WallThemeId
+import com.duadunia.app.config.validateProgressionRequirements
 import com.duadunia.app.data.backup.ParseImportResult
 import com.duadunia.app.data.backup.SaveBackupManager
 import com.duadunia.app.data.backup.SaveImportPreview
@@ -205,6 +206,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        validateProgressionRequirements()
         viewModelScope.launch {
             val hadExistingSave = repository.ensureInitialized()
             showTitleScreen.value = !hadExistingSave
@@ -517,8 +519,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applyDebugOverride(heroLevel: Int?, money: Long?, energy: Int?) = executeMutation { state ->
-        engine.applyDebugOverride(state.player, state.inventoryMap(), state.itemsById, heroLevel, money, energy)
+    fun applyDebugOverride(heroLevel: Int?, money: Long?, energy: Int?, careerRank: Int? = null) = executeMutation { state ->
+        engine.applyDebugOverride(state.player, state.inventoryMap(), state.itemsById, heroLevel, money, energy, careerRank)
     }
 
     // ---- Romance & Relationships (18+ Wholesome, Up to 5 Partners) ----
